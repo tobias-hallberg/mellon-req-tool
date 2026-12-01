@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-43">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Design Constraint</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Qt's native settings store on Windows is the registry. One file is easy to inspect, back up and delete, and doesn't add to the registry.</attr>
+  <description>The GUI shall keep the user's preferences in one INI file per user (on Windows %APPDATA%\mellon\mellon.ini) and shall not write them to the Windows registry.</description>
+</object>
