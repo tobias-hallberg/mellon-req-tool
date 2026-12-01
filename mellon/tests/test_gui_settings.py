@@ -138,6 +138,7 @@ def test_earlier_registry_preferences_move_and_the_key_is_deleted(qtbot):
         s = gui_settings.make_settings()
         assert s.value("ui/theme") == "light"
         assert int(s.value("grid/widths/DOC/__default/type")) == 120
+        assert not _registry_key_exists(org, gui_settings.APP)
         assert not _registry_key_exists(org)
     finally:
         # Never leave a test key behind, even when the test fails.

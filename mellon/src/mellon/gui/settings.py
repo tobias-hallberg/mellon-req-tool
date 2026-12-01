@@ -65,6 +65,9 @@ def _delete_registry_keys() -> None:
 
     try:
         delete_registry_tree(_registry_path(ORG, APP))
+    except OSError:
+        pass  # Qt deletes it itself when a cleared QSettings is destroyed
+    try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _registry_path(ORG))
     except OSError:
         pass  # already gone, or another app's keys share the org
