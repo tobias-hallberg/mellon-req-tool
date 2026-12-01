@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .. import __version__
 from . import branding
 from .project_explorer_window import ProjectExplorerWindow
+from .settings import migrate_native_settings
 from .theme import ThemeManager
 
 
@@ -100,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName(ThemeManager.SETTINGS_ORG)
     # After the names are set: they pick the AppLocalDataLocation folder.
     _install_excepthook()
+    # Before anything reads a preference.
+    migrate_native_settings()
 
     font = QFont()
     font.setFamilies(["Inter", "Segoe UI", "system-ui", "sans-serif"])

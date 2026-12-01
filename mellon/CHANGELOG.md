@@ -49,6 +49,14 @@ All notable changes to Mellon. The format follows
 
 ### Changed
 
+- **The GUI keeps its preferences in a file, not the registry.** Theme,
+  window layout, column widths and the like go to one INI file per user,
+  `%APPDATA%\mellon\mellon.ini` on Windows (`~/.config/mellon/mellon.ini`
+  elsewhere). On first start the GUI moves what an earlier version saved in
+  the registry (`HKCU\Software\mellon\mellon`), or on Linux and macOS in
+  Qt's native store, into the file, and removes it there. Uninstalling now
+  deletes the file and any registry key left behind. Specified in
+  `MELLON-SRS`.
 - **`diff.compare_document` parses each file as the loader does** and
   reports one it can't parse with an `error`, where it used to read it as an
   empty object. Results also carry `changes`, in display order, alongside
@@ -75,6 +83,13 @@ All notable changes to Mellon. The format follows
 
 ### Fixed
 
+- **The test suite keeps Qt's native settings file out of your home folder**
+  on Linux, as it already did for the INI file.
+- **Old test runs on Windows may have left registry keys.** Before the
+  suite's settings isolation was fixed, each run left about 1,500
+  `HKCU\Software\mellon-test-*` keys behind, one per test. Mellon never reads
+  them. To delete them, in PowerShell:
+  `Get-ChildItem HKCU:\Software | Where-Object PSChildName -like 'mellon-test-*' | Remove-Item -Recurse`.
 - `git_ops.log_for_path(since_commit=…)` now matches `git log <since>..HEAD`.
   On a merged history it could drop commits from the other side of a merge,
   and when the commit was no longer on HEAD's history (after a rebase) it

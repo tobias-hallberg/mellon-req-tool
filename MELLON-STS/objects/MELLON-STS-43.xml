@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-43">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <description>On Windows, install Mellon, start the GUI and change the theme; then uninstall. %APPDATA%\mellon\mellon.ini and HKCU\Software\mellon are gone. Repeat after creating HKCU\Software\mellon\mellon by hand without starting the GUI: the key is gone after uninstalling.</description>
+</object>
