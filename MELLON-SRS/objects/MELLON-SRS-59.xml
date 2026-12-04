@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-59">
+  <attr name="type">Information</attr>
+  <attr name="status">Draft</attr>
+  <description>A child's coverage of a parent is the share of the parent's objects, headings left out, that have at least one link from the child. It is the figure coverage_report returns.</description>
+</object>

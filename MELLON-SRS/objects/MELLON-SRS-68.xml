@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-68">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Should</attr>
+  <attr name="req-type">Design Constraint</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">The service caches scans per HEAD commit, so one scan serves the map and every editor.</attr>
+  <description>The map shall use the same cached suspect scan as the Document Editor windows.</description>
+</object>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-56">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Should</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">load_all reports a failed document rather than dropping it, and the map should too. Its parents can't be read, so it can't be placed lower.</attr>
+  <description>A document that fails to load shall be shown in the top row, marked as failed, with the loader's message in its tooltip.</description>
+</object>
