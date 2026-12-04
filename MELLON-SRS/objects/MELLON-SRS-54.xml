@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-54">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Usability</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Below about 70 % the text in the boxes is too small to read.</attr>
+  <description>The map shall have a Fit control. With Fit on, the map shall be scaled down to fit its area, but not below 70 %, and scroll beyond that. With Fit off, the map shall be shown at full size and scroll.</description>
+</object>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-61">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Should</attr>
+  <attr name="req-type">Usability</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Uses the theme's ok, warn and err tokens, so it reads in both themes.</attr>
+  <description>The coverage percentage shall be shown in the ok colour from 90 %, the warning colour from 50 % and the error colour below 50 %.</description>
+</object>

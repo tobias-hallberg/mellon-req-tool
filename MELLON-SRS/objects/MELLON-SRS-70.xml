@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-70">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Should</attr>
+  <attr name="req-type">Usability</attr>
+  <attr name="verification-method">Test</attr>
+  <description>Hovering a box, or giving it keyboard focus, shall highlight every document it traces up to or that traces down to it, directly or through other documents, and the lines between them. All other boxes and lines shall be dimmed.</description>
+</object>
