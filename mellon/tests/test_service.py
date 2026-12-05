@@ -1442,3 +1442,14 @@ def test_git_log_reads_a_document_in_a_folder(git_repo: Path) -> None:
     entries = svc.git_log("CHILD", "CHILD-0")
     assert [e["message"] for e in entries][:1] == ["move CHILD into Group"]
     assert svc.git_log("CHILD")[0]["message"] == "move CHILD into Group"
+
+
+def test_undo_names_documents_in_folders(svc_cached: DocumentService) -> None:
+    """Undo reports (and drops from the cache) the document a change was in,
+    not the grouping folder above it."""
+    svc_cached.create_document("HWRS", title="Hardware", folder="Group/Sub")
+    steps = _record(svc_cached)
+    svc_cached.create_object("HWRS", description="The board shall boot.")
+    [(_doc, _label, added)] = steps
+    assert svc_cached.undo_changes(added) == ("HWRS",)
+    assert svc_cached.get_document("HWRS").objects == {}

@@ -46,6 +46,7 @@ from ..repo import (
     LoadedDoc,
     all_objects as repo_all_objects,
     doc_folder_names,
+    doc_folders,
     find_document,
     incoming_links as repo_incoming_links,
     load_all,
@@ -264,14 +265,20 @@ class DocumentService:
     def _docs_of(self, paths: Iterable[Path]) -> tuple[str, ...]:
         """Ids of the document folders `paths` lie in, sorted."""
         root = self._require_repo_root()
+        # Documents can sit in grouping folders, so match whole folders.
+        folders = [(f.resolve(), did) for did, f in doc_folders(root).items()]
         ids: set[str] = set()
         for p in paths:
-            try:
-                parts = Path(p).relative_to(root).parts
-            except ValueError:
-                continue
-            if len(parts) > 1:
-                ids.add(parts[0])
+            path = Path(p).resolve()
+            for folder, did in folders:
+                if path.is_relative_to(folder) and path != folder:
+                    ids.add(did)
+                    break
+            else:
+                # A folder the change removed (undoing a new document):
+                # its manifest is among the changed paths.
+                if path.stem == path.parent.name and path.suffix == ".xml":
+                    ids.add(path.stem)
         return tuple(sorted(ids))
 
     def _affected_docs_from_delete(
