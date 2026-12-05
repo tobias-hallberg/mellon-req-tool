@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-88">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Every link to the moved document becomes suspect once, because git records the move as a change to every object file. Accepted: move a document in a commit of its own, then review its links.</attr>
+  <description>Moving a document's folder to another grouping folder shall not change its id or break any link to or from it.</description>
+</object>

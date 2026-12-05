@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-84">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">These hold tool files, build output and other projects, and can be large.</attr>
+  <description>Mellon shall not look for documents in folders whose names start with a dot, in folders git ignores, or in nested git repositories.</description>
+</object>

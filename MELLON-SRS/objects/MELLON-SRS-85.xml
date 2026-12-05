@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-85">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Links name a document by id, so an id must pick out one document. With folders, two documents can have the same id; until now that was impossible.</attr>
+  <description>When two documents have the same id, both shall be reported as failing to load, each naming the other's folder, and every other document shall load as usual.</description>
+</object>
