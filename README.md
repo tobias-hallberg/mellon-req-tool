@@ -6,6 +6,7 @@ The current version is 0.3.0. A document is meant to hold up to 1,000 objects, c
 
 ## Features
 
+- **Document map.** Opening a repository shows its documents as a tree that hangs downward, each below its parents, with link types, coverage and suspect links on the lines. Hover a document to trace it; double-click to open it.
 - **Document editor.** Outline tree on the left, an editable attribute grid in the middle, and an Inspector and History tab on the right. Each document opens in its own window from the Project Explorer.
 - **Schema and validation.** Each document declares its own attributes (enum, text, integer, real, boolean, date; optional or required) and can add conditional rules in `<doc-id>.rules.xml`. The GUI refuses to commit a document that has validation errors. MCP commits don't check, so agents should run `validate_document` first.
 - **Links and suspect-link review.** An object can link to objects in its own document or in a declared parent document. When the target changes in a later commit, the link turns SUSPECT. It stays SUSPECT until someone reviews it and acknowledges it ("ack"), and the ack is committed.
@@ -15,7 +16,7 @@ The current version is 0.3.0. A document is meant to hold up to 1,000 objects, c
 - **Issue tags.** You cut a document issue as a git tag `<doc-id>-issue-<n>` from the commit dialog. A plain commit creates no tag.
 - **Compare.** See what changed in a document between two issues, branches, commits or the working copy: added, deleted, modified and moved objects, with each changed field side by side and changed words highlighted. Also over MCP (`compare_document`).
 - **PDF export** (`Ctrl+E`). The cover and running header come from the document's ID, title, author, date and current issue. Tables are typeset. Attached figures are rendered by draw.io desktop; without it, each one prints as a placeholder line. The Windows installer includes the TeX engine (tectonic) and its cache, so export works offline.
-- **MCP server for AI agents.** `mellon-mcp` has 46 tools (13 read, 27 write, 6 git/review). Use `--read-only` to refuse every write.
+- **MCP server for AI agents.** `mellon-mcp` has 47 tools (14 read, 27 write, 6 git/review). Use `--read-only` to refuse every write.
 - **Safe with git.**
   - A GUI commit contains only that document's files, never unrelated staged changes.
   - Commits are refused without a git identity or while a merge is in progress.

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-68">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_details_area_describes_the_selected_document</attr>
+  <description>Select a document; the details area shows its id, title, folder, date and objects of each type, each parent and child with the coverage percentage, covered and total objects and suspect links, and its Open button opens the document.</description>
+</object>

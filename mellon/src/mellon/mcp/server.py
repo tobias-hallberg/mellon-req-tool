@@ -44,6 +44,7 @@ from ..service import DocumentService, ErrorCode, ServiceError
 from .serialize import (
     coverage_report_to_dict,
     document_diff_to_dict,
+    document_map_to_dict,
     document_summary_to_dict,
     link_status_to_dict,
     load_error_to_dict,
@@ -739,6 +740,30 @@ def coverage_report(
     except ServiceError as e:
         raise ValueError(e.message) from e
     return coverage_report_to_dict(report, include_lists=include_lists)
+
+
+@mcp.tool()
+def document_map() -> dict:
+    """The document map: how the repository's documents trace to each other.
+
+    `documents` has one entry per document: its `row` (0 for a document none
+    of whose parents is in the repository, otherwise one below its lowest
+    parent), its `parents` in the repository, its folder, title, object
+    counts per type and number of outgoing suspect links. A document that
+    fails to load has `error` set and sits in row 0. `lines` has one entry
+    per document and parent: the link types between them, the number of
+    links, the child's coverage of the parent (how many of the parent's
+    non-heading objects have a link from the child) and the number of
+    suspect links. Coverage is null when the parent fails to load; suspect
+    counts are null without git.
+    """
+    log.info("document_map")
+    _require_root()
+    try:
+        dmap = _svc().document_map()
+    except ServiceError as e:
+        raise ValueError(e.message) from e
+    return document_map_to_dict(dmap)
 
 
 # --- Write tools -----------------------------------------------------------

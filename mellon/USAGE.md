@@ -346,13 +346,23 @@ The library exposes the filter engine as `mellon.evaluate_filter(doc, filter) ->
 
 The GUI has two kinds of window:
 
-- **Project Explorer:** lists the repo's documents. Grouping folders show as a tree with a document count, folders first; a repo without them shows a flat list. Folders you collapse stay collapsed on F5. Double-click a document to open it in its own **Document Editor** window. **New Document** creates the document in the selected folder (or the folder of the selected document); the dialog's **Folder** box lets you pick another or type a new one.
+- **Project Explorer:** lists the repo's documents. Grouping folders show as a tree with a document count, folders first; a repo without them shows a flat list. Folders you collapse stay collapsed on F5. Double-click a document to open it in its own **Document Editor** window. **New Document** creates the document in the selected folder (or the folder of the selected document); the dialog's **Folder** box lets you pick another or type a new one. Beside the list is the **document map** (see below).
 - **Document Editor:** three panes.
   - **Left:** the outline, with its own edit toolbar.
   - **Center:** the editable objects grid, with a suspect-state gutter.
   - **Right:** the Inspector and History tabs.
 
 Inline edits write to disk immediately and are committed through the commit dialog. `mellon-gui --version` prints the version. The windowed `mellon.exe` has no console, so check an installed copy with `mellon-mcp.exe --version`.
+
+**The document map** shows every document as a tree that hangs downward. A document with no parent in the repository is in the top row; every other document is one row below its lowest parent. Each box has the document's id, title and number of objects of each type, and a line goes up from each document to each of its parents.
+
+- **Lines** are labelled with the link types between the two documents and the child's coverage of the parent: the share of the parent's objects (headings left out) that have at least one link from the child, as `coverage_report` gives it. It is green from 90 %, amber from 50 % and red below. Hover the label for the counts. A line without links reads **No links**.
+- **Suspect links:** a line carrying suspect links is dashed in the suspect colour and labelled with their number, and a box shows how many suspect links leave its document. The map is drawn first, while it says *Checking suspect links…*; the marks appear when the scan finishes. The scan is the one the Document Editors use, so it is taken once.
+- **Tracing:** hover a box (or Tab to it) to highlight every document it traces up to or that traces down to it, and the lines between them; the rest dims.
+- **Selecting and opening:** clicking a box selects the document in the list and the other way round. Double-click a box, press Enter on it, or press **Open** in the details area to open the document (or bring its editor to the front). An open document's box is tagged OPEN. The details area below the map shows the selected document's folder, date, objects, and each parent and child with coverage and suspect links.
+- **Fit** scales the map down to fit, but not below 70 %; beyond that it scrolls. Turn it off for full size. **Coverage** hides the coverage labels; suspect counts stay.
+- A document that fails to load is in the top row, outlined in red, with the error in its tooltip. An empty repository's map offers **New Document…**.
+- The map is redrawn on F5, when a document is created, after any edit made in Mellon, and when HEAD has moved (a commit) on coming back to the window. Showing it changes no file, index entry or ref.
 
 **Keyboard shortcuts in the Project Explorer:**
 
@@ -444,7 +454,7 @@ Export needs the `tectonic` binary. Mellon looks for it in this order:
 
 ### MCP: `mellon-mcp [--repo-root <path>] [--read-only]`
 
-`mellon-mcp` is a FastMCP stdio server with **46 tools**. In the installer it is `mellon-mcp.exe`.
+`mellon-mcp` is a FastMCP stdio server with **47 tools**. In the installer it is `mellon-mcp.exe`.
 
 **Options:**
 
@@ -459,7 +469,7 @@ For client configuration (`claude mcp add`, Claude Desktop), see [INSTALL.md](IN
 
 | Group | Tools |
 |---|---|
-| Read (13) | `list_documents`, `show_document`, `search_objects`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report` |
+| Read (14) | `list_documents`, `show_document`, `search_objects`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report`, `document_map` |
 | Write (27) | `new_object`, `set_attribute`, `edit_description`, `update_object`, `copy_object`, `bulk_set_attribute`, `set_figure`, `clear_figure`, `set_table`, `clear_table`, `edit_metadata`, `tag_issue`, `add_parent_doc`, `remove_parent_doc`, `add_attr_option`, `define_attribute`, `change_attribute_required`, `delete_attribute`, `remove_attr_option`, `manage_view`, `create_document`, `move_object`, `reorder_outline`, `add_link`, `remove_link`, `delete_object`, `ack_suspects` |
 | Git, review, export (6) | `commit_changes`, `git_history`, `show_object_at`, `compare_document`, `review_suspect_link`, `export_document` |
 

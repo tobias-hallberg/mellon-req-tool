@@ -8,6 +8,7 @@ their `.value`).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ..coverage import CoverageReport
 from ..repo import DocLoadError
@@ -26,7 +27,6 @@ from ..schema import (
 from ..search import SearchHit
 from ..suspects import LinkStatus
 from ..trace import TraceEdge
-
 
 # Field names accepted by `document_summary_to_dict.include`. Any other
 # value is silently dropped (so callers can mix the actual field names with
@@ -366,4 +366,41 @@ def document_diff_to_dict(diff, *, max_changes: int | None = None) -> dict:
         "total_changes": len(changes),
         "changes": [object_change_to_dict(c, diff.label) for c in shown],
         "truncated": len(shown) < len(changes),
+    }
+
+
+def document_map_to_dict(dmap) -> dict[str, Any]:
+    """`docmap.DocumentMap` as the `document_map` tool returns it."""
+    return {
+        "rows": dmap.rows,
+        "documents": [
+            {
+                "doc_id": b.doc_id,
+                "title": b.title,
+                "folder": b.folder,
+                "date": b.date,
+                "row": b.row,
+                "parents": list(b.parents),
+                "object_counts": dict(b.object_counts),
+                "suspect_count": b.suspect,
+                "error": b.error,
+            }
+            for b in dmap.boxes
+        ],
+        "lines": [
+            {
+                "child": ln.child,
+                "parent": ln.parent,
+                "link_types": list(ln.link_types),
+                "link_count": ln.link_count,
+                "covered": ln.covered,
+                "total": ln.total,
+                "coverage_percent": (
+                    None if ln.coverage_percent is None
+                    else round(ln.coverage_percent, 1)
+                ),
+                "suspect_count": ln.suspect,
+            }
+            for ln in dmap.lines
+        ],
     }

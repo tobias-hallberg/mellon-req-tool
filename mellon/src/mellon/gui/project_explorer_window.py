@@ -8,10 +8,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QByteArray, QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -34,7 +33,7 @@ from PySide6.QtWidgets import (
 from .. import merge
 from ..git_ops import GitError, discover_repo, head_summary
 from ..repo import doc_folder_names
-from ..service import ServiceError
+from ..service import ErrorCode, ServiceError
 from . import branding, icons
 from .controller import RepoController, describe_load_error
 from .dialogs.about_dialog import show_about
@@ -44,10 +43,13 @@ from .main_window import DocumentEditorWindow
 from .models.project_tree import ProjectTreeModel
 from .settings import make_settings
 from .theme import ThemeManager, build_theme_menu
-
+from .widgets.document_map import DocumentMapPane
 
 _DOC_ID_ROLE = Qt.ItemDataRole.UserRole + 1
 _GEOMETRY_KEY = "project_explorer/geometry"
+_SPLITTER_KEY = "project_explorer/map_splitter"
+# Below this the restored window predates the map: widen it.
+_MIN_WIDTH_WITH_MAP = 900
 
 
 class MergeBanner(QWidget):
@@ -106,7 +108,7 @@ class ProjectExplorerWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Project Explorer — Mellon")
         self.setWindowIcon(branding.window_icon())
-        self.resize(340, 820)
+        self.resize(1180, 820)
 
         self.controller = RepoController(self)
         self._editor_windows: dict[str, DocumentEditorWindow] = {}
@@ -118,6 +120,17 @@ class ProjectExplorerWindow(QMainWindow):
         self._collapsed: set[str] = set()
         self._collapsed_root: Path | None = None
         self._applying_folder_state = False
+        # Document map: suspect scans still to take (one per event-loop turn)
+        # for map generation `_map_generation`; the HEAD the map was built at.
+        self._scan_queue: list[str] = []
+        self._map_generation = 0
+        self._map_head: str | None = None
+        self._listened_service = None
+        self._syncing_selection = False
+        self._map_timer = QTimer(self)
+        self._map_timer.setSingleShot(True)
+        self._map_timer.setInterval(300)
+        self._map_timer.timeout.connect(self._refresh_map)
 
         # --- Documents section ------------------------------------------
         self._project_model = ProjectTreeModel(self.controller)
@@ -160,6 +173,21 @@ class ProjectExplorerWindow(QMainWindow):
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
 
+        # --- Document map -----------------------------------------------
+        self.map_pane = DocumentMapPane()
+        self.map_pane.document_selected.connect(self._on_map_selected)
+        self.map_pane.document_activated.connect(self._activate_document)
+        self.map_pane.create_requested.connect(self._new_document)
+        self._project_view.selectionModel().currentChanged.connect(
+            self._on_list_current_changed
+        )
+        self._map_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._map_splitter.addWidget(splitter)
+        self._map_splitter.addWidget(self.map_pane)
+        self._map_splitter.setStretchFactor(0, 0)
+        self._map_splitter.setStretchFactor(1, 1)
+        self._map_splitter.setSizes([300, 880])
+
         self.merge_banner = MergeBanner(self)
         self.merge_banner.resolve_clicked.connect(self._resolve_merge)
         central = QWidget()
@@ -167,7 +195,7 @@ class ProjectExplorerWindow(QMainWindow):
         central_layout.setContentsMargins(0, 0, 0, 0)
         central_layout.setSpacing(0)
         central_layout.addWidget(self.merge_banner)
-        central_layout.addWidget(splitter, 1)
+        central_layout.addWidget(self._map_splitter, 1)
         self.setCentralWidget(central)
 
         # --- Status bar -------------------------------------------------
@@ -197,6 +225,11 @@ class ProjectExplorerWindow(QMainWindow):
         geom = make_settings().value(_GEOMETRY_KEY)
         if isinstance(geom, (bytes, bytearray, QByteArray)):
             self.restoreGeometry(geom)
+            if self.width() < _MIN_WIDTH_WITH_MAP:
+                self.resize(1180, self.height())
+        sizes = make_settings().value(_SPLITTER_KEY)
+        if isinstance(sizes, (bytes, bytearray, QByteArray)):
+            self._map_splitter.restoreState(sizes)
 
     # --- toolbar --------------------------------------------------------
 
@@ -294,6 +327,7 @@ class ProjectExplorerWindow(QMainWindow):
             self._check_doc_list_freshness()
             self._refresh_git_cell()
             self._refresh_merge_banner()
+            self._check_map_freshness()
         return super().event(e)
 
     # --- merges -----------------------------------------------------------
@@ -361,6 +395,7 @@ class ProjectExplorerWindow(QMainWindow):
             svc.cache.invalidate_all()
         self._project_model.refresh()
         self._known_doc_folders = fresh
+        self._refresh_map()
         self._status.showMessage("Document list refreshed.", 4000)
 
     def _refresh_documents(self) -> None:
@@ -376,6 +411,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._known_doc_folders = doc_folder_names(root)
         self._refresh_git_cell()
         self._refresh_merge_banner()
+        self._refresh_map()
         self._status.showMessage(
             f"Refreshed: {self._load_summary()}.", 6000
         )
@@ -387,10 +423,112 @@ class ProjectExplorerWindow(QMainWindow):
             text += f", {failed} failed to load"
         return text
 
+    # --- document map ---------------------------------------------------
+
+    def _listen_to_service(self) -> None:
+        """Redraw the map after edits made through this repo's service (in
+        any Document Editor window): parents, links and objects change it."""
+        svc = self.controller.service
+        if svc is self._listened_service:
+            return
+        if self._listened_service is not None:
+            self._listened_service.remove_change_listener(self._on_service_change)
+        self._listened_service = svc
+        if svc is not None:
+            svc.add_change_listener(self._on_service_change)
+
+    def _on_service_change(self, *_args) -> None:
+        self._map_timer.start()
+
+    def _refresh_map(self) -> None:
+        """Draw the map from what is loaded and cached now, then take the
+        missing suspect scans one per event-loop turn and redraw."""
+        self._map_timer.stop()
+        svc = self.controller.service
+        self._map_generation += 1
+        self._scan_queue = []
+        if svc is None or self.controller.root is None:
+            self.map_pane.clear()
+            return
+        self._map_head = self._head()
+        try:
+            dmap = svc.document_map(scan=False)
+        except ServiceError as e:
+            self.map_pane.clear()
+            self._status.showMessage(f"Document map: {e}", 6000)
+            return
+        self.map_pane.set_map(dmap)
+        self.map_pane.set_open_documents(self._editor_windows)
+        self.map_pane.select(self._current_list_doc())
+        self._scan_queue = [b.doc_id for b in dmap.boxes if not b.failed and b.suspect is None]
+        self.map_pane.set_scanning(bool(self._scan_queue))
+        if self._scan_queue:
+            generation = self._map_generation
+            QTimer.singleShot(0, lambda: self._scan_next(generation))
+
+    def _scan_next(self, generation: int) -> None:
+        if generation != self._map_generation or not self._scan_queue:
+            return
+        svc = self.controller.service
+        doc_id = self._scan_queue.pop(0)
+        try:
+            if svc is not None:
+                svc.scan_suspects(doc_id)
+        except ServiceError as e:
+            if e.code is ErrorCode.GIT:
+                self._scan_queue = []  # no git: no suspect marks at all
+        except Exception:  # noqa: BLE001, S110 - a failing scan leaves the map as it is
+            pass
+        if self._scan_queue:
+            QTimer.singleShot(0, lambda: self._scan_next(generation))
+            return
+        self.map_pane.set_scanning(False)
+        if svc is not None:
+            try:
+                self.map_pane.set_map(svc.document_map(scan=False))
+            except ServiceError:
+                pass
+
+    def _check_map_freshness(self) -> None:
+        """A commit (from an editor or a git client) changes suspect links:
+        redraw when HEAD moved since the map was drawn."""
+        if self.controller.service is None or self.controller.root is None:
+            return
+        if self._head() != self._map_head:
+            self._refresh_map()
+
+    def _head(self) -> str | None:
+        svc = self.controller.service
+        try:
+            return svc.git_head()[1] if svc is not None else None
+        except ServiceError:
+            return None  # not a git repo: no suspect links to go stale
+
+    def _current_list_doc(self) -> str | None:
+        return ProjectTreeModel.doc_id_from_index(self._project_view.currentIndex())
+
+    def _on_map_selected(self, doc_id: str) -> None:
+        index = self._project_model.index_of_doc(doc_id)
+        if not index.isValid():
+            return
+        self._syncing_selection = True
+        try:
+            self._project_view.setCurrentIndex(index)
+            self._project_view.scrollTo(index)
+        finally:
+            self._syncing_selection = False
+
+    def _on_list_current_changed(self, current, _previous) -> None:
+        if self._syncing_selection:
+            return
+        self.map_pane.select(ProjectTreeModel.doc_id_from_index(current))
+
     # --- close ----------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:
         make_settings().setValue(_GEOMETRY_KEY, self.saveGeometry())
+        make_settings().setValue(_SPLITTER_KEY, self._map_splitter.saveState())
+        self._scan_queue = []
         for w in list(self._editor_windows.values()):
             w.close()
         event.accept()
@@ -435,9 +573,11 @@ class ProjectExplorerWindow(QMainWindow):
         item = QListWidgetItem(display)
         item.setData(_DOC_ID_ROLE, doc_id)
         self._open_list.addItem(item)
+        self.map_pane.set_open_documents(self._editor_windows)
 
     def _on_editor_closed(self, doc_id: str) -> None:
         self._editor_windows.pop(doc_id, None)
+        self.map_pane.set_open_documents(self._editor_windows)
         for i in range(self._open_list.count()):
             item = self._open_list.item(i)
             if item is not None and item.data(_DOC_ID_ROLE) == doc_id:
@@ -450,7 +590,12 @@ class ProjectExplorerWindow(QMainWindow):
         doc_id = ProjectTreeModel.doc_id_from_index(index)
         if doc_id is None:
             return  # a folder: the view expands it (double-click, arrow keys)
-        err = ProjectTreeModel.load_error_from_index(index)
+        self._activate_document(doc_id)
+
+    def _activate_document(self, doc_id: str) -> None:
+        """Open `doc_id` (or bring its editor to the front); for a document
+        that fails to load, say why instead."""
+        err = self.controller.load_error(doc_id)
         if err is not None:
             self._show_load_error(doc_id, describe_load_error(err))
             return
@@ -496,6 +641,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._project_model.refresh()
         if self.controller.root is not None:
             self._known_doc_folders = doc_folder_names(self.controller.root)
+        self._refresh_map()
         index = self._project_model.index_of_doc(doc_id)
         if index.isValid():
             self._project_view.setCurrentIndex(index)
@@ -522,6 +668,8 @@ class ProjectExplorerWindow(QMainWindow):
             if w.controller.root != Path(root):
                 w.close()
         self._known_doc_folders = doc_folder_names(root)
+        self._listen_to_service()
+        self._refresh_map()
         self.setWindowTitle(f"{Path(root).name} — Project Explorer — Mellon")
         self._status.showMessage(f"Loaded {self._load_summary()} from {root}")
         self._refresh_merge_banner()
@@ -536,6 +684,8 @@ class ProjectExplorerWindow(QMainWindow):
             self.setWindowTitle("Project Explorer — Mellon")
             # No repo is open now; don't keep listing the previous one's docs.
             self._project_model.refresh()
+            self._scan_queue = []
+            self.map_pane.clear()
             self._status.showMessage(f"Failed to open {root}")
         QMessageBox.warning(self, "Could not open repository", message)
 

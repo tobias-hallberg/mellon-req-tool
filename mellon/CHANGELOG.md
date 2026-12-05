@@ -8,6 +8,19 @@ All notable changes to Mellon. The format follows
 
 ### Added
 
+- **Document map.** The Project Explorer shows the repository's documents
+  beside the documents list as a tree that hangs downward: each document one
+  row below its lowest parent, with a line up to each parent labelled with
+  the link types and the child's coverage of the parent (coloured from 90 %
+  and 50 %). Lines with suspect links are dashed and counted, and boxes
+  count their outgoing suspect links; the map is drawn first and the suspect
+  scan (shared with the Document Editors) fills them in. Hover or focus a
+  box to trace it, click to select it in the list, double-click to open it.
+  Fit and Coverage toggles, a details area with each parent and child, a
+  failed document in the top row, and New Document… for an empty
+  repository. New `docmap` module (`build_map`, `layout`),
+  `DocumentService.document_map` and MCP `document_map` (47 tools).
+  Specified in `MELLON-SRS` (Document map) and verified in `MELLON-STS`.
 - **Document folders.** Documents can live in grouping folders to any depth,
   for example `System/VCU3-SyRS` or `Software/Verification/VCU3-STS`. Links,
   suspect detection, coverage, trace, Compare, merge and `mellon-check` work
@@ -59,6 +72,9 @@ All notable changes to Mellon. The format follows
   argument, the response is unchanged.
 
 ### Changed
+
+- The Project Explorer opens 1180 px wide, to make room for the map; a
+  narrower saved size is widened once.
 
 - Two documents with the same id are both reported as failing to load, each
   naming the other's folder, instead of the whole repository failing to

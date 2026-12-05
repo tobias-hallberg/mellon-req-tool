@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-56">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_docmap.py::test_boxes_sit_on_their_rows_without_overlapping
+tests/test_docmap.py::test_skipping_lines_pass_between_boxes
+tests/test_docmap.py::test_no_crossings_when_each_document_has_at_most_one_parent
+tests/test_docmap.py::test_the_same_repository_is_placed_the_same_way_every_time</attr>
+  <description>Draw repositories with lines that skip rows, and repositories where each document has at most one parent; a skipping line passes between the boxes of the rows it skips, no lines cross in the second kind, and drawing a repository again, with its documents listed in another order, places everything the same way.</description>
+</object>

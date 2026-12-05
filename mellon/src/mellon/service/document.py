@@ -41,6 +41,7 @@ from ..git_ops import (
 )
 from ..git_ops import commit as git_commit
 from ..loader import LoaderError, load_document
+from ..docmap import DocumentMap, build_map
 from ..repo import (
     DocLoadError,
     LoadedDoc,
@@ -519,6 +520,38 @@ class DocumentService:
             for did, statuses in out.items():
                 self._cache.put_suspect_status(did, statuses, head)
         return out
+
+    def cached_suspect_scan(self, doc_id: str) -> list[LinkStatus] | None:
+        """The cached scan of `doc_id` at the current HEAD, or None (also
+        without a cache). Never scans."""
+        if self._cache is None:
+            return None
+        hit = self._cache.suspect_status(doc_id, self._git_head())
+        return None if hit is None else list(hit)
+
+    def document_map(self, *, scan: bool = True) -> DocumentMap:
+        """The document map of the repository (see `docmap.build_map`).
+
+        With `scan`, every loaded document's suspect scan is taken (through
+        the cache, as `scan_suspects` does). Without it, only scans already
+        cached are used, and documents without one get unknown counts: the
+        GUI shows the map first and scans afterwards.
+        """
+        root = self._require_repo_root()
+        errors: list[DocLoadError] = []
+        docs = self.get_all_documents(load_errors=errors)
+        scans: dict[str, list[LinkStatus]] = {}
+        for did in docs:
+            if scan:
+                try:
+                    scans[did] = self.scan_suspects(did)[did]
+                except ServiceError:
+                    continue  # no git: the map shows no suspect counts
+            else:
+                hit = self.cached_suspect_scan(did)
+                if hit is not None:
+                    scans[did] = hit
+        return build_map(root, docs, errors, scans)
 
     def _git_head(self) -> str | None:
         """Short HEAD hash of the repo root's git repo; None without git or

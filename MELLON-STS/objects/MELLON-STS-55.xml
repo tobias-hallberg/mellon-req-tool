@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-55">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_is_shown_beside_the_documents_list
+tests/test_docmap.py::test_build_map_has_a_box_per_document_with_counts
+tests/test_docmap.py::test_rows_follow_the_lowest_parent
+tests/test_docmap.py::test_a_document_below_two_parents_sits_under_the_lower_one
+tests/test_docmap.py::test_parent_cycles_still_get_rows
+tests/test_docmap.py::test_lines_run_from_child_top_to_parent_bottom</attr>
+  <description>Open a repository whose documents trace over several rows; beside the documents list the map shows one box per document with its id, title and number of objects of each type, each document one row below its lowest parent, and a line from each document to each of its parents with an arrowhead at the parent.</description>
+</object>

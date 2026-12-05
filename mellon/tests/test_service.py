@@ -1453,3 +1453,49 @@ def test_undo_names_documents_in_folders(svc_cached: DocumentService) -> None:
     [(_doc, _label, added)] = steps
     assert svc_cached.undo_changes(added) == ("HWRS",)
     assert svc_cached.get_document("HWRS").objects == {}
+
+
+# --- document map -------------------------------------------------------------
+
+
+def test_document_map_uses_the_cached_suspect_scans(git_repo: Path) -> None:
+    svc = DocumentService(git_repo, cache=True)
+    first = svc.document_map(scan=False)
+    assert first.box("CHILD").suspect is None  # nothing scanned yet
+    assert first.line("CHILD", "PARENT").suspect is None
+    # A scan the editor takes is the one the map shows.
+    svc.scan_suspects("CHILD")
+    after = svc.document_map(scan=False)
+    assert after.box("CHILD").suspect == 1
+    assert after.line("CHILD", "PARENT").suspect == 1
+    assert after.box("PARENT").suspect is None
+    # A full map scans what is missing, into the same cache.
+    svc.document_map()
+    assert svc.cached_suspect_scan("PARENT") == []
+
+
+def test_document_map_changes_nothing_on_disk(git_repo: Path) -> None:
+    import subprocess
+
+    def state() -> tuple:
+        git = ["git", "-C", str(git_repo)]
+        return (
+            subprocess.run([*git, "status", "--porcelain", "--ignored"],
+                           capture_output=True, text=True, check=True).stdout,
+            (git_repo / ".git" / "index").read_bytes(),
+            subprocess.run([*git, "show-ref", "--head"],
+                           capture_output=True, text=True, check=True).stdout,
+            _files_outside_git(git_repo),
+        )
+
+    before = state()
+    DocumentService(git_repo, cache=True).document_map()
+    DocumentService(git_repo).document_map()
+    assert state() == before
+
+
+def _files_outside_git(root: Path) -> dict[Path, bytes]:
+    return {
+        p: p.read_bytes() for p in root.rglob("*")
+        if p.is_file() and ".git" not in p.relative_to(root).parts
+    }
