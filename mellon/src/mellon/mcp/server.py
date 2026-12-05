@@ -34,12 +34,11 @@ from typing import Any, Literal
 from lxml import etree
 from mcp.server.fastmcp import FastMCP
 
-from ..editor import EditorError, _child_path
 from ..drawio import find_drawio
 from ..export import TectonicError, pdf as export_pdf
 from ..git_ops import GitError, discover_repo
 from .. import __version__, git_ops
-from ..repo import DocLoadError, discover_documents
+from ..repo import DocLoadError, discover_documents, find_document
 from ..schema import Table, TableCell, TableColumn, TableRow
 from ..service import DocumentService, ErrorCode, ServiceError
 from .serialize import (
@@ -131,28 +130,30 @@ def _require_doc(doc_id: str) -> Path:
     in-band error dict used for per-object write failures.
     """
     root = _require_root()
-    try:
-        # A doc_id names a folder directly under the root; "../X/X" must not
-        # reach a manifest that happens to exist outside it.
-        folder = _child_path(root, doc_id)
-    except EditorError:
-        folder = None
-    if (
-        folder is None
-        or not folder.is_dir()
-        or not (folder / f"{doc_id}.xml").is_file()
-    ):
+    # Found by walking the repo's folders, so a doc_id is only ever compared
+    # with folder names: "../X/X" can't reach outside the root.
+    folder = find_document(root, doc_id)
+    if folder is None:
         raise ValueError(f"No document {doc_id!r} in repo at {root}")
     return folder
+
+
+def _doc_rel(folder: Path, root: Path) -> str:
+    """A document folder's path relative to `root`, with `/` separators."""
+    try:
+        return folder.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return folder.name
 
 
 def _rel(path: Path) -> str:
     return path.resolve().relative_to(_require_root()).as_posix()
 
 
-def _figure_rel(doc_id: str, obj_id: str) -> str:
-    """Repo-relative path of an object's figure (whether or not it exists)."""
-    return f"{doc_id}/figures/{obj_id}.svg"
+def _figure_rel(doc_rel: str, obj_id: str) -> str:
+    """Repo-relative path of an object's figure (whether or not it exists);
+    `doc_rel` is the document's folder relative to the repo root."""
+    return f"{doc_rel}/figures/{obj_id}.svg"
 
 
 def _rels(paths) -> list[str]:
@@ -254,7 +255,7 @@ def list_documents(include: list[str] | None = None) -> list[dict]:
         out.append(
             document_summary_to_dict(
                 loaded.document,
-                folder=str(loaded.folder.relative_to(root)),
+                folder=_doc_rel(loaded.folder, root),
                 current_issue=svc.current_issue(loaded.document.id),
                 include=inc,
             )
@@ -263,7 +264,7 @@ def list_documents(include: list[str] | None = None) -> list[dict]:
         out.append(
             {
                 "doc_id": err.doc_id,
-                "folder": str(err.folder.relative_to(root)),
+                "folder": _doc_rel(err.folder, root),
                 "load_error": load_error_to_dict(err, root),
             }
         )
@@ -475,10 +476,11 @@ def inspect_object(
     if include_history:
         try:
             repo, root = discover_repo(folder)
-            rel = f"{doc_id}/objects/{obj_id}.xml"
+            doc_rel = _doc_rel(folder, root)
+            rel = f"{doc_rel}/objects/{obj_id}.xml"
             if (root / rel).exists():
                 result["history"] = git_ops.log_for_path(
-                    repo, [rel, _figure_rel(doc_id, obj_id)], max_entries=history_max
+                    repo, [rel, _figure_rel(doc_rel, obj_id)], max_entries=history_max
                 )
             else:
                 result["history"] = []
@@ -1671,12 +1673,16 @@ def create_document(
     title: str = "",
     parent_docs: list[str] | None = None,
     attr_schema: list[dict] | None = None,
+    folder: str = "",
     commit_message: str | None = None,
 ) -> dict:
     """Create a new document (folder + manifest) in the repo.
 
-    `doc_id` must be unique and contain only letters, digits, hyphens, and
-    underscores (e.g. "VCU3-HRS"). `parent_docs` lists upstream document IDs
+    `doc_id` must be unique across the repo and contain only letters, digits,
+    hyphens, and underscores (e.g. "VCU3-HRS"). `folder` is the grouping
+    folder to create it in, relative to the repo root with `/` separators
+    (e.g. "Hardware/Specs"; "" for the root); missing folders are created,
+    and it must not be inside another document's folder. `parent_docs` lists upstream document IDs
     this document derives requirements from. `attr_schema` defines the
     attribute columns; each entry is
       {"name": str, "kind": "enum"|"text", "required": bool, "options": [str]}
@@ -1693,14 +1699,15 @@ def create_document(
     _guard_write()
     log.info("create_document %s", doc_id)
     root = _require_root()
-    folder = root / doc_id
     try:
         result = _svc().create_document(
-            doc_id, title=title, parents=parent_docs, attr_schema=attr_schema
+            doc_id, title=title, parents=parent_docs, attr_schema=attr_schema,
+            folder=folder,
         )
     except ServiceError as e:
         return _service_error_result(e, message=f"failed to create document {doc_id!r}")
-    rel_folder = folder.relative_to(root).as_posix()
+    folder = find_document(root, doc_id) or root / doc_id
+    rel_folder = _doc_rel(folder, root)
     affected = [folder / f"{doc_id}.xml"]
     # Written alongside the manifest when no attr_schema is given.
     rules = folder / f"{doc_id}.rules.xml"
@@ -2152,12 +2159,13 @@ def git_history(doc_id: str, obj_id: str, max_entries: int = 10) -> list[dict]:
         repo, root = discover_repo(folder)
     except GitError:
         return []
-    rel = f"{doc_id}/objects/{obj_id}.xml"
+    doc_rel = _doc_rel(folder, root)
+    rel = f"{doc_rel}/objects/{obj_id}.xml"
     if not (root / rel).exists():
         raise ValueError(f"No object {obj_id!r} in document {doc_id!r}")
     try:
         return git_ops.log_for_path(
-            repo, [rel, _figure_rel(doc_id, obj_id)], max_entries=max_entries
+            repo, [rel, _figure_rel(doc_rel, obj_id)], max_entries=max_entries
         )
     except GitError:
         return []
@@ -2169,10 +2177,10 @@ def show_object_at(doc_id: str, obj_id: str, commit_ref: str) -> dict:
     log.info("show_object_at %s %s @ %s", doc_id, obj_id, commit_ref)
     folder = _require_doc(doc_id)
     try:
-        repo, _ = discover_repo(folder)
+        repo, git_root = discover_repo(folder)
     except GitError as e:
         raise ValueError(f"{doc_id} is not inside a git repo") from e
-    rel = f"{doc_id}/objects/{obj_id}.xml"
+    rel = f"{_doc_rel(folder, git_root)}/objects/{obj_id}.xml"
     xml = git_ops.show_blob_at(repo, rel, commit_ref)
     parsed = _parse_object_xml(xml)
     import pygit2
@@ -2289,8 +2297,10 @@ def review_suspect_link(
     current_commit = status.current_hash if status is not None else None
 
     repo, root = discover_repo(folder)
-    target_rel = f"{target_doc}/objects/{target_id}.xml"
-    figure_rel = _figure_rel(target_doc, target_id)
+    target_folder = find_document(root, target_doc)
+    target_doc_rel = _doc_rel(target_folder, root) if target_folder is not None else target_doc
+    target_rel = f"{target_doc_rel}/objects/{target_id}.xml"
+    figure_rel = _figure_rel(target_doc_rel, target_id)
     target_path = root / target_rel
 
     parent_now: dict | None = None

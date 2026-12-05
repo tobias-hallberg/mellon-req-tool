@@ -107,7 +107,7 @@ claude mcp add mellon -- "$env:LOCALAPPDATA\Programs\Mellon\mellon-mcp.exe"
 ## What Mellon expects of a repository
 
 - The repository root is the git work-tree root, with full (not shallow) history.
-- Each document is a folder directly under the root, named by its document ID and containing `<id>/<id>.xml`. Any top-level folder of that shape is treated as a document.
+- Each document is a folder named by its document ID and containing `<id>/<id>.xml`, directly under the root or in grouping folders such as `System/` or `Software/Verification/`. Any folder of that shape is treated as a document; ids must be unique across the repository.
 - LF line endings. Commit a `.gitattributes` with `* text=auto eol=lf` once per team repo.
 - Pulling, pushing and merging happen in your git client. Mellon only commits.
 

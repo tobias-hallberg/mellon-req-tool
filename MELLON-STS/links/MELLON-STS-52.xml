@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-STS-52">
+  <link target-doc="MELLON-SRS" target-id="MELLON-SRS-101" type="verifies" ack="97c0135"/>
+  <link target-doc="MELLON-SRS" target-id="MELLON-SRS-102" type="verifies" ack="97c0135"/>
+  <link target-doc="MELLON-SRS" target-id="MELLON-SRS-103" type="verifies" ack="97c0135"/>
+</links>

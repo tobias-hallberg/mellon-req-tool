@@ -35,7 +35,7 @@ from .filter import (
 from .git_ops import GitError, _replace_file, discover_repo
 from .link_index import current_hashes
 from .loader import LoaderError, load_document
-from .repo import DocLoadError, load_sibling_docs
+from .repo import DocLoadError, doc_folder_names, find_document, load_sibling_docs
 from .schema import (
     TABLE_ALIGNMENTS,
     Document,
@@ -352,6 +352,30 @@ def create_object(
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
+_FOLDER_PART_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 _.-]*(?<![ .])$")
+
+
+def _grouping_folder(root: Path, folder: str) -> Path:
+    """`root / folder` for a grouping folder given as a `/`-separated path
+    relative to `root` ("" for the root itself), checked: plain names only,
+    none starting with a dot, and none of them a document's folder."""
+    parts = [p for p in folder.replace("\\", "/").split("/") if p]
+    out = root
+    for part in parts:
+        if not _FOLDER_PART_RE.match(part):
+            raise EditorError(
+                f"invalid folder {folder!r}: {part!r} must use letters, digits, "
+                "spaces, dots, hyphens or underscores, and not start with a dot"
+            )
+        out = out / part
+        if (out / f"{part}.xml").is_file():
+            raise EditorError(
+                f"invalid folder {folder!r}: {out.relative_to(root).as_posix()} "
+                "is a document's folder"
+            )
+    return out
+
+
 def create_document(
     root: Path,
     doc_id: str,
@@ -359,8 +383,13 @@ def create_document(
     title: str = "",
     parents: list[str] | None = None,
     attr_schema: list[dict] | None = None,
+    folder: str = "",
 ) -> Path:
     """Create a new document folder + manifest under *root*. Returns the folder path.
+
+    *folder* is the grouping folder to create it in, relative to *root* with
+    `/` separators ("" for the root); missing folders are created. The id must
+    not be used by any other document in the repository.
 
     *attr_schema* entries: {"name": str, "kind": "enum"|"text", "required": bool,
     "options": [str]}  — options required for kind "enum".
@@ -370,9 +399,20 @@ def create_document(
             f"invalid doc_id {doc_id!r}: use only letters, digits, hyphens, underscores"
         )
     title = _sanitize_text(title, "title")
-    folder = root / doc_id
-    if folder.exists():
-        raise EditorError(f"document already exists: {folder}")
+    group = _grouping_folder(root, folder)
+    used = sorted(p for p in doc_folder_names(root) if p.rsplit("/", 1)[-1] == doc_id)
+    if used:
+        raise EditorError(f"document already exists: {doc_id!r} is at {used[0]}")
+    folder_path = group / doc_id
+    if folder_path.exists():
+        raise EditorError(f"document already exists: {folder_path}")
+    # Grouping folders this call creates, removed again if it fails.
+    made = []
+    probe = group
+    while probe != root and not probe.exists():
+        made.append(probe)
+        probe = probe.parent
+    folder = folder_path
 
     if attr_schema is None:
         effective_schema = DEFAULT_ATTR_SCHEMA
@@ -382,7 +422,7 @@ def create_document(
         write_default_rules = False
 
     try:
-        folder.mkdir()
+        folder.mkdir(parents=True)
         (folder / "objects").mkdir()
         _write_manifest(
             folder, doc_id, title=title, parents=parents or [], attr_schema=effective_schema
@@ -391,6 +431,11 @@ def create_document(
             _write_rules_file(folder, doc_id, DEFAULT_RULES)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
+        for path in made:  # deepest first
+            try:
+                path.rmdir()
+            except OSError:
+                break
         raise
 
     return folder
@@ -1845,9 +1890,14 @@ def _compute_ack(folder: Path, target_doc: str, target_id: str) -> str | None:
         repo, repo_root = discover_repo(folder)
     except GitError:
         return None
-    rel = f"{target_doc}/objects/{target_id}.xml"
-    target_path = repo_root / rel
-    if not target_path.is_file():
+    target_folder = folder if folder.name == target_doc else find_document(repo_root, target_doc)
+    if target_folder is None:
+        return None
+    try:
+        doc_rel = target_folder.resolve().relative_to(repo_root).as_posix()
+    except (ValueError, OSError):
+        return None
+    if not (repo_root / doc_rel / "objects" / f"{target_id}.xml").is_file():
         return None
     # The suspect scan's own answer, so a new link starts OK.
-    return current_hashes(repo, target_doc, [target_id])[target_id]
+    return current_hashes(repo, doc_rel, [target_id])[target_id]

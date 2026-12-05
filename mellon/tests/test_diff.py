@@ -743,3 +743,35 @@ def test_unparseable_manifest_is_reported(tmp_git: Path, spec: Path) -> None:
 def test_default_versions_before_the_first_commit(tmp_git: Path) -> None:
     editor.create_document(tmp_git, "SPEC", title="Spec")
     assert default_versions(tmp_git, "SPEC") == (None, WORKING_COPY)
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+def test_compare_finds_a_moved_document_at_each_version(tmp_git: Path) -> None:
+    import shutil
+
+    from mellon.diff import WORKING_COPY, document_versions
+
+    _write_object(tmp_git, "DOC", "DOC-1", {"type": "Requirement"}, "Before")
+    (tmp_git / "DOC" / "DOC.xml").write_text("<document id=\"DOC\"/>", encoding="utf-8")
+    c1 = commit(tmp_git, "at the root")
+    (tmp_git / "Specs").mkdir()
+    shutil.move(str(tmp_git / "DOC"), str(tmp_git / "Specs" / "DOC"))
+    _write_object(tmp_git, "Specs/DOC", "DOC-1", {"type": "Requirement"}, "After")
+    c2 = commit(tmp_git, "moved into Specs and edited")
+
+    diff = compare_document(tmp_git, "DOC", c1, c2)
+    assert diff.added_objects == () and diff.removed_objects == ()
+    [delta] = diff.modified_objects
+    assert delta.obj_id == "DOC-1"
+
+    # The working copy is found in its folder too.
+    _write_object(tmp_git, "Specs/DOC", "DOC-1", {"type": "Requirement"}, "Uncommitted")
+    diff = compare_document(tmp_git, "DOC", c2, WORKING_COPY)
+    [delta] = diff.modified_objects
+    assert delta.obj_id == "DOC-1"
+
+    # The move commit is among the versions offered for the document.
+    commits = [v.ref for v in document_versions(tmp_git, "DOC") if v.kind == "commit"]
+    assert any(r.startswith(c2) for r in commits)

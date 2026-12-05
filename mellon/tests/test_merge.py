@@ -365,3 +365,44 @@ def test_outline_merge_keeps_ours_when_both_moved():
     ours = [["H1", []], ["H2", [["A", []]]], ["H3", []]]
     theirs = [["H1", []], ["H2", []], ["H3", [["A", []]]]]
     assert _merge_outline(base, ours, theirs) == ours
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+def test_merge_resolves_documents_in_grouping_folders(repo: Path):
+    """The renumbering clash, with SRS and STS moved into grouping folders."""
+    import shutil
+
+    (repo / "Software" / "Verification").mkdir(parents=True)
+    shutil.move(str(repo / SRS), str(repo / "Software" / SRS))
+    shutil.move(str(repo / STS), str(repo / "Software" / "Verification" / STS))
+    _commit(repo, "move into folders")
+    srs, sts = repo / "Software" / SRS, repo / "Software" / "Verification" / STS
+
+    _branch(repo, "a")
+    a1 = _new_req(srs, "VCU3-SRS-14", "A first")
+    _commit(repo, "a", when=1_700_000_000)
+    _branch(repo, "b")
+    b1 = _new_req(srs, "VCU3-SRS-19", "B only")
+    add_link(sts, "VCU3-STS-1", SRS, b1, "verifies")
+    _commit(repo, "b", when=1_700_000_100)
+    assert a1 == b1
+    _merge(repo, "a", "b")
+
+    plan = merge.plan(repo)
+    [r] = plan.renumbered
+    assert (r.doc_id, r.obj_id, r.side) == (SRS, a1, "theirs")
+    assert plan.outside == ()
+
+    merge.resolve(repo)
+
+    assert _conflicts(repo) == []
+    docs = load_all(repo)
+    assert docs[SRS].folder == srs
+    merged_srs, merged_sts = docs[SRS].document, docs[STS].document
+    assert merged_srs.objects[a1].description == "A first"
+    assert merged_srs.objects[r.new_id].description == "B only"
+    assert (SRS, r.new_id) in _links_to(merged_sts, "VCU3-STS-1")
+    assert not (repo / SRS).exists()  # nothing written back at the root
+    _git(repo, "commit", "-q", "--no-edit")

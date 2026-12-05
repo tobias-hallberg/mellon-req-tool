@@ -46,6 +46,7 @@ from ..repo import (
     LoadedDoc,
     all_objects as repo_all_objects,
     doc_folder_names,
+    find_document,
     incoming_links as repo_incoming_links,
     load_all,
     parent_doc_ids as repo_parent_doc_ids,
@@ -221,17 +222,10 @@ class DocumentService:
 
     def _doc_folder(self, doc_id: str) -> Path:
         root = self._require_repo_root()
-        try:
-            # A doc_id names a folder directly under the repo; "../X/X" must
-            # not reach a manifest that happens to exist outside it.
-            folder = editor._child_path(root, doc_id)
-        except EditorError:
-            folder = None
-        if (
-            folder is None
-            or not folder.is_dir()
-            or not (folder / f"{doc_id}.xml").is_file()
-        ):
+        # Found by walking the repository's folders, so a doc_id is only ever
+        # compared with folder names: "../X/X" can't reach outside it.
+        folder = find_document(root, doc_id)
+        if folder is None:
             raise ServiceError(
                 ErrorCode.NOT_FOUND, f"document {doc_id!r} not found under {root}"
             )
@@ -643,8 +637,12 @@ class DocumentService:
             repo, root = discover_repo(folder)
         except GitError as e:
             raise ServiceError(ErrorCode.GIT, str(e)) from e
+        try:
+            rel = folder.resolve().relative_to(root).as_posix()
+        except ValueError as e:
+            raise ServiceError(ErrorCode.GIT, f"{folder} is outside the git repository") from e
         if obj_id is None:
-            paths = [f"{doc_id}/{doc_id}.xml"]
+            paths = [f"{rel}/{doc_id}.xml"]
         else:
             # Ensure the object exists so we give a useful error up front.
             doc = self._load(doc_id).document
@@ -652,7 +650,7 @@ class DocumentService:
                 raise ServiceError(
                     ErrorCode.NOT_FOUND, f"no object {obj_id!r} in document {doc_id!r}"
                 )
-            paths = [f"{doc_id}/objects/{obj_id}.xml", f"{doc_id}/figures/{obj_id}.svg"]
+            paths = [f"{rel}/objects/{obj_id}.xml", f"{rel}/figures/{obj_id}.svg"]
         try:
             return log_for_path(
                 repo, paths, max_entries=max_entries, since_commit=since_commit
@@ -1229,12 +1227,16 @@ class DocumentService:
         title: str = "",
         parents: list[str] | None = None,
         attr_schema: list[dict] | None = None,
+        folder: str = "",
     ) -> MutationResult[str]:
+        """Create a document, in grouping folder `folder` (relative to the
+        repo root, "" for the root)."""
         self._require_write()
         root = self._require_repo_root()
         try:
             editor.create_document(
-                root, doc_id, title=title, parents=parents, attr_schema=attr_schema
+                root, doc_id, title=title, parents=parents, attr_schema=attr_schema,
+                folder=folder,
             )
         except EditorError as e:
             raise _classify_editor_error(e) from e

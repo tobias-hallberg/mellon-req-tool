@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-49">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_collapsed_folders_stay_collapsed_after_refresh</attr>
+  <description>Collapse a folder and press F5; it stays collapsed and the others stay expanded. Open another repository; every folder starts expanded.</description>
+</object>

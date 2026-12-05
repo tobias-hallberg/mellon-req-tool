@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-46">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_mcp_read.py::test_list_documents_gives_folders_relative_to_the_root
+tests/test_mcp_write.py::test_create_document_in_a_folder
+tests/test_mcp_write.py::test_create_document_refuses_a_folder_inside_a_document</attr>
+  <description>List documents over MCP in a repository with grouping folders, and create a document in a folder over MCP, also inside a document's folder.</description>
+</object>

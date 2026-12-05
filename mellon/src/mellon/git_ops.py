@@ -484,11 +484,13 @@ def list_tree_filenames(
 def head_doc_folder_names(
     repo: pygit2.Repository, rel_dir: str = ""
 ) -> frozenset[str]:
-    """Names of the document folders directly under `rel_dir` in HEAD.
+    """Paths of the document folders under `rel_dir` in HEAD, relative to
+    `rel_dir` with `/` separators.
 
     The same rule as `repo.doc_folder_names` on the work tree: a folder
-    qualifies when HEAD has `<folder>/<folder_name>.xml`; dot-folders are
-    skipped. Empty for an unborn HEAD or a `rel_dir` HEAD doesn't have.
+    qualifies when HEAD has `<folder>/<folder_name>.xml`, at any depth, and
+    isn't searched further; dot-folders are skipped. Empty for an unborn
+    HEAD or a `rel_dir` HEAD doesn't have.
     """
     if repo.head_is_unborn:
         return frozenset()
@@ -501,18 +503,51 @@ def head_doc_folder_names(
             return frozenset()
         if not isinstance(tree, pygit2.Tree):
             return frozenset()
-    out: set[str] = set()
-    for entry in tree:
-        if entry.filemode != pygit2.GIT_FILEMODE_TREE or entry.name.startswith("."):
-            continue
-        sub = repo[entry.id]
-        try:
-            manifest = sub[f"{entry.name}.xml"]
-        except KeyError:
-            continue
-        if manifest.filemode in _REGULAR_FILEMODES:
-            out.add(entry.name)
-    return frozenset(out)
+    return frozenset(tree_doc_folders(repo, tree))
+
+
+def tree_doc_folders(repo: pygit2.Repository, tree: pygit2.Tree) -> list[str]:
+    """Paths (relative to `tree`, `/` separators) of the document folders in
+    `tree`, at any depth: the rule `repo.discover_documents` applies to the
+    work tree. Dot-folders are skipped, and document folders aren't searched
+    further."""
+    out: list[str] = []
+
+    def walk(t: pygit2.Tree, prefix: str) -> None:
+        for entry in t:
+            if entry.filemode != pygit2.GIT_FILEMODE_TREE or entry.name.startswith("."):
+                continue
+            sub = repo[entry.id]
+            try:
+                manifest = sub[f"{entry.name}.xml"]
+            except KeyError:
+                manifest = None
+            if manifest is not None and manifest.filemode in _REGULAR_FILEMODES:
+                out.append(f"{prefix}{entry.name}")
+            else:
+                walk(sub, f"{prefix}{entry.name}/")
+
+    walk(tree, "")
+    return out
+
+
+def tree_doc_folder(
+    repo: pygit2.Repository, tree: pygit2.Tree, doc_id: str
+) -> str | None:
+    """Path of document `doc_id`'s folder in `tree` (see `tree_doc_folders`);
+    None when no folder, or more than one, holds it. A document at the root
+    is returned without searching the rest of the tree."""
+    try:
+        entry = tree[doc_id]
+        if (
+            entry.filemode == pygit2.GIT_FILEMODE_TREE
+            and repo[entry.id][f"{doc_id}.xml"].filemode in _REGULAR_FILEMODES
+        ):
+            return doc_id
+    except KeyError:
+        pass
+    hits = [p for p in tree_doc_folders(repo, tree) if p.rsplit("/", 1)[-1] == doc_id]
+    return hits[0] if len(hits) == 1 else None
 
 
 def head_summary(repo: pygit2.Repository) -> tuple[str | None, str | None]:

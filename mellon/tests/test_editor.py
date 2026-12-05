@@ -1670,3 +1670,64 @@ def test_inner_failure_rolls_back_only_itself(
     assert doc.objects["DOC-1"].description == "Kept."
     assert doc.attribute("rationale") is not None
     assert [p.name for p in outer.paths] == ["DOC-1.xml"]
+
+
+# --- create_document in a grouping folder --------------------------------------
+
+
+def test_create_document_in_a_grouping_folder(tmp_path: Path) -> None:
+    from mellon.editor import create_document
+
+    folder = create_document(tmp_path, "HWRS", folder="Hardware/Specs")
+    assert folder == tmp_path / "Hardware" / "Specs" / "HWRS"
+    assert load_document(folder).id == "HWRS"
+    # Backslashes (Windows) mean the same.
+    assert create_document(tmp_path, "HWTS", folder="Hardware\\Tests").parent == (
+        tmp_path / "Hardware" / "Tests"
+    )
+
+
+def test_create_document_refuses_an_id_used_in_another_folder(tmp_path: Path) -> None:
+    from mellon.editor import create_document
+
+    create_document(tmp_path, "SRS", folder="Software")
+    with pytest.raises(EditorError, match="already exists: 'SRS' is at Software/SRS"):
+        create_document(tmp_path, "SRS", folder="Hardware")
+    with pytest.raises(EditorError, match="already exists"):
+        create_document(tmp_path, "SRS")
+    assert not (tmp_path / "Hardware").exists()
+
+
+def test_create_document_refuses_a_folder_inside_a_document(tmp_path: Path) -> None:
+    from mellon.editor import create_document
+
+    create_document(tmp_path, "SRS", folder="Software")
+    with pytest.raises(EditorError, match="Software/SRS is a document's folder"):
+        create_document(tmp_path, "X", folder="Software/SRS/more")
+    assert not (tmp_path / "Software" / "SRS" / "more").exists()
+
+
+@pytest.mark.parametrize("bad", [".hidden", "a/../b", "ok/..", "trailing.", "x/ y"])
+def test_create_document_refuses_bad_folder_names(tmp_path: Path, bad: str) -> None:
+    from mellon.editor import create_document
+
+    with pytest.raises(EditorError, match="invalid folder"):
+        create_document(tmp_path, "NEW", folder=bad)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_create_document_removes_folders_it_made_when_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mellon import editor
+
+    (tmp_path / "Existing").mkdir()
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(editor, "_write_manifest", boom)
+    with pytest.raises(OSError):
+        editor.create_document(tmp_path, "NEW", folder="Existing/New/Deeper")
+    assert [p.name for p in tmp_path.iterdir()] == ["Existing"]
+    assert list((tmp_path / "Existing").iterdir()) == []

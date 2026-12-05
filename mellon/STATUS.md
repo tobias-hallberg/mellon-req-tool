@@ -37,8 +37,13 @@ are documented in [USAGE.md](USAGE.md).
   - Slugs for views and filters must match `^[a-z0-9]+(-[a-z0-9]+)*$`.
   - Names that would resolve outside their folder are refused
     (`_child_path`).
-- **Repo discovery:** every top-level folder `X` that has `X/X.xml` is a
-  document; folders starting with `.` are skipped. A document that fails to
+- **Repo discovery:** every folder `X` that has `X/X.xml` is a document, at
+  the root or in grouping folders to any depth (`repo.discover_documents`,
+  `find_document`, `doc_folders`; `git_ops.tree_doc_folders` for a commit).
+  Document folders aren't searched further; dot-folders, git-ignored folders
+  and nested git repos are skipped. Two folders with the same id both fail to
+  load. Paths in history follow the document's folder, so a moved document
+  reads as changed (its incoming links turn suspect once). A document that fails to
   load is recorded as a `DocLoadError` (doc id, file, line, message, with an
   "(unresolved merge conflict?)" hint when the file has conflict markers)
   instead of disappearing.
@@ -739,7 +744,8 @@ Descriptions are plain text for now. This is an open question in
   - MCP pagination
   - harmonising MCP parameter names (that would break agents)
   - `manage_filter` and rules MCP tools
-  - monorepo or subfolder layouts (they are refused instead)
+  - opening a subfolder of a clone as the repo (refused instead; documents
+    in grouping folders are supported)
 - **Distribution:**
   - auto-update
   - MSIX or MSI packages

@@ -297,3 +297,93 @@ def test_folders_fingerprint_sees_a_same_size_replace(two_doc_repo):
     os.utime(tmp, ns=(stamp, stamp))
     os.replace(tmp, path)
     assert folders_fingerprint([doc]) != before
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+@pytest.fixture
+def nested_repo(two_doc_repo):
+    """two_doc_repo with PARENT moved to System/ and DOC to Software/Code/,
+    committed. Returns (root, parent_folder, doc_folder)."""
+    import shutil
+
+    root, parent, doc, _c1 = two_doc_repo
+    (root / "System").mkdir()
+    (root / "Software" / "Code").mkdir(parents=True)
+    shutil.move(str(parent), str(root / "System" / "PARENT"))
+    shutil.move(str(doc), str(root / "Software" / "Code" / "DOC"))
+    import subprocess
+
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    repo = pygit2.Repository(str(root))
+    index = repo.index
+    index.read()
+    sig = pygit2.Signature("Test", "test@example.com")
+    repo.create_commit(
+        "HEAD", sig, sig, "move into folders", index.write_tree(), [repo.head.target]
+    )
+    return root, root / "System" / "PARENT", root / "Software" / "Code" / "DOC"
+
+
+def _doc_at(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    (folder / f"{folder.name}.xml").write_text(
+        PARENT_MANIFEST.replace('id="PARENT"', f'id="{folder.name}"'), encoding="utf-8"
+    )
+
+
+def test_discover_documents_finds_documents_in_grouping_folders(nested_repo):
+    root, parent, doc = nested_repo
+    assert discover_documents(root) == [doc, parent]
+
+
+def test_discover_documents_skips_dot_ignored_and_nested_repo_folders(nested_repo):
+    root, parent, doc = nested_repo
+    _doc_at(root / ".tools" / "HIDDEN")
+    (root / ".gitignore").write_text("build/\n", encoding="utf-8")
+    _doc_at(root / "build" / "out" / "BUILT")
+    _doc_at(root / "vendor" / "lib" / "VENDORED")
+    pygit2.init_repository(str(root / "vendor"))
+    assert discover_documents(root) == [doc, parent]
+
+
+def test_discover_documents_does_not_search_inside_a_document(nested_repo):
+    root, parent, doc = nested_repo
+    _doc_at(doc / "extra" / "INNER")
+    assert discover_documents(root) == [doc, parent]
+
+
+def test_load_all_reports_both_documents_with_a_duplicate_id(nested_repo):
+    import shutil
+
+    root, _parent, doc = nested_repo
+    shutil.copytree(doc, root / "Hardware" / "DOC")
+    errors: list[DocLoadError] = []
+    docs = load_all(root, load_errors=errors)
+    assert set(docs) == {"PARENT"}
+    by_folder = {e.folder: e for e in errors}
+    assert set(by_folder) == {doc, root / "Hardware" / "DOC"}
+    assert "also in Hardware/DOC" in by_folder[doc].message
+    assert "also in Software/Code/DOC" in by_folder[root / "Hardware" / "DOC"].message
+    assert all(e.doc_id == "DOC" for e in errors)
+
+
+def test_find_document_and_doc_folders_reach_any_depth(nested_repo):
+    from mellon.repo import doc_folders, find_document
+
+    root, parent, doc = nested_repo
+    assert find_document(root, "DOC") == doc
+    assert find_document(root, "PARENT") == parent
+    assert find_document(root, "NOPE") is None
+    assert doc_folders(root) == {"DOC": doc, "PARENT": parent}
+    # A document moved since the last walk is found where it is now.
+    import shutil
+
+    shutil.move(str(doc), str(root / "DOC"))
+    assert find_document(root, "DOC") == root / "DOC"
+
+
+def test_doc_folder_names_gives_paths_relative_to_the_root(nested_repo):
+    root, _parent, _doc = nested_repo
+    assert doc_folder_names(root) == frozenset({"System/PARENT", "Software/Code/DOC"})

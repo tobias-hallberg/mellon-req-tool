@@ -110,9 +110,14 @@ class ProjectExplorerWindow(QMainWindow):
 
         self.controller = RepoController(self)
         self._editor_windows: dict[str, DocumentEditorWindow] = {}
-        # Top-level doc-folder names seen at the last load/refresh; compared
-        # on window activation to pick up docs created or deleted externally.
+        # Doc-folder paths seen at the last load/refresh; compared on window
+        # activation to pick up docs created, deleted or moved externally.
         self._known_doc_folders: frozenset[str] | None = None
+        # Grouping folders the user collapsed, for the repo in
+        # `_collapsed_root`; kept across refreshes, cleared for another repo.
+        self._collapsed: set[str] = set()
+        self._collapsed_root: Path | None = None
+        self._applying_folder_state = False
 
         # --- Documents section ------------------------------------------
         self._project_model = ProjectTreeModel(self.controller)
@@ -122,6 +127,10 @@ class ProjectExplorerWindow(QMainWindow):
         self._project_view.setRootIsDecorated(False)
         self._project_view.setEditTriggers(QTreeView.EditTrigger.NoEditTriggers)
         self._project_view.activated.connect(self._on_doc_activated)
+        self._project_view.collapsed.connect(lambda i: self._on_folder_toggled(i, False))
+        self._project_view.expanded.connect(lambda i: self._on_folder_toggled(i, True))
+        self._project_model.rebuilt.connect(self._apply_folder_state)
+        self._apply_folder_state()
 
         docs_widget = QWidget()
         docs_layout = QVBoxLayout(docs_widget)
@@ -313,6 +322,33 @@ class ProjectExplorerWindow(QMainWindow):
             10000,
         )
 
+    # --- folders in the documents list -----------------------------------
+
+    def _on_folder_toggled(self, index, expanded: bool) -> None:
+        if self._applying_folder_state:
+            return
+        path = ProjectTreeModel.folder_path_of(index)
+        if path is None:
+            return
+        (self._collapsed.discard if expanded else self._collapsed.add)(path)
+
+    def _apply_folder_state(self) -> None:
+        """After the list is rebuilt: arrows only when there are folders,
+        every folder expanded except those the user collapsed in this repo."""
+        model = self._project_model
+        self._project_view.setRootIsDecorated(model.has_folders())
+        root = self.controller.root
+        if root != self._collapsed_root:
+            self._collapsed = set()
+            self._collapsed_root = root
+        self._applying_folder_state = True
+        try:
+            for idx in model.folder_indexes():
+                path = ProjectTreeModel.folder_path_of(idx)
+                self._project_view.setExpanded(idx, path not in self._collapsed)
+        finally:
+            self._applying_folder_state = False
+
     def _check_doc_list_freshness(self) -> None:
         root = self.controller.root
         if root is None or self._known_doc_folders is None:
@@ -413,7 +449,7 @@ class ProjectExplorerWindow(QMainWindow):
     def _on_doc_activated(self, index) -> None:
         doc_id = ProjectTreeModel.doc_id_from_index(index)
         if doc_id is None:
-            return
+            return  # a folder: the view expands it (double-click, arrow keys)
         err = ProjectTreeModel.load_error_from_index(index)
         if err is not None:
             self._show_load_error(doc_id, describe_load_error(err))
@@ -442,19 +478,29 @@ class ProjectExplorerWindow(QMainWindow):
     def _new_document(self) -> None:
         if self.controller.service is None:
             return
-        dlg = NewDocumentDialog(self.controller, self)
+        folder = ProjectTreeModel.folder_from_index(self._project_view.currentIndex()) or ""
+        dlg = NewDocumentDialog(
+            self.controller, self, folder=folder,
+            folders=self._project_model.folder_paths(),
+        )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         doc_id = dlg.doc_id()
         try:
-            self.controller.require_service().create_document(doc_id, title=dlg.title())
+            self.controller.require_service().create_document(
+                doc_id, title=dlg.title(), folder=dlg.folder()
+            )
         except ServiceError as e:
             QMessageBox.warning(self, "Create document failed", str(e))
             return
         self._project_model.refresh()
         if self.controller.root is not None:
             self._known_doc_folders = doc_folder_names(self.controller.root)
-        self._status.showMessage(f"Created document {doc_id}", 3000)
+        index = self._project_model.index_of_doc(doc_id)
+        if index.isValid():
+            self._project_view.setCurrentIndex(index)
+        where = f" in {dlg.folder()}" if dlg.folder() else ""
+        self._status.showMessage(f"Created document {doc_id}{where}", 3000)
         self._open_document(doc_id)
 
     def _prompt_open_repo(self) -> None:

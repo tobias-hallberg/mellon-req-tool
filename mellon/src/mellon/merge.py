@@ -130,6 +130,9 @@ class _State:
     theirs_commit: pygit2.Commit
     base_oid: pygit2.Oid | None
     conflicted: tuple[str, ...]
+    # Document folders (repo-relative) in ours or theirs; a document's id is
+    # its folder's name.
+    dirs: tuple[str, ...] = ()
 
 
 def _open(root: Path) -> _State:
@@ -149,7 +152,7 @@ def _open(root: Path) -> _State:
     theirs = repo[heads[0]].peel(pygit2.Commit)
     base_oid = repo.merge_base(ours.id, theirs.id)
     base_tree = repo[base_oid].peel(pygit2.Commit).tree if base_oid else None
-    return _State(
+    st = _State(
         repo=repo,
         base=_doc_files(repo, base_tree) if base_tree is not None else {},
         ours=_doc_files(repo, ours.tree),
@@ -159,18 +162,23 @@ def _open(root: Path) -> _State:
         base_oid=base_oid,
         conflicted=_conflicted_paths(repo),
     )
+    st.dirs = tuple(_doc_ids(st.ours, st.theirs))
+    return st
 
 
-def _doc_files(repo: pygit2.Repository, tree: pygit2.Tree) -> Files:
-    """Every file of every document folder (`X/` holding `X/X.xml`) in `tree`."""
+def _doc_files(repo: pygit2.Repository, tree: pygit2.Tree, prefix: str = "") -> Files:
+    """Every file of every document folder (`X/` holding `X/X.xml`) in `tree`,
+    at any depth: other folders, except dot-folders, are searched in turn."""
     files: Files = {}
     for entry in tree:
-        if entry.type_str != "tree":
+        if entry.type_str != "tree" or entry.name.startswith("."):
             continue
         folder = repo[entry.id]
+        path = f"{prefix}{entry.name}"
         if f"{entry.name}.xml" not in folder:
+            files.update(_doc_files(repo, folder, f"{path}/"))
             continue
-        for rel, data in _walk(repo, folder, entry.name):
+        for rel, data in _walk(repo, folder, path):
             files[rel] = data
     return files
 
@@ -187,13 +195,29 @@ def _walk(
 
 
 def _doc_ids(*sides: Files) -> list[str]:
-    ids = set()
+    """The document folders (repo-relative paths) in `sides`: each folder
+    `.../X` that holds `X.xml`, unless it is inside another one."""
+    dirs = set()
     for files in sides:
         for path in files:
-            doc, _, rest = path.partition("/")
-            if rest == f"{doc}.xml":
-                ids.add(doc)
-    return sorted(ids)
+            folder, _, file = path.rpartition("/")
+            if folder and file == f"{_name(folder)}.xml":
+                dirs.add(folder)
+    return sorted(d for d in dirs if _owner(d, dirs) is None)
+
+
+def _name(folder: str) -> str:
+    """A document folder's name, which is the document's id."""
+    return folder.rsplit("/", 1)[-1]
+
+
+def _owner(path: str, dirs: Iterable[str]) -> str | None:
+    """The document folder `path` is inside, if any."""
+    best = None
+    for d in dirs:
+        if path.startswith(d + "/") and (best is None or len(d) > len(best)):
+            best = d
+    return best
 
 
 def _object_ids(files: Files, doc: str) -> dict[str, str]:
@@ -268,7 +292,7 @@ def _description(obj_data: bytes | None, limit: int | None = None) -> str:
 
 def _find_renumbered(st: _State) -> list[Renumbered]:
     out: list[Renumbered] = []
-    for doc in _doc_ids(st.ours, st.theirs):
+    for doc in st.dirs:
         base_ids = _object_ids(st.base, doc)
         ours_ids = _object_ids(st.ours, doc)
         theirs_ids = _object_ids(st.theirs, doc)
@@ -279,7 +303,7 @@ def _find_renumbered(st: _State) -> list[Renumbered]:
         both = [i for i in both if st.ours[ours_ids[i]] != st.theirs[theirs_ids[i]]]
         if not both:
             continue
-        next_n = _max_number(doc, base_ids, ours_ids, theirs_ids) + 1
+        next_n = _max_number(_name(doc), base_ids, ours_ids, theirs_ids) + 1
         for obj_id in both:
             path = ours_ids[obj_id]
             t_ours = _added_time(st, st.ours_commit, path)
@@ -287,9 +311,9 @@ def _find_renumbered(st: _State) -> list[Renumbered]:
             side: Side = "ours" if t_ours > t_theirs else "theirs"
             data = st.ours[path] if side == "ours" else st.theirs[path]
             out.append(Renumbered(
-                doc_id=doc,
+                doc_id=_name(doc),
                 obj_id=obj_id,
-                new_id=f"{doc}-{next_n}",
+                new_id=f"{_name(doc)}-{next_n}",
                 side=side,
                 text=_description(data, _EXCERPT_CHARS),
             ))
@@ -331,6 +355,7 @@ def _added_time(st: _State, tip: pygit2.Commit, path: str) -> int:
 
 def _renumber(files: Files, renames: Mapping[tuple[str, str], str]) -> Files:
     """`files` as if the renamed objects had their new ids from the start.
+    `renames` is keyed by (document folder, old id).
 
     Every link to a renamed id is retargeted: the id is new on this side,
     so only this side's objects can have meant this side's object.
@@ -352,14 +377,14 @@ def _renumber(files: Files, renames: Mapping[tuple[str, str], str]) -> Files:
         fig = f"{doc}/figures/{old}.svg"
         if fig in out:
             out[f"{doc}/figures/{new}.svg"] = out.pop(fig)
-        manifest = f"{doc}/{doc}.xml"
+        manifest = f"{doc}/{_name(doc)}.xml"
         if manifest in out:
             root = _parse(out[manifest])
             for ref in root.iter("ref"):
                 if ref.get("id") == old:
                     ref.set("id", new)
             out[manifest] = _dump(root)
-    by_target = {(doc, old): new for (doc, old), new in renames.items()}
+    by_target = {(_name(doc), old): new for (doc, old), new in renames.items()}
     for path, data in list(out.items()):
         if "/links/" not in path or not path.endswith(".xml"):
             continue
@@ -753,17 +778,20 @@ def _merge_outline(
 # --- plan and resolve ---------------------------------------------------------------
 
 
-def _kind(path: str) -> str:
-    doc, _, rest = path.partition("/")
-    if rest == f"{doc}.xml":
+def _kind(path: str, dirs: Iterable[str]) -> str:
+    doc = _owner(path, dirs)
+    if doc is None:
+        return "file"
+    rest = path[len(doc) + 1:]
+    if rest == f"{_name(doc)}.xml":
         return "manifest"
     head = rest.split("/", 1)[0]
     return {"links": "links", "objects": "object", "figures": "figure",
             "views": "view", "filters": "filter"}.get(head, "file")
 
 
-def _title(path: str) -> str:
-    kind = _kind(path)
+def _title(path: str, dirs: Iterable[str]) -> str:
+    kind = _kind(path, dirs)
     name = path.rsplit("/", 1)[-1]
     stem = name.split(".", 1)[0]
     if kind == "object":
@@ -777,8 +805,8 @@ def _title(path: str) -> str:
     return name
 
 
-def _in_docs(path: str, docs: set[str]) -> bool:
-    return path.partition("/")[0] in docs
+def _in_docs(path: str, docs: Iterable[str]) -> bool:
+    return _owner(path, docs) is not None
 
 
 @dataclass
@@ -795,14 +823,15 @@ def _compute(
     edits: Mapping[str, Mapping[str, str]],
     delete: Iterable[str],
 ) -> _Outcome:
-    docs = set(_doc_ids(st.ours, st.theirs))
+    docs = set(st.dirs)
+    dir_of = {_name(d): d for d in docs}
     delete = set(delete)
     renumbered = _find_renumbered(st)
     o = _renumber(st.ours, {
-        (r.doc_id, r.obj_id): r.new_id for r in renumbered if r.side == "ours"
+        (dir_of[r.doc_id], r.obj_id): r.new_id for r in renumbered if r.side == "ours"
     })
     t = _renumber(st.theirs, {
-        (r.doc_id, r.obj_id): r.new_id for r in renumbered if r.side == "theirs"
+        (dir_of[r.doc_id], r.obj_id): r.new_id for r in renumbered if r.side == "theirs"
     })
 
     # Every document file both sides changed, whatever git made of it — so a
@@ -814,11 +843,11 @@ def _compute(
     }
     affected |= {p for p in st.conflicted if _in_docs(p, docs)}
     for r in renumbered:
-        d = r.doc_id
+        d = dir_of[r.doc_id]
         for i in (r.obj_id, r.new_id):
             affected |= {f"{d}/objects/{i}.xml", f"{d}/links/{i}.xml",
                          f"{d}/figures/{i}.svg"}
-        affected.add(f"{d}/{d}.xml")
+        affected.add(f"{d}/{r.doc_id}.xml")
     for side, renamed in ((st.ours, o), (st.theirs, t)):
         affected |= {p for p in renamed if renamed.get(p) != side.get(p)}
         affected |= {p for p in side if p not in renamed}
@@ -836,14 +865,14 @@ def _compute(
         if b == tv:
             results[path] = ov
             continue
-        kind = _kind(path)
+        kind = _kind(path, docs)
         if kind == "links":
             results[path] = _merge_links(b, ov, tv)
             continue
         # The figure belongs to its object's hand merge.
         owner = path
         if kind == "figure":
-            doc = path.partition("/")[0]
+            doc = _owner(path, docs)
             owner = f"{doc}/objects/{path.rsplit('/', 1)[-1][:-4]}.xml"
         hand = hands.setdefault(owner, _Hand())
         mine = edits.get(owner, {})
@@ -875,7 +904,7 @@ def _compute(
             del results[path]
     hands = {p: h for p, h in hands.items() if h.conflicts or h.deleted_on}
     links = {
-        p: _traces(st, results, p) for p in hands if _kind(p) == "object"
+        p: _traces(st, results, p) for p in hands if _kind(p, docs) == "object"
     }
     outside = [p for p in st.conflicted if not _in_docs(p, docs)]
     return _Outcome(renumbered, results, hands, links, outside)
@@ -894,13 +923,15 @@ def _traces(
     st: _State, results: Mapping[str, bytes | None], obj_path: str
 ) -> tuple[Linked, ...]:
     """What the merged object links to, with the targets' merged text."""
-    doc = obj_path.partition("/")[0]
+    doc = _owner(obj_path, st.dirs)
     obj_id = obj_path.rsplit("/", 1)[-1][:-4]
     links_data = _merged_file(st, results, f"{doc}/links/{obj_id}.xml")
     _, links = _links_of(links_data)
+    dir_of = {_name(d): d for d in st.dirs}
     out = []
     for (tdoc, tid), attrs in links.items():
-        target = _merged_file(st, results, f"{tdoc}/objects/{tid}.xml")
+        tdir = dir_of.get(tdoc, tdoc)
+        target = _merged_file(st, results, f"{tdir}/objects/{tid}.xml")
         out.append(Linked(tdoc, tid, attrs.get("type", ""), _description(target)))
     return tuple(out)
 
@@ -949,8 +980,8 @@ def plan(root: str | Path) -> MergePlan:
     by_hand = tuple(
         HandMerge(
             path=p,
-            doc_id=p.partition("/")[0],
-            title=_title(p),
+            doc_id=_name(_owner(p, st.dirs) or p.partition("/")[0]),
+            title=_title(p, st.dirs),
             conflicts=tuple(h.conflicts),
             from_theirs=tuple(h.from_theirs),
             deleted_on=h.deleted_on,
@@ -984,7 +1015,7 @@ def resolve(
     root = Path(root).resolve()
     st = _open(root)
     results = _compute(st, edits or {}, delete).results
-    for doc in {p.partition("/")[0] for p in results}:
+    for doc in {_owner(p, st.dirs) for p in results} - {None}:
         _reconcile_outline(root, doc, results)
 
     index = st.repo.index
@@ -1015,7 +1046,7 @@ def _reconcile_outline(
     Keeping an object the other side deleted brings back a ref the outline
     merge dropped; deleting one drops its ref.
     """
-    manifest = f"{doc}/{doc}.xml"
+    manifest = f"{doc}/{_name(doc)}.xml"
     data = results.get(manifest)
     if data is None and manifest in results:
         return  # the document itself goes

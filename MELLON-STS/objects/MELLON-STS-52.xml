@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-52">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_new_document_starts_in_the_selected_folder
+tests/test_gui_folders.py::test_new_document_dialog_checks_the_folder
+tests/test_editor.py::test_create_document_in_a_grouping_folder
+tests/test_editor.py::test_create_document_refuses_an_id_used_in_another_folder
+tests/test_editor.py::test_create_document_refuses_a_folder_inside_a_document
+tests/test_editor.py::test_create_document_refuses_bad_folder_names
+tests/test_editor.py::test_create_document_removes_folders_it_made_when_it_fails</attr>
+  <description>Select a document in a grouping folder and choose New Document; the dialog starts in that folder and the document is created there. Type a new folder, a folder inside a document, a dot-folder and an id used in another folder; only the new folder is accepted.</description>
+</object>

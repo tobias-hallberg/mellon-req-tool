@@ -39,6 +39,7 @@ from .git_ops import (
     discover_repo,
     issue_tags,
     log_for_path,
+    tree_doc_folder,
 )
 from .loader import (
     LoaderError,
@@ -47,6 +48,7 @@ from .loader import (
     parse_manifest_bytes,
     parse_object_bytes,
 )
+from .repo import find_document
 from .schema import (
     Link,
     OutlineNode,
@@ -388,7 +390,7 @@ def document_versions(
 
     Raises ``GitError`` when `repo_root` isn't in a git repo.
     """
-    repo, _ = discover_repo(repo_root)
+    repo, git_root = discover_repo(repo_root)
     out = [Version(WORKING_COPY, "Working copy (uncommitted edits)", "working-copy")]
     if repo.head_is_unborn:
         return out
@@ -402,7 +404,7 @@ def document_versions(
         if name.endswith("/HEAD"):
             continue
         out.append(Version(name, f"Branch {name}", "branch"))
-    for entry in log_for_path(repo, doc_id, max_entries=max_commits):
+    for entry in log_for_path(repo, _head_rel(repo, git_root, doc_id), max_entries=max_commits):
         message = entry["message"]
         if len(message) > 60:
             message = message[:59] + "…"
@@ -429,18 +431,44 @@ def default_versions(repo_root: str | Path, doc_id: str) -> tuple[str | None, st
     issues = issue_tags(repo, doc_id, reachable_only=True)
     if not issues:
         return None, LATEST
-    head_tree = _doc_tree_id(repo.head.peel(pygit2.Commit), doc_id)
+    head_tree = _doc_tree_id(repo, repo.head.peel(pygit2.Commit), doc_id)
     _issue, tag, oid = issues[0]
-    if _doc_tree_id(repo[oid].peel(pygit2.Commit), doc_id) == head_tree:
+    if _doc_tree_id(repo, repo[oid].peel(pygit2.Commit), doc_id) == head_tree:
         return (issues[1][1] if len(issues) > 1 else None), LATEST
     return tag, LATEST
 
 
-def _doc_tree_id(commit: pygit2.Commit, doc_id: str) -> pygit2.Oid | None:
+def _doc_tree_id(
+    repo: pygit2.Repository, commit: pygit2.Commit, doc_id: str
+) -> pygit2.Oid | None:
     try:
-        return commit.tree[doc_id].id
+        return commit.tree[_tree_rel(repo, commit.tree, doc_id)].id
     except KeyError:
         return None
+
+
+def _tree_rel(repo: pygit2.Repository, tree: pygit2.Tree, doc_id: str) -> str:
+    """The document's folder in `tree`: where its manifest is, at any depth,
+    else `doc_id` at the root (a folder there counts even without its
+    manifest, as git sees it)."""
+    rel = tree_doc_folder(repo, tree, doc_id)
+    return rel if rel is not None else doc_id
+
+
+def _head_rel(repo: pygit2.Repository, repo_root: Path, doc_id: str) -> str:
+    """The document's folder relative to the repo root: where HEAD has it,
+    else where the work tree has it, else its id (a folder at the root)."""
+    if not repo.head_is_unborn:
+        rel = tree_doc_folder(repo, repo.head.peel(pygit2.Commit).tree, doc_id)
+        if rel is not None:
+            return rel
+    folder = find_document(repo_root, doc_id)
+    if folder is not None:
+        try:
+            return folder.resolve().relative_to(repo_root).as_posix()
+        except (ValueError, OSError):
+            pass
+    return doc_id
 
 
 def _short_oid(oid: pygit2.Oid) -> str:
@@ -458,6 +486,8 @@ class _Side:
 
     present: bool
     short: str
+    # the document's folder relative to the repo root, at this version
+    rel: str
     # stem -> content key (a blob id), for objects/*.xml, links/*.xml, figures/*.svg
     objects: dict[str, object]
     links: dict[str, object]
@@ -470,7 +500,7 @@ class _Side:
         raise NotImplementedError
 
     def path(self, doc_id: str, sub: str, stem: str) -> str:
-        return f"{doc_id}/{sub}/{self.names[(sub, stem)]}"
+        return f"{self.rel}/{sub}/{self.names[(sub, stem)]}"
 
 
 _SUBFOLDERS = (("objects", ".xml"), ("links", ".xml"), ("figures", ".svg"))
@@ -488,8 +518,10 @@ class _GitSide(_Side):
         self.names = {}
         self.manifest = None
         self._ids: dict[tuple[str, str], pygit2.Oid] = {}
+        # Wherever the document's folder was at this version.
+        self.rel = _tree_rel(repo, commit.tree, doc_id)
         try:
-            tree = repo[commit.tree[doc_id].id]
+            tree = repo[commit.tree[self.rel].id]
         except KeyError:
             tree = None
         self.present = isinstance(tree, pygit2.Tree)
@@ -526,8 +558,9 @@ class _DiskSide(_Side):
     """The working copy. Every file is read (there is no index of what
     changed), and keyed by its git blob hash so it compares with history."""
 
-    def __init__(self, folder: Path, doc_id: str) -> None:
+    def __init__(self, folder: Path, doc_id: str, rel: str) -> None:
         self.short = WORKING_COPY
+        self.rel = rel
         self.objects, self.links, self.figures = {}, {}, {}
         self.names = {}
         self.manifest = None
@@ -573,7 +606,12 @@ def _open_side(
     repo: pygit2.Repository, root: Path, doc_id: str, ref: str
 ) -> _Side:
     if ref == WORKING_COPY:
-        return _DiskSide(root / doc_id, doc_id)
+        folder = find_document(root, doc_id) or root / doc_id
+        try:
+            rel = folder.resolve().relative_to(root).as_posix()
+        except (ValueError, OSError):
+            rel = doc_id
+        return _DiskSide(folder, doc_id, rel)
     return _GitSide(repo, doc_id, ref)
 
 
@@ -681,7 +719,7 @@ def _read_manifest(
     be read (None when it can, or when the document isn't there)."""
     if not side.present:
         return None, {}, None
-    path = f"{doc_id}/{doc_id}.xml"
+    path = f"{side.rel}/{doc_id}.xml"
     if side.manifest is None:
         return None, {}, f"{path} is missing"
     try:

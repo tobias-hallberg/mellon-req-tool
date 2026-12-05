@@ -1687,3 +1687,19 @@ def test_export_document_real_compile(mcp_repo: Path) -> None:
     assert result["ok"] is True
     blob = Path(result["out_path"]).read_bytes()
     assert blob.startswith(b"%PDF")
+
+
+def test_create_document_in_a_folder(mcp_repo: Path) -> None:
+    result = server.create_document("HWRS", folder="Hardware/Specs")
+    assert result["ok"] is True, result
+    assert result["folder"] == "Hardware/Specs/HWRS"
+    assert "Hardware/Specs/HWRS/HWRS.xml" in result["affected_files"]
+    assert (mcp_repo / "Hardware" / "Specs" / "HWRS" / "HWRS.xml").is_file()
+    listed = {d["doc_id"]: d["folder"] for d in server.list_documents()}
+    assert listed["HWRS"] == "Hardware/Specs/HWRS"
+
+
+def test_create_document_refuses_a_folder_inside_a_document(mcp_repo: Path) -> None:
+    result = server.create_document("X", folder="PARENT/inner")
+    assert result["ok"] is False
+    assert "is a document's folder" in result["error"]

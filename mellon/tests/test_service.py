@@ -1412,3 +1412,33 @@ def test_compare_errors(git_repo: Path, mcp_repo: Path) -> None:
     with pytest.raises(ServiceError) as ei:
         svc.compare_document("NOPE", "HEAD", "HEAD")
     assert ei.value.code is ErrorCode.GIT
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+def test_create_document_in_a_folder_and_use_it(git_repo: Path) -> None:
+    svc = DocumentService(git_repo)
+    svc.create_document("HWRS", title="Hardware", folder="Hardware")
+    assert svc.get_loaded_document("HWRS").folder == git_repo / "Hardware" / "HWRS"
+    new_id = svc.create_object("HWRS", description="The board shall boot.").value
+    assert new_id in svc.get_document("HWRS").objects
+    assert "HWRS" in svc.get_all_documents()
+
+
+def test_git_log_reads_a_document_in_a_folder(git_repo: Path) -> None:
+    import shutil
+    import subprocess
+
+    (git_repo / "Group").mkdir()
+    shutil.move(str(git_repo / "CHILD"), str(git_repo / "Group" / "CHILD"))
+    subprocess.run(["git", "-C", str(git_repo), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(git_repo), "-c", "user.name=t", "-c", "user.email=t@x",
+         "commit", "-qm", "move CHILD into Group"],
+        check=True,
+    )
+    svc = DocumentService(git_repo)
+    entries = svc.git_log("CHILD", "CHILD-0")
+    assert [e["message"] for e in entries][:1] == ["move CHILD into Group"]
+    assert svc.git_log("CHILD")[0]["message"] == "move CHILD into Group"

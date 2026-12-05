@@ -674,8 +674,9 @@ def test_head_doc_folder_names_reads_the_last_commit(tmp_git: Path) -> None:
 
     shutil.rmtree(tmp_git / "DOC")  # gone from the work tree, still in HEAD
 
-    assert head_doc_folder_names(repo) == frozenset({"DOC"})
-    assert head_doc_folder_names(repo, ".") == frozenset({"DOC"})
+    # Documents in grouping folders count too, by their path.
+    assert head_doc_folder_names(repo) == frozenset({"DOC", "sub/INNER"})
+    assert head_doc_folder_names(repo, ".") == frozenset({"DOC", "sub/INNER"})
     assert head_doc_folder_names(repo, "sub") == frozenset({"INNER"})
     assert head_doc_folder_names(repo, "missing") == frozenset()
 
@@ -1173,3 +1174,27 @@ def test_log_for_path_includes_commit_oid(tmp_git: Path) -> None:
         assert "commit_oid" in entry
         assert len(entry["commit_oid"]) == 40
         assert entry["commit_oid"].startswith(entry["short_hash"])
+
+
+def test_tree_doc_folders_finds_documents_at_any_depth(tmp_git: Path) -> None:
+    from mellon.git_ops import tree_doc_folder, tree_doc_folders
+
+    _write(tmp_git, "TOP/TOP.xml", "<document/>")
+    _write(tmp_git, "System/SYS/SYS.xml", "<document/>")
+    _write(tmp_git, "System/Tests/STS/STS.xml", "<document/>")
+    _write(tmp_git, "System/SYS/inner/IN/IN.xml", "<document/>")  # inside a doc
+    _write(tmp_git, ".tools/HID/HID.xml", "<document/>")
+    _write(tmp_git, "A/DUP/DUP.xml", "<document/>")
+    _write(tmp_git, "B/DUP/DUP.xml", "<document/>")
+    commit(tmp_git, "seed")
+    repo = pygit2.Repository(str(tmp_git))
+    tree = repo.head.peel(pygit2.Commit).tree
+
+    assert sorted(tree_doc_folders(repo, tree)) == [
+        "A/DUP", "B/DUP", "System/SYS", "System/Tests/STS", "TOP",
+    ]
+    assert tree_doc_folder(repo, tree, "TOP") == "TOP"
+    assert tree_doc_folder(repo, tree, "STS") == "System/Tests/STS"
+    assert tree_doc_folder(repo, tree, "IN") is None
+    assert tree_doc_folder(repo, tree, "DUP") is None  # ambiguous
+    assert tree_doc_folder(repo, tree, "NOPE") is None

@@ -70,7 +70,7 @@ All run from inside `mellon/`:
 | `suspects.py` | `scan_document`, `scan_repo`, `ack_all` |
 | `link_index.py` | `current_hashes`: every object's last commit from one history walk, following `last_commit_for_paths`' rule. Answers are kept per commit, so they can't go stale, and in `.git/mellon-link-index.json`. `from_scratch` ignores them, for `mellon-check` |
 | `trace.py` | Recursive up/down traversal, cycle-safe |
-| `repo.py` | Multi-doc discovery, `load_all` + `DocLoadError` (failed docs are reported, not dropped), cross-doc incoming links, `folders_fingerprint`/`doc_folder_names` staleness helpers |
+| `repo.py` | Multi-doc discovery at any folder depth (`discover_documents`, `find_document`: documents can sit in grouping folders, ids stay unique), `load_all` + `DocLoadError` (failed docs, and both halves of a duplicate id, are reported, not dropped), cross-doc incoming links, `folders_fingerprint`/`doc_folder_names` staleness helpers |
 | `git_ops.py` | `pygit2` wrappers (`check_repo_root`, `last_commit_for_paths`, `commit`, `discard_paths`, `show_blob_at`, `blob_id_at`, `log_for_path`, `head_summary`, `dirty_paths_under`, `current_issue`, `create_issue_tag`) |
 | `check.py` | `mellon-check`: the CI gate (load errors, validation, suspect and broken links) |
 | `filter.py` | Saved-filter engine: `evaluate(doc, filt)`, operators per attribute kind |

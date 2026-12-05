@@ -644,3 +644,14 @@ def test_show_object_includes_table(mcp_repo: Path) -> None:
     assert [c["align"] for c in table["columns"]] == ["left", "right"]
     assert table["rows"][0]["header"] is True
     assert table["rows"][1]["cells"][0]["colspan"] == 2
+
+
+def test_list_documents_gives_folders_relative_to_the_root(mcp_repo: Path) -> None:
+    import shutil
+
+    (mcp_repo / "System").mkdir()
+    shutil.move(str(mcp_repo / "PARENT"), str(mcp_repo / "System" / "PARENT"))
+    listed = {d["doc_id"]: d["folder"] for d in server.list_documents()}
+    assert listed == {"PARENT": "System/PARENT", "CHILD": "CHILD"}
+    # Tools that take a doc_id reach it in its folder.
+    assert server.show_document("PARENT")["doc_id"] == "PARENT"

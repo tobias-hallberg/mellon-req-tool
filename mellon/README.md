@@ -20,7 +20,7 @@ Version 0.3.0. License GPL-3.0-or-later, © Tobias Hallberg (see `LICENSE`).
 
 Both commands accept `--version`.
 
-Both refuse a folder that is not the root of a full (non-shallow) git clone; `mellon-mcp` then exits with status 2. Documents are folders directly under that root. Mellon commits but never pulls or pushes.
+Both refuse a folder that is not the root of a full (non-shallow) git clone; `mellon-mcp` then exits with status 2. Documents are folders under that root, directly or in grouping folders. Mellon commits but never pulls or pushes.
 
 ## Install with uv
 
