@@ -5,7 +5,7 @@ reference. Two variants: dark (default) and light. Themes apply a
 `QPalette` to the live `QApplication` plus a small `QSS` for widgets palette
 doesn't cover (splitter handles, alternating rows, suspect banner).
 
-Theme choices persist via `QSettings("mellon", "mellon")`. "Follow system"
+Theme choices persist in the preferences file (`settings.make_settings()`). "Follow system"
 resolves at apply-time from `QApplication.styleHints().colorScheme()`.
 """
 

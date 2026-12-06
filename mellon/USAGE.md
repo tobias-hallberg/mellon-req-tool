@@ -331,7 +331,7 @@ The library exposes the filter engine as `mellon.evaluate_filter(doc, filter) ->
 
 **Active-filter persistence (GUI).** The GUI remembers the slug of the active filter per document, under the QSettings key `grid/active_filter/<doc_id>`.
 
-- **Where it is stored:** on Windows, in the registry at `HKCU\Software\mellon\mellon\grid\active_filter\<doc_id>`. On Linux and macOS, in the standard `QSettings("mellon","mellon")` location.
+- **Where it is stored:** in the GUI's preferences file, described under **Preferences** below.
 - **Reopening:** when you reopen the document, the matching filter from `<doc>/filters/` is applied again.
 - **Clearing:** the pill's `[×]` button or the `(none)` menu entry removes the key. The filter file itself is kept.
 
@@ -434,6 +434,15 @@ Export needs the `tectonic` binary. Mellon looks for it in this order:
 2. `<exe-dir>\tools\` in the installed build, which ships tectonic and a pre-filled TeX cache so that export works offline.
 3. `PATH`.
 4. `<project-root>/tools/` in a source checkout.
+
+**Preferences.** The GUI remembers the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. They live in one INI file per user, never in the registry:
+
+- Windows: `%APPDATA%\mellon\mellon.ini`
+- Linux and macOS: `~/.config/mellon/mellon.ini`
+
+Deleting the file resets every preference; the documents, views and filters in the repository are not affected. Uninstalling Mellon deletes it.
+
+Versions up to 0.3 kept these preferences in Qt's native store (on Windows, the registry under `HKCU\Software\mellon\mellon`). On start, the GUI moves anything it finds there into the INI file, keeping values the file already has, and removes it from the native store.
 
 **Error log.** Unexpected errors are shown in a dialog and appended to `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`. That is Qt's per-user app-data folder; on other operating systems the log is under the equivalent folder. If that folder can't be determined, the log goes to `<temp>\logs\mellon-gui.log`.
 

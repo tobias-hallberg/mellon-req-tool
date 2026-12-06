@@ -387,7 +387,12 @@ Explorer (with a tooltip for a detached HEAD).
 
 **Themes:** light and dark tokens in `gui/theme.py`.
 `ThemeManager` applies a `QPalette` plus QSS and saves the choice in
-`QSettings`.
+the preferences file.
+
+**Preferences** (`gui/settings.py`): one per-user INI file
+(`%APPDATA%\mellon\mellon.ini` on Windows), never the registry. On start,
+`migrate_native_settings` moves what versions up to 0.3 left in Qt's native
+store (the registry on Windows) into it. The uninstaller deletes both.
 
 **Saved views** (column visibility and order) live at
 `<doc>/views/<slug>.xml`.
@@ -799,7 +804,7 @@ src/mellon/
     theme.py                       ThemeManager singleton; tokens, QPalette+QSS, build_theme_menu
     delegates.py                   per-column grid delegates (state gutter, id, multi-line text +
                                    table preview, attr-kind)
-    settings.py                    QSettings factory (org/app names)
+    settings.py                    QSettings factory (per-user INI file) + move out of the registry
     dpi.py                         high-DPI helpers
     branding/                      app/window icons, About-dialog logo
     icons/                         theme-aware vector icons
