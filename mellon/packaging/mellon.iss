@@ -38,6 +38,18 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+; Versions up to 0.3 kept the GUI's preferences in the registry. The GUI moves
+; them to mellon.ini on start; uninstalling removes whatever is still there.
+; dontcreatekey: Setup itself never writes this key.
+Root: HKCU; Subkey: "Software\mellon\mellon"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\mellon"; Flags: dontcreatekey uninsdeletekeyifempty
+
+[UninstallDelete]
+; The GUI's preferences (QSettings INI file, roaming AppData).
+Type: files; Name: "{userappdata}\mellon\mellon.ini"
+Type: dirifempty; Name: "{userappdata}\mellon"
+
 [Icons]
 Name: "{autoprograms}\Mellon"; Filename: "{app}\mellon.exe"
 

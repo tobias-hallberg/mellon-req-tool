@@ -2,10 +2,8 @@
 <object id="MELLON-STS-41">
   <attr name="type">Test Case</attr>
   <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_repo.py::test_discover_documents_finds_documents_in_grouping_folders
-tests/test_repo.py::test_discover_documents_does_not_search_inside_a_document
-tests/test_repo.py::test_discover_documents_skips_dot_ignored_and_nested_repo_folders
-tests/test_git_ops.py::test_tree_doc_folders_finds_documents_at_any_depth
-tests/test_repo.py::test_doc_folder_names_gives_paths_relative_to_the_root</attr>
-  <description>Put documents in grouping folders at several depths, one inside a document's folder, and decoys in a dot-folder, a git-ignored folder and a nested git repository; only the documents in grouping folders are found, in the work tree and in a commit.</description>
+  <attr name="automated-tests">tests/test_gui_settings.py::test_earlier_native_preferences_move_to_the_ini_file
+tests/test_gui_settings.py::test_earlier_registry_preferences_move_and_the_key_is_deleted
+tests/test_gui_settings.py::test_no_native_preferences_leaves_no_ini_file</attr>
+  <description>Leave preferences in the native store, one of them also in the INI file, and start the migration; the INI file holds every key with its own value winning, the native store is empty (on Windows its registry key is deleted), and a second run moves nothing. With no native preferences, no INI file is created.</description>
 </object>

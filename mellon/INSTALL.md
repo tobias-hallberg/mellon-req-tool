@@ -84,7 +84,8 @@ PowerShell:
   same folder and removes the previous version's `_internal\` first. MCP client
   configs keep working because the path does not change.
 - **Uninstall:** Windows **Settings → Apps** (Installed apps, or Apps & features
-  on Windows 10) **→ Mellon → Uninstall**. The MCP
+  on Windows 10) **→ Mellon → Uninstall**. This also deletes your GUI
+  preferences (`%APPDATA%\mellon\mellon.ini`). The MCP
   registration is separate; remove it with `claude mcp remove mellon` in each
   clone where you added it.
 

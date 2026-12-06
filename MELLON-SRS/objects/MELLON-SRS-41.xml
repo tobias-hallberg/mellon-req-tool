@@ -2,5 +2,5 @@
 <object id="MELLON-SRS-41">
   <attr name="type">Heading</attr>
   <attr name="status">Draft</attr>
-  <description>Document map</description>
+  <description>GUI preferences</description>
 </object>

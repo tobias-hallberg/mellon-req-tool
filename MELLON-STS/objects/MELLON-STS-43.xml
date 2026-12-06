@@ -2,9 +2,5 @@
 <object id="MELLON-STS-43">
   <attr name="type">Test Case</attr>
   <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_suspects.py::test_link_to_a_document_in_a_grouping_folder_is_ok_once_reviewed
-tests/test_repo.py::test_find_document_and_doc_folders_reach_any_depth
-tests/test_service.py::test_git_log_reads_a_document_in_a_folder
-tests/test_merge.py::test_merge_resolves_documents_in_grouping_folders</attr>
-  <description>Link a document in one grouping folder to one in another, review the link, look up the documents by id, read their history and resolve a merge inside the folders; everything works as it does at the root.</description>
+  <description>On Windows, install Mellon, start the GUI and change the theme; then uninstall. %APPDATA%\mellon\mellon.ini and HKCU\Software\mellon are gone. Repeat after creating HKCU\Software\mellon\mellon by hand without starting the GUI: the key is gone after uninstalling.</description>
 </object>

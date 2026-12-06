@@ -2,6 +2,6 @@
 <object id="MELLON-STS-42">
   <attr name="type">Test Case</attr>
   <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_repo.py::test_load_all_reports_both_documents_with_a_duplicate_id</attr>
-  <description>Copy a document into a second folder; both copies fail to load, each naming the other's folder, and the other documents load.</description>
+  <attr name="automated-tests">tests/test_gui_settings.py::test_native_preferences_stay_when_the_ini_file_cannot_be_written</attr>
+  <description>Make the INI file unwritable and start the migration; the native store keeps its preferences.</description>
 </object>

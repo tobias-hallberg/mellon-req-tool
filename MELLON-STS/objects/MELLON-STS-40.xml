@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <object id="MELLON-STS-40">
-  <attr name="type">Heading</attr>
+  <attr name="type">Test Case</attr>
   <attr name="status">Draft</attr>
-  <description>Finding documents</description>
+  <attr name="automated-tests">tests/test_gui_settings.py::test_preferences_are_an_ini_file</attr>
+  <description>Save a preference; it lands in a per-user mellon.ini, even when Qt's default format is the native one, and no registry key or native settings file is written.</description>
 </object>

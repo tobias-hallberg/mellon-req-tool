@@ -2,8 +2,8 @@
 <object id="MELLON-SRS-45">
   <attr name="type">Requirement</attr>
   <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
+  <attr name="priority">Should</attr>
   <attr name="req-type">Functional</attr>
   <attr name="verification-method">Test</attr>
-  <description>The map shall show one box per document in the repository, with the document's id, its title and its number of objects of each type.</description>
+  <description>The GUI shall leave the native store untouched when the preferences could not be written to the INI file.</description>
 </object>

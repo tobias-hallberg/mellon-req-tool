@@ -142,6 +142,15 @@ def _isolate_qsettings(tmp_path_factory, monkeypatch, request):
         QSettings.Scope.SystemScope,
         str(settings_root / "system"),
     )
+    # Where the native store is a file (Linux), keep it out of the real home
+    # too. On Windows it's the registry and this is ignored, but the unique
+    # org below names a key nothing else uses, and the migration only opens
+    # one that exists.
+    QSettings.setPath(
+        QSettings.Format.NativeFormat,
+        QSettings.Scope.UserScope,
+        str(settings_root / "native"),
+    )
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     # Unique org per test so no state can carry over in Qt's settings cache.
     unique_org = f"mellon-test-{abs(hash(request.node.nodeid)) & 0xFFFFFFFF:x}"

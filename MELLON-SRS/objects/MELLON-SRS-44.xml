@@ -2,9 +2,9 @@
 <object id="MELLON-SRS-44">
   <attr name="type">Requirement</attr>
   <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
+  <attr name="priority">Should</attr>
   <attr name="req-type">Functional</attr>
   <attr name="verification-method">Test</attr>
-  <attr name="rationale">The map is the landing view. The space beside the list is empty today.</attr>
-  <description>The Project Explorer shall show the document map beside the documents list whenever a repository is open.</description>
+  <attr name="rationale">Upgrading keeps the user's layout, and leaves nothing behind in the registry.</attr>
+  <description>On start, the GUI shall move preferences that an earlier version left in the platform's native settings store (the registry on Windows) into the INI file, keeping any value the INI file already holds, and then remove them from the native store.</description>
 </object>
