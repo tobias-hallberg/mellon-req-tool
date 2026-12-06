@@ -1,7 +1,8 @@
 """Repository-wide operations across multiple documents.
 
-A mellon repository is a git repo whose top-level folders are documents. This
-module discovers and loads all of them so queries like "everything that links
+A mellon repository is a git repo whose documents are folders, at the root or
+inside grouping folders to any depth. This module discovers and loads all of
+them so queries like "everything that links
 to <doc>/<id>" can work across document boundaries.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -63,47 +65,148 @@ def _doc_load_error(folder: Path, err: LoaderError) -> DocLoadError:
     )
 
 
-def discover_documents(repo_root: str | Path) -> list[Path]:
-    """Return sorted paths of document folders directly under `repo_root`.
+def _is_document_folder(path: Path) -> bool:
+    return (path / f"{path.name}.xml").is_file()
 
-    A folder qualifies when `<folder>/<folder_name>.xml` exists. Nothing is
-    parsed here, so a broken document is still discovered and its error
-    surfaces when it is loaded (see `load_all`). Folders starting with `.`
-    are skipped. Deeper nesting is not supported.
+
+def _walk_documents(repo_root: Path, *, strict: bool) -> list[Path]:
+    """Document folders anywhere under `repo_root`, in path order.
+
+    A folder `X` holding `X/X.xml` is a document, and is not searched further.
+    Any other folder is a grouping folder and is searched, except folders
+    starting with `.`, folders git ignores, nested git repositories and
+    symlinked folders (which could loop). With `strict`, an unreadable
+    `repo_root` raises `LoaderError`; unreadable grouping folders are skipped.
     """
-    repo_root = Path(repo_root)
     try:
-        children = sorted(repo_root.iterdir())
-    except OSError as e:
-        raise LoaderError(f"cannot read repo root {repo_root}: {e}") from e
+        repo, git_root = discover_repo(repo_root)
+        base = repo_root.resolve().relative_to(git_root).as_posix()
+        prefix = "" if base in ("", ".") else base + "/"
+    except (GitError, ValueError, OSError):
+        repo, prefix = None, ""
+
+    def ignored(rel: str) -> bool:
+        if repo is None:
+            return False
+        try:
+            return repo.path_is_ignored(f"{prefix}{rel}/")
+        except Exception:  # noqa: BLE001 - an unanswerable check means "not ignored"
+            return False
+
     out: list[Path] = []
-    for child in children:
-        if not child.is_dir() or child.name.startswith("."):
-            continue
-        if (child / f"{child.name}.xml").is_file():
-            out.append(child)
+
+    def walk(folder: Path, rel: str, top: bool) -> None:
+        try:
+            children = sorted(folder.iterdir())
+        except OSError as e:
+            if top and strict:
+                raise LoaderError(f"cannot read repo root {repo_root}: {e}") from e
+            return
+        for child in children:
+            name = child.name
+            if name.startswith("."):
+                continue
+            try:
+                if not child.is_dir():
+                    continue
+                if _is_document_folder(child):
+                    out.append(child)
+                    continue
+                if child.is_symlink() or (child / ".git").exists():
+                    continue
+            except OSError:
+                continue
+            child_rel = f"{rel}{name}"
+            if ignored(child_rel):
+                continue
+            walk(child, child_rel + "/", False)
+
+    walk(repo_root, "", True)
+    _remember(repo_root, out)
     return out
 
 
-def doc_folder_names(repo_root: str | Path) -> frozenset[str]:
-    """Names of top-level folders that look like documents, without parsing.
+# repo root -> {doc id: folder, or None when the id is in more than one folder}.
+# Filled by every full walk; `find_document` trusts an entry while the folder
+# still holds the manifest and walks again otherwise.
+_folders: dict[Path, dict[str, Path | None]] = {}
+_folders_lock = threading.Lock()
 
-    A folder qualifies when `<folder>/<folder_name>.xml` exists (the same
-    rule as `discover_documents`); the manifest is not loaded, so this is
-    cheap enough to call on every window activation. Dot-folders (including
-    `.git`) are skipped. Returns an empty set when `repo_root` can't be read.
+
+def _remember(repo_root: Path, folders: list[Path]) -> None:
+    found: dict[str, Path | None] = {}
+    for folder in folders:
+        found[folder.name] = None if folder.name in found else folder
+    try:
+        key = repo_root.resolve()
+    except OSError:
+        return
+    with _folders_lock:
+        _folders[key] = found
+
+
+def discover_documents(repo_root: str | Path) -> list[Path]:
+    """Return the paths of every document folder under `repo_root`.
+
+    A folder qualifies when `<folder>/<folder_name>.xml` exists, at any depth;
+    folders that aren't documents group documents and are searched in turn
+    (see `_walk_documents` for the folders that are skipped). Nothing is
+    parsed here, so a broken document is still discovered and its error
+    surfaces when it is loaded (see `load_all`). The result is sorted by
+    path within each folder, grouping folders and documents alike.
+    """
+    return _walk_documents(Path(repo_root), strict=True)
+
+
+def find_document(repo_root: str | Path, doc_id: str) -> Path | None:
+    """The folder of document `doc_id` under `repo_root`, at any depth.
+
+    None when no folder holds it, or when more than one does (such a
+    duplicate fails to load; see `load_all`). Answers are kept from the last
+    walk of `repo_root` and checked against the disk, so this is cheap.
+    """
+    root = Path(repo_root)
+    try:
+        key = root.resolve()
+    except OSError:
+        return None
+    with _folders_lock:
+        known = _folders.get(key)
+        hit = known.get(doc_id) if known is not None else None
+    if hit is not None:
+        try:
+            if hit.name == doc_id and _is_document_folder(hit):
+                return hit
+        except OSError:
+            pass
+    _walk_documents(root, strict=False)
+    with _folders_lock:
+        return (_folders.get(key) or {}).get(doc_id)
+
+
+def doc_folders(repo_root: str | Path) -> dict[str, Path]:
+    """`{doc_id: folder}` for every document under `repo_root`, without
+    parsing. An id held by more than one folder is left out."""
+    folders = _walk_documents(Path(repo_root), strict=False)
+    names = [f.name for f in folders]
+    return {f.name: f for f in folders if names.count(f.name) == 1}
+
+
+def doc_folder_names(repo_root: str | Path) -> frozenset[str]:
+    """Paths of the document folders, relative to `repo_root` and with `/`
+    separators, without parsing.
+
+    The same rule as `discover_documents`; for a document at the root the
+    path is its name. Cheap enough to call on every window activation.
+    Returns an empty set when `repo_root` can't be read.
     """
     root = Path(repo_root)
     out: set[str] = set()
-    try:
-        children = list(root.iterdir())
-    except OSError:
-        return frozenset()
-    for child in children:
-        if not child.is_dir() or child.name.startswith("."):
-            continue
-        if (child / f"{child.name}.xml").is_file():
-            out.add(child.name)
+    for folder in _walk_documents(root, strict=False):
+        try:
+            out.add(folder.relative_to(root).as_posix())
+        except ValueError:
+            out.add(folder.name)
     return frozenset(out)
 
 
@@ -151,20 +254,39 @@ def load_all(
     """
     repo_root = Path(repo_root)
     out: dict[str, LoadedDoc] = {}
-    for folder in discover_documents(repo_root):
+    folders = discover_documents(repo_root)
+    by_name: dict[str, list[Path]] = {}
+    for folder in folders:
+        by_name.setdefault(folder.name, []).append(folder)
+    for folder in folders:
+        twins = [f for f in by_name[folder.name] if f != folder]
+        if twins:
+            # A link names its target by id alone, so neither can be the one.
+            if load_errors is not None:
+                where = ", ".join(_rel_to(repo_root, f) for f in twins)
+                load_errors.append(DocLoadError(
+                    doc_id=folder.name,
+                    folder=folder,
+                    file=folder / f"{folder.name}.xml",
+                    line=None,
+                    message=f"duplicate document id {folder.name!r}: also in {where}",
+                ))
+            continue
         try:
             doc = load_document(folder)
         except LoaderError as e:
             if load_errors is not None:
                 load_errors.append(_doc_load_error(folder, e))
             continue
-        if doc.id in out:
-            raise LoaderError(
-                f"Duplicate document id {doc.id!r}: folders "
-                f"{out[doc.id].folder} and {folder}"
-            )
         out[doc.id] = LoadedDoc(folder=folder, document=doc)
     return out
+
+
+def _rel_to(root: Path, folder: Path) -> str:
+    try:
+        return folder.relative_to(root).as_posix()
+    except ValueError:
+        return str(folder)
 
 
 def load_sibling_docs(

@@ -55,7 +55,7 @@ All run from inside `mellon/`:
 | `uv sync` | Install/update env from `uv.lock` |
 | `uv run pytest` | Run the full suite (~1500 tests; clones fixture on first run; set `QT_QPA_PLATFORM=offscreen` for headless GUI tests) |
 | `uv run mellon-check --repo-root ..` | Pass/fail gate over load errors, validation and link states: exit 0 clean, 1 problems, 2 unusable root. CI runs it |
-| `uv run mellon-mcp [--repo-root <path>] [--read-only]` | MCP stdio server (46 tools). The root defaults to `$CLAUDE_PROJECT_DIR`, then the cwd, and must be the root of a full git clone (otherwise exit 2) |
+| `uv run mellon-mcp [--repo-root <path>] [--read-only]` | MCP stdio server (47 tools). The root defaults to `$CLAUDE_PROJECT_DIR`, then the cwd, and must be the root of a full git clone (otherwise exit 2) |
 | `uv run mellon-gui [path]` | PySide6 GUI (Project Explorer + per-doc Document Editor windows) |
 | `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` | Build `build\Mellon-Setup-<version>.exe` (needs uv, git, Inno Setup 6.3+, internet) |
 
@@ -70,17 +70,18 @@ All run from inside `mellon/`:
 | `suspects.py` | `scan_document`, `scan_repo`, `ack_all` |
 | `link_index.py` | `current_hashes`: every object's last commit from one history walk, following `last_commit_for_paths`' rule. Answers are kept per commit, so they can't go stale, and in `.git/mellon-link-index.json`. `from_scratch` ignores them, for `mellon-check` |
 | `trace.py` | Recursive up/down traversal, cycle-safe |
-| `repo.py` | Multi-doc discovery, `load_all` + `DocLoadError` (failed docs are reported, not dropped), cross-doc incoming links, `folders_fingerprint`/`doc_folder_names` staleness helpers |
+| `repo.py` | Multi-doc discovery at any folder depth (`discover_documents`, `find_document`: documents can sit in grouping folders, ids stay unique), `load_all` + `DocLoadError` (failed docs, and both halves of a duplicate id, are reported, not dropped), cross-doc incoming links, `folders_fingerprint`/`doc_folder_names` staleness helpers |
 | `git_ops.py` | `pygit2` wrappers (`check_repo_root`, `last_commit_for_paths`, `commit`, `discard_paths`, `show_blob_at`, `blob_id_at`, `log_for_path`, `head_summary`, `dirty_paths_under`, `current_issue`, `create_issue_tag`) |
 | `check.py` | `mellon-check`: the CI gate (load errors, validation, suspect and broken links) |
 | `filter.py` | Saved-filter engine: `evaluate(doc, filt)`, operators per attribute kind |
 | `coverage.py` | `coverage_report` (direct + transitive, headings-aware) |
+| `docmap.py` | Document map content and layout, no Qt: `build_map` (a box per document with row, counts and suspect count; a line per document and parent with link types, coverage and suspect count), `layout` (rows, crossing-free order, routes that pass between boxes), `DocumentMap.lineage` |
 | `search.py` | `search_objects`: case-insensitive substring scan with ranked hits |
 | `diff.py` | `compare_document(repo_root, doc_id, ref_a, ref_b)`: what changed between two versions (git refs or `WORKING_COPY`): added, deleted, modified, moved, link reviewed, with field deltas and both states. `document_versions` / `default_versions` feed the Compare dialog |
 | `merge.py` | Resolve a git merge that stopped with conflicts in documents: `pending`, `plan`, `resolve`. Renumbers the later of two objects created under one id (with their links), merges objects per field, link files as sets and outlines by position; only same-field conflicts go to the user (with trace context). GUI: Project Explorer banner + `MergeDialog` |
 | `export.py` | LaTeX/PDF export via Jinja2 + tectonic (`templates/syrs/`); tectonic lookup `MELLON_TECTONIC` → `<exe-dir>/tools` → PATH → `<project-root>/tools`. Figures are rendered by draw.io (`export.pdf(doc, folder=…)`) |
 | `drawio.py` | draw.io desktop integration (stdlib + lxml only — the frozen MCP exe has no Qt): `find_drawio` (`MELLON_DRAWIO` → Windows install dirs → PATH), `is_drawio_svg`, `BLANK_DRAWIO_SVG`, `open_in_drawio`, `qt_svg` (QtSvg-friendly rewrite: `light-dark()` colours, HTML labels), `export_pdfs` (one batch CLI run → cropped vector PDFs) |
-| `mcp/server.py` | FastMCP stdio server, 46 tools (13 read / 27 write / 6 git+review) |
+| `mcp/server.py` | FastMCP stdio server, 47 tools (14 read / 27 write / 6 git+review) |
 | `mcp/serialize.py` | dataclass → JSON-serializable dicts |
 | `service/` | Cache (incl. load errors, HEAD-keyed suspect scans), document service, error/result types shared by GUI + MCP |
 | `gui/app.py` | `QApplication` entrypoint; installs the excepthook (log at `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`) and opens a `ProjectExplorerWindow` |
@@ -90,7 +91,7 @@ All run from inside `mellon/`:
 | `gui/theme.py` | `ThemeManager` singleton (dark/light tokens, `QPalette` + QSS) and `build_theme_menu` helper shared by both windows |
 | `gui/delegates.py` | Per-column grid delegates: state gutter, id, multi-line description (+ table preview rendered by `InlineTableWidget`), attribute-kind aware editor |
 | `gui/models/` | `ProjectTreeModel`, `OutlineModel`, `ObjectsGridModel` |
-| `gui/widgets/` | `InlineTableWidget` — in-place editable table grid (cell-text editing), opened as the description-column editor for table objects; structural controls (add/delete row+col, merge/split, header, alignment, insert/remove) live in the toolbar **Table** dropdown, which drives the live editor |
+| `gui/widgets/` | `DocumentMapPane` (document_map.py): the Project Explorer's map on a `QGraphicsView`, built by the explorer from `DocumentService.document_map`. `InlineTableWidget` — in-place editable table grid (cell-text editing), opened as the description-column editor for table objects; structural controls (add/delete row+col, merge/split, header, alignment, insert/remove) live in the toolbar **Table** dropdown, which drives the live editor |
 | `gui/panels/` | `OutlinePane` (left), `GridPane` (center), `RightPane` tabs (`Inspector` + `History`) |
 | `gui/dialogs/` | `LinkPicker`, `TraceView`, `CommitDialog`, `CompareDialog`, `DocumentPropertiesDialog`, filter + view manager dialogs |
 

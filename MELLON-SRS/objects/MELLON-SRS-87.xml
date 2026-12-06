@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-87">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Should</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">A document moved into a folder can still be compared with an issue made before the move.</attr>
+  <description>Comparing two versions of a document shall find the document at each version wherever its folder was at that version.</description>
+</object>

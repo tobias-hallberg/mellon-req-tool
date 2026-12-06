@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from enum import Enum
+from collections.abc import Mapping
 from pathlib import Path
 
 from lxml import etree
@@ -40,29 +41,57 @@ class LinkStatus:
     reason: str  # short human-readable explanation
 
 
-def scan_document(doc: Document, doc_folder: Path) -> list[LinkStatus]:
+def scan_document(
+    doc: Document,
+    doc_folder: Path,
+    *,
+    folders: Mapping[str, Path] | None = None,
+) -> list[LinkStatus]:
     """Classify every outgoing link in `doc`.
 
     `doc_folder` is the on-disk path of the document whose links we're scanning.
-    The enclosing git repo is discovered automatically.
+    The enclosing git repo is discovered automatically. `folders` maps target
+    document ids to their folders; without it they are looked up under the
+    repository root (`repo.find_document`).
     """
+    from .repo import find_document
+
     repo, repo_root = discover_repo(doc_folder)
     results: list[LinkStatus] = []
 
+    def target_rel(target_doc: str) -> str | None:
+        if target_doc == doc.id:
+            folder: Path | None = doc_folder
+        elif folders is not None:
+            folder = folders.get(target_doc)
+        else:
+            folder = find_document(repo_root, target_doc)
+        if folder is None:
+            return None
+        try:
+            return Path(folder).resolve().relative_to(repo_root).as_posix()
+        except (ValueError, OSError):
+            return None
+
     # One listing per target document instead of one disk check per link.
+    rels: dict[str, str | None] = {}
     listed: dict[str, set[str]] = {}
     existing: dict[str, set[str]] = {}
     for link_list in doc.links.values():
         for link in link_list:
-            if link.target_doc not in listed:
-                listed[link.target_doc] = _object_files(repo_root, link.target_doc)
+            if link.target_doc not in rels:
+                rels[link.target_doc] = rel = target_rel(link.target_doc)
+                listed[link.target_doc] = _object_files(repo_root, rel) if rel else set()
+            rel = rels[link.target_doc]
+            if rel is None:
+                continue
             if (
                 f"{link.target_id}.xml" in listed[link.target_doc]
-                or (repo_root / _object_rel(link)).is_file()
+                or (repo_root / _object_rel(rel, link.target_id)).is_file()
             ):
                 existing.setdefault(link.target_doc, set()).add(link.target_id)
     current_by_doc = {
-        target_doc: current_hashes(repo, target_doc, ids)
+        target_doc: current_hashes(repo, rels[target_doc], ids)
         for target_doc, ids in existing.items()
     }
 
@@ -97,14 +126,15 @@ def scan_document(doc: Document, doc_folder: Path) -> list[LinkStatus]:
     return results
 
 
-def _object_rel(link: Link) -> str:
-    return f"{link.target_doc}/objects/{link.target_id}.xml"
+def _object_rel(doc_rel: str, obj_id: str) -> str:
+    return f"{doc_rel}/objects/{obj_id}.xml"
 
 
-def _object_files(repo_root: Path, target_doc: str) -> set[str]:
-    """Names of the files in a document's `objects` folder."""
+def _object_files(repo_root: Path, doc_rel: str) -> set[str]:
+    """Names of the files in a document's `objects` folder (`doc_rel` is the
+    folder's path relative to `repo_root`)."""
     try:
-        with os.scandir(repo_root / target_doc / "objects") as entries:
+        with os.scandir(repo_root / doc_rel / "objects") as entries:
             return {e.name for e in entries if e.is_file()}
     except OSError:
         return set()
@@ -119,8 +149,14 @@ def scan_repo(repo_root: Path) -> dict[str, list[LinkStatus]]:
     from .repo import load_all
 
     out: dict[str, list[LinkStatus]] = {}
-    for doc_id, loaded in load_all(repo_root).items():
-        out[doc_id] = scan_document(loaded.document, loaded.folder)
+    from .repo import doc_folders
+
+    docs = load_all(repo_root)
+    # Every document folder, also those that fail to load: their objects
+    # are still on disk and in history.
+    folders = doc_folders(repo_root)
+    for doc_id, loaded in docs.items():
+        out[doc_id] = scan_document(loaded.document, loaded.folder, folders=folders)
     return out
 
 

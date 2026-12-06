@@ -557,3 +557,75 @@ def test_add_link_to_target_with_newer_figure_is_ok(repo_tree):
     assert ack == c_fig
     statuses = scan_document(load_document(doc), doc)
     assert statuses[0].state is LinkState.OK
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+def _move_into_folders(root: Path) -> pygit2.Repository:
+    """Move PARENT to System/ and DOC to Software/, and commit the move."""
+    import shutil
+
+    (root / "System").mkdir()
+    (root / "Software").mkdir()
+    shutil.move(str(root / "PARENT"), str(root / "System" / "PARENT"))
+    shutil.move(str(root / "DOC"), str(root / "Software" / "DOC"))
+    import subprocess
+
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    repo = pygit2.Repository(str(root))
+    _commit_all(repo, "move into folders")
+    return repo
+
+
+def test_link_to_a_document_in_a_grouping_folder_is_ok_once_reviewed(tmp_path: Path):
+    from mellon.suspects import scan_repo
+
+    root = tmp_path
+    for name, manifest, obj_id, obj in (
+        ("PARENT", PARENT_MANIFEST, "PARENT-42", PARENT_OBJ_V1),
+        ("DOC", DOC_MANIFEST, "DOC-1", DOC_OBJ),
+    ):
+        (root / name / "objects").mkdir(parents=True)
+        (root / name / f"{name}.xml").write_text(manifest, encoding="utf-8")
+        (root / name / "objects" / f"{obj_id}.xml").write_text(obj, encoding="utf-8")
+    (root / "DOC" / "links").mkdir()
+    (root / "DOC" / "links" / "DOC-1.xml").write_text(_link_xml(None), encoding="utf-8")
+    repo = pygit2.init_repository(str(root))
+    _commit_all(repo, "init")
+    repo = _move_into_folders(root)
+
+    [status] = scan_repo(root)["DOC"]
+    assert status.state is LinkState.SUSPECT  # never reviewed
+    links = root / "Software" / "DOC" / "links" / "DOC-1.xml"
+    links.write_text(_link_xml(status.current_hash), encoding="utf-8")
+    _commit_all(repo, "review")
+    [status] = scan_repo(root)["DOC"]
+    assert status.state is LinkState.OK
+
+
+def test_moving_a_document_makes_links_to_it_suspect_once(tmp_path: Path):
+    from mellon.suspects import scan_repo
+
+    root = tmp_path
+    for name, manifest, obj_id, obj in (
+        ("PARENT", PARENT_MANIFEST, "PARENT-42", PARENT_OBJ_V1),
+        ("DOC", DOC_MANIFEST, "DOC-1", DOC_OBJ),
+    ):
+        (root / name / "objects").mkdir(parents=True)
+        (root / name / f"{name}.xml").write_text(manifest, encoding="utf-8")
+        (root / name / "objects" / f"{obj_id}.xml").write_text(obj, encoding="utf-8")
+    (root / "DOC" / "links").mkdir()
+    (root / "DOC" / "links" / "DOC-1.xml").write_text(_link_xml("0000000"), encoding="utf-8")
+    repo = pygit2.init_repository(str(root))
+    c1 = _commit_all(repo, "init")
+    (root / "DOC" / "links" / "DOC-1.xml").write_text(_link_xml(c1), encoding="utf-8")
+    _commit_all(repo, "review")
+    assert scan_repo(root)["DOC"][0].state is LinkState.OK
+
+    _move_into_folders(root)
+
+    # Accepted: git sees the moved object file as changed in the move commit.
+    [status] = scan_repo(root)["DOC"]
+    assert status.state is LinkState.SUSPECT
+    assert status.link.target_doc == "PARENT"  # the link itself is untouched

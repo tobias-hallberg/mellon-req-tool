@@ -1412,3 +1412,90 @@ def test_compare_errors(git_repo: Path, mcp_repo: Path) -> None:
     with pytest.raises(ServiceError) as ei:
         svc.compare_document("NOPE", "HEAD", "HEAD")
     assert ei.value.code is ErrorCode.GIT
+
+
+# --- documents in grouping folders ---------------------------------------------
+
+
+def test_create_document_in_a_folder_and_use_it(git_repo: Path) -> None:
+    svc = DocumentService(git_repo)
+    svc.create_document("HWRS", title="Hardware", folder="Hardware")
+    assert svc.get_loaded_document("HWRS").folder == git_repo / "Hardware" / "HWRS"
+    new_id = svc.create_object("HWRS", description="The board shall boot.").value
+    assert new_id in svc.get_document("HWRS").objects
+    assert "HWRS" in svc.get_all_documents()
+
+
+def test_git_log_reads_a_document_in_a_folder(git_repo: Path) -> None:
+    import shutil
+    import subprocess
+
+    (git_repo / "Group").mkdir()
+    shutil.move(str(git_repo / "CHILD"), str(git_repo / "Group" / "CHILD"))
+    subprocess.run(["git", "-C", str(git_repo), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(git_repo), "-c", "user.name=t", "-c", "user.email=t@x",
+         "commit", "-qm", "move CHILD into Group"],
+        check=True,
+    )
+    svc = DocumentService(git_repo)
+    entries = svc.git_log("CHILD", "CHILD-0")
+    assert [e["message"] for e in entries][:1] == ["move CHILD into Group"]
+    assert svc.git_log("CHILD")[0]["message"] == "move CHILD into Group"
+
+
+def test_undo_names_documents_in_folders(svc_cached: DocumentService) -> None:
+    """Undo reports (and drops from the cache) the document a change was in,
+    not the grouping folder above it."""
+    svc_cached.create_document("HWRS", title="Hardware", folder="Group/Sub")
+    steps = _record(svc_cached)
+    svc_cached.create_object("HWRS", description="The board shall boot.")
+    [(_doc, _label, added)] = steps
+    assert svc_cached.undo_changes(added) == ("HWRS",)
+    assert svc_cached.get_document("HWRS").objects == {}
+
+
+# --- document map -------------------------------------------------------------
+
+
+def test_document_map_uses_the_cached_suspect_scans(git_repo: Path) -> None:
+    svc = DocumentService(git_repo, cache=True)
+    first = svc.document_map(scan=False)
+    assert first.box("CHILD").suspect is None  # nothing scanned yet
+    assert first.line("CHILD", "PARENT").suspect is None
+    # A scan the editor takes is the one the map shows.
+    svc.scan_suspects("CHILD")
+    after = svc.document_map(scan=False)
+    assert after.box("CHILD").suspect == 1
+    assert after.line("CHILD", "PARENT").suspect == 1
+    assert after.box("PARENT").suspect is None
+    # A full map scans what is missing, into the same cache.
+    svc.document_map()
+    assert svc.cached_suspect_scan("PARENT") == []
+
+
+def test_document_map_changes_nothing_on_disk(git_repo: Path) -> None:
+    import subprocess
+
+    def state() -> tuple:
+        git = ["git", "-C", str(git_repo)]
+        return (
+            subprocess.run([*git, "status", "--porcelain", "--ignored"],
+                           capture_output=True, text=True, check=True).stdout,
+            (git_repo / ".git" / "index").read_bytes(),
+            subprocess.run([*git, "show-ref", "--head"],
+                           capture_output=True, text=True, check=True).stdout,
+            _files_outside_git(git_repo),
+        )
+
+    before = state()
+    DocumentService(git_repo, cache=True).document_map()
+    DocumentService(git_repo).document_map()
+    assert state() == before
+
+
+def _files_outside_git(root: Path) -> dict[Path, bytes]:
+    return {
+        p: p.read_bytes() for p in root.rglob("*")
+        if p.is_file() and ".git" not in p.relative_to(root).parts
+    }

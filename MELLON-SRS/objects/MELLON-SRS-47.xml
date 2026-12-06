@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-47">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">The arrow follows the links, which go from child to parent (satisfies, verifies).</attr>
+  <description>The map shall draw a line from each document to each of its parents that is in the repository, with an arrowhead at the parent.</description>
+</object>

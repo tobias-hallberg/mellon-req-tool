@@ -52,8 +52,11 @@ def current_hashes(
 ) -> dict[str, str | None]:
     """Object id -> short hash of the last commit on HEAD that changed it.
 
-    An object is `<doc>/objects/<id>.xml` and `<doc>/figures/<id>.svg` as one
-    unit, and each answer equals `last_commit_for_paths` for those two paths.
+    `target_doc` is the document's folder relative to the repository root,
+    with `/` separators: its id for a document at the root. An object is
+    `<folder>/objects/<id>.xml` and `<folder>/figures/<id>.svg` as one unit,
+    and each answer equals `last_commit_for_paths` for those two paths, so a
+    folder moved since the link was reviewed reads as changed.
     Covers every object in `target_doc` at HEAD, plus `ids`, which may name
     objects that aren't there (None if they aren't anywhere in history).
 

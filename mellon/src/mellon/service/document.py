@@ -41,11 +41,14 @@ from ..git_ops import (
 )
 from ..git_ops import commit as git_commit
 from ..loader import LoaderError, load_document
+from ..docmap import DocumentMap, build_map
 from ..repo import (
     DocLoadError,
     LoadedDoc,
     all_objects as repo_all_objects,
     doc_folder_names,
+    doc_folders,
+    find_document,
     incoming_links as repo_incoming_links,
     load_all,
     parent_doc_ids as repo_parent_doc_ids,
@@ -221,17 +224,10 @@ class DocumentService:
 
     def _doc_folder(self, doc_id: str) -> Path:
         root = self._require_repo_root()
-        try:
-            # A doc_id names a folder directly under the repo; "../X/X" must
-            # not reach a manifest that happens to exist outside it.
-            folder = editor._child_path(root, doc_id)
-        except EditorError:
-            folder = None
-        if (
-            folder is None
-            or not folder.is_dir()
-            or not (folder / f"{doc_id}.xml").is_file()
-        ):
+        # Found by walking the repository's folders, so a doc_id is only ever
+        # compared with folder names: "../X/X" can't reach outside it.
+        folder = find_document(root, doc_id)
+        if folder is None:
             raise ServiceError(
                 ErrorCode.NOT_FOUND, f"document {doc_id!r} not found under {root}"
             )
@@ -270,14 +266,20 @@ class DocumentService:
     def _docs_of(self, paths: Iterable[Path]) -> tuple[str, ...]:
         """Ids of the document folders `paths` lie in, sorted."""
         root = self._require_repo_root()
+        # Documents can sit in grouping folders, so match whole folders.
+        folders = [(f.resolve(), did) for did, f in doc_folders(root).items()]
         ids: set[str] = set()
         for p in paths:
-            try:
-                parts = Path(p).relative_to(root).parts
-            except ValueError:
-                continue
-            if len(parts) > 1:
-                ids.add(parts[0])
+            path = Path(p).resolve()
+            for folder, did in folders:
+                if path.is_relative_to(folder) and path != folder:
+                    ids.add(did)
+                    break
+            else:
+                # A folder the change removed (undoing a new document):
+                # its manifest is among the changed paths.
+                if path.stem == path.parent.name and path.suffix == ".xml":
+                    ids.add(path.stem)
         return tuple(sorted(ids))
 
     def _affected_docs_from_delete(
@@ -519,6 +521,38 @@ class DocumentService:
                 self._cache.put_suspect_status(did, statuses, head)
         return out
 
+    def cached_suspect_scan(self, doc_id: str) -> list[LinkStatus] | None:
+        """The cached scan of `doc_id` at the current HEAD, or None (also
+        without a cache). Never scans."""
+        if self._cache is None:
+            return None
+        hit = self._cache.suspect_status(doc_id, self._git_head())
+        return None if hit is None else list(hit)
+
+    def document_map(self, *, scan: bool = True) -> DocumentMap:
+        """The document map of the repository (see `docmap.build_map`).
+
+        With `scan`, every loaded document's suspect scan is taken (through
+        the cache, as `scan_suspects` does). Without it, only scans already
+        cached are used, and documents without one get unknown counts: the
+        GUI shows the map first and scans afterwards.
+        """
+        root = self._require_repo_root()
+        errors: list[DocLoadError] = []
+        docs = self.get_all_documents(load_errors=errors)
+        scans: dict[str, list[LinkStatus]] = {}
+        for did in docs:
+            if scan:
+                try:
+                    scans[did] = self.scan_suspects(did)[did]
+                except ServiceError:
+                    continue  # no git: the map shows no suspect counts
+            else:
+                hit = self.cached_suspect_scan(did)
+                if hit is not None:
+                    scans[did] = hit
+        return build_map(root, docs, errors, scans)
+
     def _git_head(self) -> str | None:
         """Short HEAD hash of the repo root's git repo; None without git or
         commits. Keys cached suspect scans, which every commit can change.
@@ -643,8 +677,12 @@ class DocumentService:
             repo, root = discover_repo(folder)
         except GitError as e:
             raise ServiceError(ErrorCode.GIT, str(e)) from e
+        try:
+            rel = folder.resolve().relative_to(root).as_posix()
+        except ValueError as e:
+            raise ServiceError(ErrorCode.GIT, f"{folder} is outside the git repository") from e
         if obj_id is None:
-            paths = [f"{doc_id}/{doc_id}.xml"]
+            paths = [f"{rel}/{doc_id}.xml"]
         else:
             # Ensure the object exists so we give a useful error up front.
             doc = self._load(doc_id).document
@@ -652,7 +690,7 @@ class DocumentService:
                 raise ServiceError(
                     ErrorCode.NOT_FOUND, f"no object {obj_id!r} in document {doc_id!r}"
                 )
-            paths = [f"{doc_id}/objects/{obj_id}.xml", f"{doc_id}/figures/{obj_id}.svg"]
+            paths = [f"{rel}/objects/{obj_id}.xml", f"{rel}/figures/{obj_id}.svg"]
         try:
             return log_for_path(
                 repo, paths, max_entries=max_entries, since_commit=since_commit
@@ -1229,12 +1267,16 @@ class DocumentService:
         title: str = "",
         parents: list[str] | None = None,
         attr_schema: list[dict] | None = None,
+        folder: str = "",
     ) -> MutationResult[str]:
+        """Create a document, in grouping folder `folder` (relative to the
+        repo root, "" for the root)."""
         self._require_write()
         root = self._require_repo_root()
         try:
             editor.create_document(
-                root, doc_id, title=title, parents=parents, attr_schema=attr_schema
+                root, doc_id, title=title, parents=parents, attr_schema=attr_schema,
+                folder=folder,
             )
         except EditorError as e:
             raise _classify_editor_error(e) from e

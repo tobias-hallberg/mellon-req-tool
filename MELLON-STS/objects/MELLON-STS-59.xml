@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-59">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_is_redrawn_on_reload_create_and_parent_change
+tests/test_gui_document_map.py::test_new_document_appears_on_the_map
+tests/test_gui_document_map.py::test_a_commit_redraws_the_suspect_marks</attr>
+  <description>Create a document on disk and press F5, create one with New Document, add a parent to a document, and commit a review; each time the map is redrawn with the change.</description>
+</object>

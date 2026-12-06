@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-58">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_fit_scales_down_to_seventy_percent_and_no_further
+tests/test_gui_document_map.py::test_box_center_is_inside_the_view</attr>
+  <description>Shrink the window with Fit on; the map scales down to 70 % and then scrolls. Turn Fit off; the map is shown at full size, and selecting a document in the list scrolls its box into view.</description>
+</object>

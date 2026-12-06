@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-SRS-110">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Draft</attr>
+  <attr name="priority">Must</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="rationale">Parents are the documents named in the manifest's &lt;parents&gt;. Placing a document below the lowest of its parents keeps every line pointing upward, also for a document with two parents in different rows.</attr>
+  <description>A document none of whose parents is in the repository shall be placed in the top row. Every other document shall be placed one row below whichever of its parents is placed lowest on the map.</description>
+</object>

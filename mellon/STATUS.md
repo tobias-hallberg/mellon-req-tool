@@ -37,8 +37,13 @@ are documented in [USAGE.md](USAGE.md).
   - Slugs for views and filters must match `^[a-z0-9]+(-[a-z0-9]+)*$`.
   - Names that would resolve outside their folder are refused
     (`_child_path`).
-- **Repo discovery:** every top-level folder `X` that has `X/X.xml` is a
-  document; folders starting with `.` are skipped. A document that fails to
+- **Repo discovery:** every folder `X` that has `X/X.xml` is a document, at
+  the root or in grouping folders to any depth (`repo.discover_documents`,
+  `find_document`, `doc_folders`; `git_ops.tree_doc_folders` for a commit).
+  Document folders aren't searched further; dot-folders, git-ignored folders
+  and nested git repos are skipped. Two folders with the same id both fail to
+  load. Paths in history follow the document's folder, so a moved document
+  reads as changed (its incoming links turn suspect once). A document that fails to
   load is recorded as a `DocLoadError` (doc id, file, line, message, with an
   "(unresolved merge conflict?)" hint when the file has conflict markers)
   instead of disappearing.
@@ -59,7 +64,7 @@ are documented in [USAGE.md](USAGE.md).
   whether a target changed. The service caches suspect scans keyed by HEAD, so
   a commit invalidates them.
 
-### MCP server (46 tools)
+### MCP server (47 tools)
 
 `mellon-mcp [--repo-root <path>] [--read-only] [--log-level …] [--version]`
 starts an MCP stdio server.
@@ -75,7 +80,7 @@ Client configuration (`claude mcp add`, Claude Desktop) is in
 
 | Group | Tools |
 |---|---|
-| **Read (13)** | `list_documents`, `show_document`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report`, `search_objects` |
+| **Read (14)** | `list_documents`, `show_document`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report`, `search_objects`, `document_map` |
 | **Write (27)** | `new_object`, `update_object`, `copy_object`, `bulk_set_attribute`, `set_attribute`, `edit_description`, `edit_metadata`, `tag_issue`, `set_figure`, `clear_figure`, `set_table`, `clear_table`, `add_parent_doc`, `remove_parent_doc`, `add_attr_option`, `define_attribute`, `change_attribute_required`, `delete_attribute`, `remove_attr_option`, `create_document`, `move_object`, `reorder_outline`, `add_link`, `remove_link`, `delete_object`, `ack_suspects`, `manage_view` |
 | **Git / review / export (6)** | `commit_changes`, `git_history`, `show_object_at`, `compare_document`, `review_suspect_link`, `export_document` |
 
@@ -169,7 +174,12 @@ resolve relative paths against the repo root:
 
 **Project Explorer**
 
-- The sidebar lists `DOCUMENTS` and `OPEN`.
+- The sidebar lists `DOCUMENTS` and `OPEN`; the **document map** fills the
+  rest of the window (`gui/widgets/document_map.py`): boxes in rows by
+  parents, lines labelled with link types, coverage and suspect counts,
+  hover tracing, Fit and Coverage toggles, a details area with Open. It is
+  drawn from cached data first; the missing suspect scans run one per
+  event-loop turn, through the same cache as the editors.
 - A document that fails to load is listed greyed, with a warning icon. The
   tooltip shows `file:line` and the message, and a double-click shows the
   error instead of opening an editor.
@@ -744,7 +754,8 @@ Descriptions are plain text for now. This is an open question in
   - MCP pagination
   - harmonising MCP parameter names (that would break agents)
   - `manage_filter` and rules MCP tools
-  - monorepo or subfolder layouts (they are refused instead)
+  - opening a subfolder of a clone as the repo (refused instead; documents
+    in grouping folders are supported)
 - **Distribution:**
   - auto-update
   - MSIX or MSI packages
@@ -778,6 +789,7 @@ src/mellon/
   filter.py      filter engine: evaluate(doc, filt) → set[obj_id]; OPS_BY_KIND, OPERATORS_LABEL
   coverage.py    CoverageRow, CoverageReport, coverage_report (direct + transitive, headings-aware)
   search.py      SearchHit, search_objects (substring scan, ranked)
+  docmap.py      DocumentMap, build_map (boxes, lines, coverage, suspect counts), layout (rows, crossing-free order, routes between boxes)
   diff.py        compare_document → DocumentDiff (refs or WORKING_COPY), document_versions,
                  default_versions, word_diff
   merge.py       resolve a conflicted git merge of documents: pending, plan, resolve
@@ -787,7 +799,7 @@ src/mellon/
                  qt_svg (QtSvg-friendly rewrite), export_pdfs (batch CLI render)
   templates/syrs/  main.tex.j2 (incl. the Traceability section) + syrs.cls
   mcp/
-    server.py    FastMCP stdio server; 46 tools: read (13) / write (27) / git+review (6)
+    server.py    FastMCP stdio server; 47 tools: read (14) / write (27) / git+review (6)
     serialize.py dataclass → JSON-serializable dict helpers
   service/
     document.py  DocumentService (the only object MCP/GUI talk to for mutations);
@@ -810,6 +822,7 @@ src/mellon/
     icons/                         theme-aware vector icons
     models/                        ProjectTreeModel, OutlineModel, ObjectsGridModel
     widgets/inline_table.py        InlineTableWidget: table preview + in-place cell editor
+    widgets/document_map.py        DocumentMapPane, MapView: the Project Explorer's document map
     panels/                        OutlinePane, GridPane (+ banners), RightPane, Inspector, HistoryTab
     dialogs/                       LinkPicker, TraceView, CommitDialog, DocumentPropertiesDialog,
                                    FilterDialog + ManageFiltersDialog, NewViewDialog +

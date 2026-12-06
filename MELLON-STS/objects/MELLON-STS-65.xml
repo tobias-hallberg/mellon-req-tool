@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-65">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_is_drawn_before_the_suspect_scan_finishes
+tests/test_gui_document_map.py::test_map_and_editors_share_one_suspect_scan
+tests/test_service.py::test_document_map_uses_the_cached_suspect_scans</attr>
+  <description>Open a repository; the boxes and lines are drawn while the map says it is checking suspect links, and the suspect marks appear when that finishes. A Document Editor opened afterwards reuses the map's scan instead of scanning again.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STS-57">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Draft</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_clicking_a_box_selects_it_in_the_list_and_back
+tests/test_gui_document_map.py::test_double_click_opens_the_document_once
+tests/test_gui_document_map.py::test_keyboard_opens_the_focused_box</attr>
+  <description>Click a box; its document is selected in the documents list, and selecting another document in the list selects its box. Double-click a box (or press Enter on it); the document opens in a Document Editor window, a second double-click brings that window to the front, and the box shows the document is open until the window closes.</description>
+</object>

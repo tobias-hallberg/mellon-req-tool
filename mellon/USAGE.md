@@ -21,9 +21,14 @@ Related pages:
 | The repo root is the **root of a git work tree**, meaning the folder that contains `.git`. | A folder outside git, or a subfolder of a clone, is refused. The GUI shows a "Could not open repository" box. `mellon-mcp` logs the reason and exits with status 2. |
 | The clone is **full**, not shallow. | Refused, because suspect detection needs the full history and every link would otherwise read SUSPECT. Fix it with `git fetch --unshallow`. CI checkouts need `fetch-depth: 0`. |
 | git `user.name` and `user.email` are set. | Every commit is refused, from both the GUI and MCP. Set them once: `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`. |
-| Every top-level folder `X` that contains `X/X.xml` is a valid Mellon document. | The folder is reported as a load error (see [Documents that fail to load](#documents-that-fail-to-load)). Folders whose names start with `.` are skipped. |
+| Every folder `X` that contains `X/X.xml` is a valid Mellon document, at the root or in a grouping folder. | The folder is reported as a load error (see [Documents that fail to load](#documents-that-fail-to-load)). |
+| Every document id is used by one folder only. | Both folders are reported as load errors, each naming the other; the other documents load. |
 
-Documents sit directly under the repo root; nested document folders are not supported. Mellon commits but never pulls, pushes, or merges. Sync with an external git client as described in [TEAM.md](TEAM.md).
+Documents can sit directly under the repo root or in **grouping folders** to any depth, for example `System/VCU3-SyRS` and `Software/Verification/VCU3-STS`. A grouping folder is any folder that isn't a document; Mellon searches it for documents. It doesn't search inside a document's folder, folders whose names start with `.`, folders git ignores, or nested git repositories. A document is named by its id alone, wherever its folder is, so links don't record folders.
+
+**Moving a document** to another folder keeps its id and its links, but every link to it reads SUSPECT once: git records the move as a change to every object file. Move documents in a commit of their own, then review the links (**Ack all** in the target's children, or MCP `ack_suspects`).
+
+Mellon commits but never pulls, pushes, or merges. Sync with an external git client as described in [TEAM.md](TEAM.md).
 
 Keep each document to **1,000 objects** or fewer, counting headings and information text. Split a larger specification into components, each with its own set of documents. An object can only link within its own document or to a declared parent, so requirements the components share belong in a common parent document.
 
@@ -177,7 +182,7 @@ An object can carry a `<table>` after its `<description>`. By convention its `ty
 - **File lifecycle:** an object with no outgoing links has no file, and Mellon deletes the file when its last link is removed.
 - **Required attributes:** `target-doc`, `target-id`, and `type`.
   - `type` is free text. The GUI offers `satisfies`, `verifies`, `refines`, and `implements`.
-  - `target-doc` is this document or a declared parent, which must be its own folder at the repo root.
+  - `target-doc` is this document or a declared parent, named by id. Its folder can be anywhere in the repo.
 - **`ack`:** optional. It is the short (7-character) hash of the target's commit that was last reviewed for this link.
   - A new link gets the target's current hash when the target is committed.
   - Otherwise `ack` is left out and the link reads SUSPECT ("never reviewed").
@@ -341,13 +346,23 @@ The library exposes the filter engine as `mellon.evaluate_filter(doc, filter) ->
 
 The GUI has two kinds of window:
 
-- **Project Explorer:** lists the repo's documents. Double-click a document to open it in its own **Document Editor** window.
+- **Project Explorer:** lists the repo's documents. Grouping folders show as a tree with a document count, folders first; a repo without them shows a flat list. Folders you collapse stay collapsed on F5. Double-click a document to open it in its own **Document Editor** window. **New Document** creates the document in the selected folder (or the folder of the selected document); the dialog's **Folder** box lets you pick another or type a new one. Beside the list is the **document map** (see below).
 - **Document Editor:** three panes.
   - **Left:** the outline, with its own edit toolbar.
   - **Center:** the editable objects grid, with a suspect-state gutter.
   - **Right:** the Inspector and History tabs.
 
 Inline edits write to disk immediately and are committed through the commit dialog. `mellon-gui --version` prints the version. The windowed `mellon.exe` has no console, so check an installed copy with `mellon-mcp.exe --version`.
+
+**The document map** shows every document as a tree that hangs downward. A document with no parent in the repository is in the top row; every other document is one row below its lowest parent. Each box has the document's id, title and number of objects of each type, and a line goes up from each document to each of its parents.
+
+- **Lines** are labelled with the link types between the two documents and the child's coverage of the parent: the share of the parent's objects (headings left out) that have at least one link from the child, as `coverage_report` gives it. It is green from 90 %, amber from 50 % and red below. Hover the label for the counts. A line without links reads **No links**.
+- **Suspect links:** a line carrying suspect links is dashed in the suspect colour and labelled with their number, and a box shows how many suspect links leave its document. The map is drawn first, while it says *Checking suspect links…*; the marks appear when the scan finishes. The scan is the one the Document Editors use, so it is taken once.
+- **Tracing:** hover a box (or Tab to it) to highlight every document it traces up to or that traces down to it, and the lines between them; the rest dims.
+- **Selecting and opening:** clicking a box selects the document in the list and the other way round. Double-click a box, press Enter on it, or press **Open** in the details area to open the document (or bring its editor to the front). An open document's box is tagged OPEN. The details area below the map shows the selected document's folder, date, objects, and each parent and child with coverage and suspect links.
+- **Fit** scales the map down to fit, but not below 70 %; beyond that it scrolls. Turn it off for full size. **Coverage** hides the coverage labels; suspect counts stay.
+- A document that fails to load is in the top row, outlined in red, with the error in its tooltip. An empty repository's map offers **New Document…**.
+- The map is redrawn on F5, when a document is created, after any edit made in Mellon, and when HEAD has moved (a commit) on coming back to the window. Showing it changes no file, index entry or ref.
 
 **Keyboard shortcuts in the Project Explorer:**
 
@@ -448,7 +463,7 @@ Versions up to 0.3 kept these preferences in Qt's native store (on Windows, the 
 
 ### MCP: `mellon-mcp [--repo-root <path>] [--read-only]`
 
-`mellon-mcp` is a FastMCP stdio server with **46 tools**. In the installer it is `mellon-mcp.exe`.
+`mellon-mcp` is a FastMCP stdio server with **47 tools**. In the installer it is `mellon-mcp.exe`.
 
 **Options:**
 
@@ -463,7 +478,7 @@ For client configuration (`claude mcp add`, Claude Desktop), see [INSTALL.md](IN
 
 | Group | Tools |
 |---|---|
-| Read (13) | `list_documents`, `show_document`, `search_objects`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report` |
+| Read (14) | `list_documents`, `show_document`, `search_objects`, `show_object`, `inspect_object`, `outline`, `validate_document`, `validate_repo`, `repo_health`, `suspects`, `trace`, `incoming_links`, `coverage_report`, `document_map` |
 | Write (27) | `new_object`, `set_attribute`, `edit_description`, `update_object`, `copy_object`, `bulk_set_attribute`, `set_figure`, `clear_figure`, `set_table`, `clear_table`, `edit_metadata`, `tag_issue`, `add_parent_doc`, `remove_parent_doc`, `add_attr_option`, `define_attribute`, `change_attribute_required`, `delete_attribute`, `remove_attr_option`, `manage_view`, `create_document`, `move_object`, `reorder_outline`, `add_link`, `remove_link`, `delete_object`, `ack_suspects` |
 | Git, review, export (6) | `commit_changes`, `git_history`, `show_object_at`, `compare_document`, `review_suspect_link`, `export_document` |
 
@@ -705,7 +720,7 @@ A document whose files can't be parsed is listed with its error instead of disap
 | `mellon-check` | A `LOAD_ERROR` line per document, and exit status 1. |
 | Delete | Refused repo-wide until every document loads again. |
 
-To recover, fix the named file (for merge conflicts, see [Merging branches](#merging-branches)), then press **F5** in the Project Explorer and in open editors, and run **Validate**. After any pull, press F5: the Explorer notices added or removed document folders by itself, but not a document that broke in place.
+To recover, fix the named file (for merge conflicts, see [Merging branches](#merging-branches)), then press **F5** in the Project Explorer and in open editors, and run **Validate**. After any pull, press F5: the Explorer notices added, removed or moved document folders by itself, but not a document that broke in place.
 
 ## Merging branches
 
