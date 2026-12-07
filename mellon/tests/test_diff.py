@@ -821,10 +821,8 @@ def test_branch_offered_beside_a_tag_of_its_name_is_the_branch(tmp_path, branch,
 
 
 def test_uppercase_extension_follows_the_loader(tmp_git: Path, spec: Path) -> None:
-    """`SPEC-9.XML` is an object where the loader loads it (Windows, where a
-    glob ignores case) and not elsewhere; history and the working copy agree."""
-    import os
-
+    """`SPEC-9.XML` is no object file on any system, as the loader reads it
+    (MELLON-STORE-SRS-81): history and the working copy agree."""
     from mellon import load_document
 
     text = (spec / "objects" / "SPEC-1.xml").read_text(encoding="utf-8")
@@ -832,13 +830,10 @@ def test_uppercase_extension_follows_the_loader(tmp_git: Path, spec: Path) -> No
         text.replace("SPEC-1", "SPEC-9"), encoding="utf-8"
     )
     commit(tmp_git, "upper-case extension")
-    loaded = "SPEC-9" in load_document(spec).objects
-    assert loaded == (os.name == "nt")
+    assert "SPEC-9" not in load_document(spec).objects
     for ref_b in ("HEAD", WORKING_COPY):
         diff = compare_document(tmp_git, "SPEC", "HEAD~1", ref_b)
-        assert _kinds(diff) == ({"SPEC-9": ("Added",)} if loaded else {})
-        if loaded:
-            assert diff.changes[0].text == "Requirement 1."
+        assert _kinds(diff) == {}
 
 
 def test_unreadable_links_file_is_not_read_as_no_links(tmp_git: Path, spec: Path) -> None:

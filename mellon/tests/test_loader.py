@@ -694,13 +694,6 @@ def test_objects_load_in_sorted_order(doc_folder: Path) -> None:
     assert list(load_document(doc_folder).objects) == expected
 
 
-@pytest.mark.skipif(os.name != "nt", reason="a glob is case-sensitive elsewhere")
-def test_uppercase_suffix_matches_on_windows(doc_folder: Path) -> None:
-    objects = doc_folder / "objects"
-    (objects / "DOC-0.xml").rename(objects / "DOC-0.XML")
-    assert "DOC-0" in load_document(doc_folder).objects
-
-
 # --- parsing bytes (versions that aren't on disk) --------------------------
 
 
