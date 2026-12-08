@@ -20,6 +20,7 @@ All notable changes to Mellon. The format follows
   failed document in the top row, and New Document… for an empty
   repository. New `docmap` module (`build_map`, `layout`),
   `DocumentService.document_map` and MCP `document_map` (47 tools).
+  Specified in `MELLON-TRACE-SRS` (Document map).
 - **Document folders.** Documents can live in grouping folders to any depth,
   for example `System/VCU3-SyRS` or `Software/Verification/VCU3-STS`. Links,
   suspect detection, coverage, trace, Compare, merge and `mellon-check` work
@@ -30,7 +31,9 @@ All notable changes to Mellon. The format follows
   the selected folder and has a **Folder** box; MCP `create_document` takes
   `folder`, and `list_documents` gives each folder relative to the root. A
   grouping folder reached through a link is skipped, as a linked document
-  folder already was.
+  folder already was. Specified in `MELLON-STORE-SRS` (Document discovery),
+  `MELLON-EDIT-SRS` (Creating documents) and `MELLON-GUI-SRS` (Project
+  Explorer); `MELLON-STORE-SRS-20` is withdrawn.
 
 ### Changed
 
@@ -53,7 +56,8 @@ All notable changes to Mellon. The format follows
   elsewhere). On first start the GUI moves what an earlier version saved in
   the registry (`HKCU\Software\mellon\mellon`), or on Linux and macOS in
   Qt's native store, into the file, and removes it there. Uninstalling now
-  deletes the file and any registry key left behind.
+  deletes the file and any registry key left behind. Specified in
+  `MELLON-GUI-SRS` (Window state).
 
 ### Fixed
 

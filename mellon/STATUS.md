@@ -722,11 +722,15 @@ one `MELLON-<AREA>-SRS` and one `MELLON-<AREA>-STS` per area (STORE, EDIT,
 CHECK, TRACE, VER, PDF, MCP, GUI). `../docs/specification.md` says how they
 are written and checked; `../docs/definitions.md` holds the terms.
 
-- Every area is specified: 1,676 requirements and 779 test cases. 892
-  requirements are built (780 Implemented, 112 Accepted), and each of them
-  has a test case, which `test_mellon_spec.py` checks. 776 are Proposed
+- Every area is specified: 1,739 requirements and 811 test cases. 955
+  requirements are built (775 Implemented, 180 Accepted), and each of them
+  has a test case, which `test_mellon_spec.py` checks. 775 are Proposed
   (gaps and planned behaviour, including a changed version beside a built
-  requirement where the two differ) and 8 Deferred.
+  requirement where the two differ), 8 Deferred and 1 Withdrawn.
+- Grouping folders, the document map and the preferences file were built
+  on `develop` and specified in the area documents when it was merged with
+  0.5.0. Those requirements haven't had the requirements review or the
+  failure analysis yet.
 - 472 requirements only restate what was built (rationale `as
   implemented:`) and wait for a person's review. Decisions taken without
   one are in `../docs/open-questions.md` (Q18), each marked "to confirm".
