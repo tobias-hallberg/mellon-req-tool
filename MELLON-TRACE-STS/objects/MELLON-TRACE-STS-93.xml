@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-93">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_docmap.py::test_boxes_sit_on_their_rows_without_overlapping
+tests/test_docmap.py::test_skipping_lines_pass_between_boxes
+tests/test_docmap.py::test_no_crossings_when_each_document_has_at_most_one_parent
+tests/test_docmap.py::test_the_same_repository_is_placed_the_same_way_every_time</attr>
+  <description>Draw repositories with lines that pass rows, and repositories where each document has at most one parent document; draw one again with its documents listed in another order. Expected: a passing line runs between the boxes of the rows it passes, no lines cross in the second kind, and the second drawing places everything as the first.</description>
+</object>

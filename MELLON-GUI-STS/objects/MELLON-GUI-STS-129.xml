@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-129">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_settings.py::test_preferences_are_an_ini_file</attr>
+  <description>Save a setting. Expected: it is in the user's mellon.ini, and no registry key or other settings file is written.</description>
+</object>

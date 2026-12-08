@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-128">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_a_document_that_fails_to_load_is_listed_in_its_folder
+tests/test_gui_folders.py::test_list_notices_a_document_moved_into_another_folder</attr>
+  <description>Break a document in a grouping folder, and move another document into a different grouping folder outside Mellon, then activate the Project Explorer. Expected: the broken document is listed in its grouping folder, and the moved one under its new grouping folder.</description>
+</object>

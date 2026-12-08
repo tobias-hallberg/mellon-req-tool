@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-104">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_showing_the_map_changes_nothing
+tests/test_service.py::test_document_map_changes_nothing_on_disk</attr>
+  <description>Open a repository, select and hover over documents, and choose Refresh. Expected: no file in the working copy, no entry in the git index and no ref changes.</description>
+</object>

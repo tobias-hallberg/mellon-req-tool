@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-STORE-STS-115">
+  <link target-doc="MELLON-STORE-SRS" target-id="MELLON-STORE-SRS-245" type="verifies" ack="7f1e4f8"/>
+</links>

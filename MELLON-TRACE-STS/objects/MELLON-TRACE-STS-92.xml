@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-92">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_is_shown_beside_the_documents_list
+tests/test_docmap.py::test_build_map_has_a_box_per_document_with_counts
+tests/test_docmap.py::test_rows_follow_the_lowest_parent
+tests/test_docmap.py::test_a_document_below_two_parents_sits_under_the_lower_one
+tests/test_docmap.py::test_parent_cycles_still_get_rows
+tests/test_docmap.py::test_lines_run_from_child_top_to_parent_bottom</attr>
+  <description>Open a repository whose documents trace over several rows, one with two parent documents in different rows and two that are each other's parent. Expected: beside the list of documents the map shows a box per document with its ID, title and objects of each type, each document one row below its lowest parent document, and a line from each document to each parent document with the arrowhead at the parent.</description>
+</object>

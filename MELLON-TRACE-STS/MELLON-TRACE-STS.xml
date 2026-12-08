@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-TRACE-STS">
+<document id="MELLON-TRACE-STS" next-object-number="108">
   <metadata>
     <title>Mellon Software Test Specification: Links and Traceability</title>
     <author>Tobias Hallberg</author>
@@ -151,6 +151,24 @@
       <ref id="MELLON-TRACE-STS-76"/>
       <ref id="MELLON-TRACE-STS-77"/>
       <ref id="MELLON-TRACE-STS-78"/>
+    </ref>
+    <ref id="MELLON-TRACE-STS-91">
+      <ref id="MELLON-TRACE-STS-92"/>
+      <ref id="MELLON-TRACE-STS-93"/>
+      <ref id="MELLON-TRACE-STS-94"/>
+      <ref id="MELLON-TRACE-STS-95"/>
+      <ref id="MELLON-TRACE-STS-96"/>
+      <ref id="MELLON-TRACE-STS-97"/>
+      <ref id="MELLON-TRACE-STS-98"/>
+      <ref id="MELLON-TRACE-STS-99"/>
+      <ref id="MELLON-TRACE-STS-100"/>
+      <ref id="MELLON-TRACE-STS-101"/>
+      <ref id="MELLON-TRACE-STS-102"/>
+      <ref id="MELLON-TRACE-STS-103"/>
+      <ref id="MELLON-TRACE-STS-104"/>
+      <ref id="MELLON-TRACE-STS-105"/>
+      <ref id="MELLON-TRACE-STS-106"/>
+      <ref id="MELLON-TRACE-STS-107"/>
     </ref>
   </outline>
 </document>

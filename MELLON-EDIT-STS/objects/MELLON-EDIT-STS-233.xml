@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-233">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_new_document_starts_in_the_selected_folder
+tests/test_gui_folders.py::test_new_document_dialog_checks_the_folder</attr>
+  <description>Select a document in a grouping folder and choose New document; then select a grouping folder, then nothing. Change the folder to a new one and to one inside a document. Expected: the folder proposed is the document's folder's grouping folder, the selected grouping folder, then the root; the new folder is accepted and the folder inside a document is refused.</description>
+</object>

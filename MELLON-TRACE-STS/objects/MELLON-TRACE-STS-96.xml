@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-96">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_is_redrawn_on_reload_create_and_parent_change
+tests/test_gui_document_map.py::test_new_document_appears_on_the_map
+tests/test_gui_document_map.py::test_a_commit_redraws_the_suspect_marks</attr>
+  <description>Create a document on disk and choose Refresh, create one with New document, add a parent document to a document, and commit an acknowledgement. Expected: after each, the map shows the change.</description>
+</object>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-GUI-STS-127">
+  <link target-doc="MELLON-GUI-SRS" target-id="MELLON-GUI-SRS-231" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-GUI-SRS" target-id="MELLON-GUI-SRS-232" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-GUI-SRS" target-id="MELLON-GUI-SRS-233" type="verifies" ack="7f1e4f8"/>
+</links>

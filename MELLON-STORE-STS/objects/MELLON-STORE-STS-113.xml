@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-STS-113">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">2 Git</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_repo.py::test_discover_documents_finds_documents_in_grouping_folders
+tests/test_repo.py::test_discover_documents_does_not_search_inside_a_document
+tests/test_repo.py::test_discover_documents_skips_dot_ignored_and_nested_repo_folders
+tests/test_git_ops.py::test_tree_doc_folders_finds_documents_at_any_depth
+tests/test_repo.py::test_doc_folder_names_gives_paths_relative_to_the_root</attr>
+  <description>Put documents in grouping folders at several depths, one inside another document's folder, and decoys in a dot folder, a folder git ignores and a nested git repository. List the documents of the working copy and of a commit. Expected: exactly the documents in grouping folders and at the root are found, each with its folder relative to the root.</description>
+</object>

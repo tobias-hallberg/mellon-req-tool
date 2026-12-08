@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-103">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_details_area_describes_the_selected_document</attr>
+  <description>Select a document and choose the details area's Open. Expected: the details area shows its ID, title, date and objects of each type, and each parent and child document with coverage, covered and counted objects and suspect links; Open opens the document.</description>
+</object>

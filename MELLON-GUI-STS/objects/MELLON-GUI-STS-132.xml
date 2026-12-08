@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-132">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Manual</attr>
+  <attr name="rung">4 Installer</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <description>On Windows, install Mellon, start the GUI and change the theme, then uninstall. Repeat after creating HKCU\Software\mellon\mellon by hand without starting the GUI. Expected: after each uninstall, %APPDATA%\mellon\mellon.ini and HKCU\Software\mellon are gone.</description>
+</object>

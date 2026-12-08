@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-98">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_empty_repository_offers_to_create_a_document
+tests/test_docmap.py::test_empty_map_has_a_layout</attr>
+  <description>Open a repository without documents and choose the map's New document. Expected: the map says the repository holds no document, and the New document dialog opens.</description>
+</object>

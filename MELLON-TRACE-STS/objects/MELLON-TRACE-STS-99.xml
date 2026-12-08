@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-99">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_line_labels_show_types_coverage_and_suspects
+tests/test_gui_document_map.py::test_coverage_level_colours
+tests/test_docmap.py::test_lines_carry_link_types_and_coverage</attr>
+  <description>Open a repository whose documents cover their parent documents at 100 %, 60 % and 20 %, and one pair with no links; hover over a label. Expected: each line is labelled with its link types and the coverage, in the OK, warning and error colours; the tooltip gives covered and counted objects and the number of links; the pair without links reads No links.</description>
+</object>

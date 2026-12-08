@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-EDIT-STS-232">
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-23" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-364" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-365" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-366" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-367" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-368" type="verifies" ack="7f1e4f8"/>
+  <link target-doc="MELLON-EDIT-SRS" target-id="MELLON-EDIT-SRS-369" type="verifies" ack="7f1e4f8"/>
+</links>

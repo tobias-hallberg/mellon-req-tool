@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-127">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_collapsed_folders_stay_collapsed_after_refresh</attr>
+  <description>Collapse a grouping folder and choose Refresh; then open another repository. Expected: the folder stays collapsed and the others expanded; in the other repository every grouping folder starts expanded.</description>
+</object>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-VER-STS-200">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">2 Git</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_diff.py::test_compare_finds_a_moved_document_at_each_version</attr>
+  <description>Move a document into a grouping folder and edit it in the same commit, then edit it again without committing. Compare the commit before the move with the one after, and with the working copy. Expected: the edited object is Modified, nothing is Added or Deleted, and the move commit is offered as a version.</description>
+</object>

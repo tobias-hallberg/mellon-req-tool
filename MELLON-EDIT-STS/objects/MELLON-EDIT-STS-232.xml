@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-232">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_editor.py::test_create_document_in_a_grouping_folder
+tests/test_editor.py::test_create_document_refuses_an_id_used_in_another_folder
+tests/test_editor.py::test_create_document_refuses_a_folder_inside_a_document
+tests/test_editor.py::test_create_document_refuses_bad_folder_names
+tests/test_editor.py::test_create_document_removes_folders_it_made_when_it_fails</attr>
+  <description>Create a document in a grouping folder path that doesn't exist yet, and one without a folder. Then try an ID used in another folder, a folder inside a document, a dot folder, a name ending with a dot and a name with a slash-free invalid character, and make creating fail after its folders were made. Expected: the first two are created where asked; each other attempt is refused and leaves no folder behind.</description>
+</object>

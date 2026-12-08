@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-94">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_clicking_a_box_selects_it_in_the_list_and_back
+tests/test_gui_document_map.py::test_double_click_opens_the_document_once
+tests/test_gui_document_map.py::test_keyboard_opens_the_focused_box</attr>
+  <description>Click a box; select another document in the list; double-click a box, then again; press Enter on a focused box. Expected: the clicked document is selected in the list, the list's selection selects its box, the document opens once in a Document Editor that the second double-click activates, and the box is marked open until the window closes.</description>
+</object>

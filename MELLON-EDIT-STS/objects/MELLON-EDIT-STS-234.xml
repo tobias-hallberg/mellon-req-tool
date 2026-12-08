@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-234">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_mcp_write.py::test_create_document_in_a_folder
+tests/test_mcp_write.py::test_create_document_refuses_a_folder_inside_a_document</attr>
+  <description>Over MCP, create a document in a grouping folder, and one in a folder inside a document. Expected: the first is created in the folder; the second is refused.</description>
+</object>

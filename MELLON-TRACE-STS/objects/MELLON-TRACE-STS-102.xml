@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-102">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_hover_and_focus_highlight_the_traces
+tests/test_docmap.py::test_lineage_follows_lines_both_ways
+tests/test_docmap.py::test_lineage_lines_leave_out_side_branches</attr>
+  <description>Hover over a box, then give a box keyboard focus. Expected: each document the box's document traces to upward or downward stays highlighted, with the lines between them, and the other boxes are dimmed.</description>
+</object>

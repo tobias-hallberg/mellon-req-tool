@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-130">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_settings.py::test_earlier_native_preferences_move_to_the_ini_file
+tests/test_gui_settings.py::test_earlier_registry_preferences_move_and_the_key_is_deleted
+tests/test_gui_settings.py::test_no_native_preferences_leaves_no_ini_file</attr>
+  <description>Leave settings in the earlier settings store, one of them also in the INI file, and start the GUI twice; then start it with no earlier settings. Expected: the INI file holds each setting, with its own value kept, the earlier store is empty, the second start moves nothing, and with no earlier settings no INI file is made.</description>
+</object>

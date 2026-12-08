@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-STS-114">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_repo.py::test_load_all_reports_both_documents_with_a_duplicate_id</attr>
+  <description>Copy a document into a second grouping folder and load the repository. Expected: both copies fail to load, each load error naming the other copy's folder, and the other documents load.</description>
+</object>

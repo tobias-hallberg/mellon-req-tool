@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-126">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_folders.py::test_documents_list_mirrors_the_folders
+tests/test_gui_folders.py::test_folders_without_documents_are_not_shown
+tests/test_gui_folders.py::test_a_repo_without_folders_stays_a_flat_list</attr>
+  <description>Open a repository with documents at the root and in nested grouping folders, and folders without documents beside them; then a repository without grouping folders. Expected: the first is listed as a tree, grouping folders before documents, each by name, with document counts and without the folders that hold no document; the second as a flat list.</description>
+</object>

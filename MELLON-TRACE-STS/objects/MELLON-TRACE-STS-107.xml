@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-107">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_mcp_read.py::test_document_map_on_the_fixture
+tests/test_mcp_read.py::test_document_map_without_git_and_with_a_failed_document</attr>
+  <description>Call document_map over MCP on the fixture, and on a folder without git that holds a failed document. Expected: each document with its row and parent documents, and each line with its link types, coverage and number of suspect links.</description>
+</object>

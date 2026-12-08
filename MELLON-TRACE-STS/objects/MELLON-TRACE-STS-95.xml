@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-95">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="automated-tests">tests/test_gui_document_map.py::test_fit_scales_down_to_seventy_percent_and_no_further
+tests/test_gui_document_map.py::test_box_center_is_inside_the_view</attr>
+  <description>Shrink the window with Fit on, then turn Fit off and select a document in the list. Expected: the map scales down to 70 % and then scrolls; with Fit off it is shown at 100 % and scrolls the selected box into view.</description>
+</object>

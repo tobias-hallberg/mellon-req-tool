@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-GUI-STS">
+<document id="MELLON-GUI-STS" next-object-number="133">
   <metadata>
     <title>Mellon Software Test Specification: GUI and Installation</title>
     <author>Tobias Hallberg</author>
@@ -68,6 +68,9 @@
       <ref id="MELLON-GUI-STS-30"/>
       <ref id="MELLON-GUI-STS-92"/>
       <ref id="MELLON-GUI-STS-93"/>
+      <ref id="MELLON-GUI-STS-126"/>
+      <ref id="MELLON-GUI-STS-127"/>
+      <ref id="MELLON-GUI-STS-128"/>
     </ref>
     <ref id="MELLON-GUI-STS-5">
       <ref id="MELLON-GUI-STS-6">
@@ -134,6 +137,9 @@
         <ref id="MELLON-GUI-STS-62"/>
         <ref id="MELLON-GUI-STS-105"/>
         <ref id="MELLON-GUI-STS-106"/>
+        <ref id="MELLON-GUI-STS-129"/>
+        <ref id="MELLON-GUI-STS-130"/>
+        <ref id="MELLON-GUI-STS-131"/>
       </ref>
       <ref id="MELLON-GUI-STS-16">
         <ref id="MELLON-GUI-STS-63"/>
@@ -187,6 +193,7 @@
         <ref id="MELLON-GUI-STS-79"/>
         <ref id="MELLON-GUI-STS-80"/>
         <ref id="MELLON-GUI-STS-81"/>
+        <ref id="MELLON-GUI-STS-132"/>
       </ref>
       <ref id="MELLON-GUI-STS-23">
         <ref id="MELLON-GUI-STS-82"/>
