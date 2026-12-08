@@ -568,6 +568,10 @@ class DocumentMapPane(QWidget):
         header_layout.addWidget(title, 1)
         self.status_label = QLabel()
         self.status_label.setStyleSheet("color: palette(mid); padding: 0 6px;")
+        # "Checking suspect links…" shows for as long as the scan runs; it is
+        # cut short in a narrow window rather than widening the window.
+        self.status_label.setMinimumWidth(20)
+        title.setMinimumWidth(20)
         header_layout.addWidget(self.status_label)
         self.fit_button = self._toggle(
             "Fit", "Scale the map down to fit (not below 70 %); off: full size"

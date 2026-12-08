@@ -413,6 +413,23 @@ def test_box_center_is_inside_the_view(qtbot, map_repo: Path) -> None:
     assert view.viewport().rect().contains(centre)
 
 
+def test_the_suspect_scan_does_not_widen_the_explorer(qtbot, map_repo):
+    """While "Checking suspect links…" shows, the explorer can still be made as narrow as before.
+
+    A minimum width raised by the label held a window resized during the scan
+    wider than asked (seen on Windows, where the scan is slower).
+    """
+    w = _explorer(qtbot, map_repo)
+    w.map_pane.set_scanning(False)
+    w.map_pane.select(None)
+    qtbot.wait(10)
+    idle = w.minimumSizeHint().width()
+    w.map_pane.set_scanning(True)
+    qtbot.wait(10)
+    assert w.minimumSizeHint().width() == idle
+    w.map_pane.set_scanning(False)
+
+
 def test_a_narrow_size_saved_before_the_map_is_widened_once(qtbot, tmp_path):
     """A Project Explorer size saved before the map existed is widened once to
     make room for the map; a narrow size the user sets later is kept
