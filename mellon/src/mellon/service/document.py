@@ -18,7 +18,6 @@ import functools
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from datetime import date as _date
 
 from lxml import etree
 
@@ -51,6 +50,7 @@ from ..repo import (
     find_document,
     incoming_links as repo_incoming_links,
     load_all,
+    load_error_message,
     parent_doc_ids as repo_parent_doc_ids,
 )
 from ..schema import Document, FilterRule, Link, RequirementObject, Table
@@ -59,7 +59,9 @@ from ..suspects import (
     LinkStatus,
     ack_all as suspects_ack_all,
     scan_document,
+    link_target_folder,
     scan_repo,
+    target_exists,
 )
 from ..coverage import CoverageReport, coverage_report as _coverage_report
 from ..diff import (
@@ -71,7 +73,7 @@ from ..diff import (
 )
 from ..search import SearchHit, search_objects as _search_objects
 from ..trace import TraceEdge, trace_down, trace_up
-from ..validator import ValidationError, validate
+from ..validator import ValidationError, is_date, validate
 
 from .cache import RepoCache
 from .errors import ErrorCode, ServiceError
@@ -82,6 +84,13 @@ from .results import (
     DocCommitPreview,
     MutationResult,
 )
+
+
+def _link_target_exists(folder: Path, doc_id: str, link: Link) -> bool:
+    """MELLON-TRACE-SRS-6, -44: whether a link of the document in `folder`
+    has its target in the working copy, wherever the target document sits."""
+    target = link_target_folder(folder, doc_id, link.target_doc)
+    return target_exists(target.parent, link.target_doc, link.target_id, folder=target)
 
 
 def _find_outline_parent(
@@ -121,6 +130,7 @@ _NOT_FOUND_SUBSTRINGS = (
 )
 
 
+# Requirements: MELLON-MCP-SRS-52
 def _classify_editor_error(err: EditorError) -> ServiceError:
     msg = str(err)
     lower = msg.lower()
@@ -133,6 +143,13 @@ def _classify_editor_error(err: EditorError) -> ServiceError:
     return ServiceError(ErrorCode.VALIDATION, msg)
 
 
+def _load_error(err: LoaderError) -> ServiceError:
+    # MELLON-STORE-SRS-37: a re-read after an edit or a commit reports the
+    # load error as F5 does, with its unresolved merge conflict note (-30).
+    return ServiceError(ErrorCode.LOAD, load_error_message(err))
+
+
+# Requirements: MELLON-MCP-SRS-54
 def _classify_write_error(err: ValueError | OSError) -> ServiceError:
     """lxml refuses text it can't serialize with ValueError; disk failures are OSError."""
     if isinstance(err, OSError):
@@ -145,6 +162,7 @@ def _classify_write_error(err: ValueError | OSError) -> ServiceError:
 ChangeListener = Callable[[str, str, editor.Journal], None]
 
 
+# Requirements: MELLON-EDIT-SRS-341, MELLON-EDIT-SRS-344
 def _recorded(method):
     """Record the files a write method changes and pass them to the change
     listeners (the GUI's undo). A call made inside another recorded call
@@ -162,6 +180,9 @@ def _recorded(method):
                 listener(doc_id, label, changes)
         return result
 
+    # Tells a caller that wraps the service (the GUI's Document Editor checks
+    # the disk before each write) which methods write files.
+    wrapper.writes_files = True
     return wrapper
 
 
@@ -179,6 +200,7 @@ class DocumentService:
             Used by `mellon-mcp --read-only`.
     """
 
+    # Requirements: MELLON-MCP-SRS-104
     def __init__(
         self,
         repo_root: str | Path | None,
@@ -216,12 +238,14 @@ class DocumentService:
             )
         return self._repo_root
 
+    # Requirements: MELLON-MCP-SRS-101, MELLON-STORE-SRS-210
     def _require_write(self) -> None:
         if self._read_only:
             raise ServiceError(
                 ErrorCode.READ_ONLY, "this DocumentService is read-only"
             )
 
+    # Requirements: MELLON-STORE-SRS-223
     def _doc_folder(self, doc_id: str) -> Path:
         root = self._require_repo_root()
         # Found by walking the repository's folders, so a doc_id is only ever
@@ -233,6 +257,7 @@ class DocumentService:
             )
         return folder
 
+    # Requirements: MELLON-CHECK-SRS-2, MELLON-CHECK-SRS-87
     def _load(self, doc_id: str) -> LoadedDoc:
         """Load or fetch `doc_id` from cache. Raises on disk / parse errors."""
         if self._cache is not None:
@@ -243,7 +268,7 @@ class DocumentService:
         try:
             doc = load_document(folder)
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         loaded = LoadedDoc(folder=folder, document=doc)
         if self._cache is not None:
             self._cache.put(loaded)
@@ -261,7 +286,14 @@ class DocumentService:
                 self._cache.forget_document(doc_id)
             else:
                 self._cache.invalidate([doc_id])
-        return self._load(doc_id)
+        try:
+            return self._load(doc_id)
+        except ServiceError:
+            # MELLON-STORE-SRS-27: the document is gone from the cache; don't
+            # let the cached list go on without it or its load error.
+            if self._cache is not None:
+                self._cache.mark_incomplete()
+            raise
 
     def _docs_of(self, paths: Iterable[Path]) -> tuple[str, ...]:
         """Ids of the document folders `paths` lie in, sorted."""
@@ -305,6 +337,7 @@ class DocumentService:
         docs = self.get_all_documents(load_errors=load_errors)
         return [docs[k] for k in sorted(docs.keys())]
 
+    # Requirements: MELLON-TRACE-SRS-1
     def get_all_documents(
         self, *, load_errors: list[DocLoadError] | None = None
     ) -> dict[str, LoadedDoc]:
@@ -324,7 +357,7 @@ class DocumentService:
         try:
             docs = load_all(root, load_errors=errors)
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         if self._cache is not None:
             self._cache.put_all(docs, errors)
         if load_errors is not None:
@@ -350,6 +383,7 @@ class DocumentService:
             return ""
         return git_current_issue(repo, doc_id)
 
+    # Requirements: MELLON-PDF-SRS-172
     def parent_documents(self, doc_id: str) -> dict[str, Document]:
         """The declared parent documents of `doc_id` that load, keyed by id:
         what the PDF's Traceability section needs (see `export.pdf`). A
@@ -372,9 +406,23 @@ class DocumentService:
             )
         return obj
 
-    def validate_document(self, doc_id: str) -> list[ValidationError]:
+    # Requirements: MELLON-CHECK-SRS-9
+    # Requirements: MELLON-CHECK-SRS-2
+    def validate_document(
+        self, doc_id: str, *, from_disk: bool = False
+    ) -> list[ValidationError]:
+        """Validate `doc_id`. With `from_disk`, read it from the working copy
+        even when the cache holds it, leaving the cache as it is, so a file
+        changed since raises its load error (ServiceError LOAD)."""
+        if from_disk:
+            folder = self._doc_folder(doc_id)
+            try:
+                return validate(load_document(folder))
+            except LoaderError as e:
+                raise _load_error(e) from e
         return validate(self._load(doc_id).document)
 
+    # Requirements: MELLON-CHECK-SRS-2
     def validate_repo(
         self, *, load_errors: list[DocLoadError] | None = None
     ) -> dict[str, list[ValidationError]]:
@@ -391,6 +439,9 @@ class DocumentService:
             out[doc_id] = validate(loaded.document)
         return out
 
+    # Requirements: MELLON-CHECK-SRS-96, MELLON-CHECK-SRS-97, MELLON-CHECK-SRS-100,
+    #   MELLON-CHECK-SRS-101, MELLON-CHECK-SRS-103, MELLON-CHECK-SRS-104, MELLON-CHECK-SRS-105,
+    #   MELLON-CHECK-SRS-106, MELLON-CHECK-SRS-107, MELLON-CHECK-SRS-108
     def repo_health(
         self, *, load_errors: list[DocLoadError] | None = None
     ) -> dict:
@@ -404,13 +455,18 @@ class DocumentService:
         `load_errors` (as in `get_all_documents`).
         """
         docs = self.get_all_documents(load_errors=load_errors)
-        # Pull repo-wide suspects (returns dict[doc_id, [LinkStatus]]). Falls
-        # back to empty when the repo isn't a git repo — that's fine, we still
-        # want validation + counts.
+        # Pull repo-wide suspects (returns dict[doc_id, [LinkStatus]]). When
+        # the scan can't run (no git repository, or it moved away), the
+        # validation and the other counts still stand, but MELLON-CHECK-SRS-97
+        # and -101: the suspect and broken counts are null, never 0, and
+        # `suspect_scan_error` says why.
+        suspect_scan: dict[str, list[LinkStatus]] | None
+        scan_error: str | None = None
         try:
             suspect_scan = self.scan_suspects(None)
-        except ServiceError:
-            suspect_scan = {}
+        except ServiceError as e:
+            suspect_scan = None
+            scan_error = e.message
 
         documents: list[dict] = []
         total_validation_errors = 0
@@ -421,14 +477,15 @@ class DocumentService:
             loaded = docs[doc_id]
             doc = loaded.document
             errors = validate(doc)
-            statuses = suspect_scan.get(doc_id, [])
-            suspect = sum(
-                1 for s in statuses if s.state is LinkState.SUSPECT
-            )
-            broken = sum(1 for s in statuses if s.state is LinkState.BROKEN)
             total_validation_errors += len(errors)
-            total_suspect_count += suspect
-            total_broken_count += broken
+            suspect: int | None = None
+            broken: int | None = None
+            if suspect_scan is not None:
+                statuses = suspect_scan.get(doc_id, [])
+                suspect = sum(1 for s in statuses if s.state is LinkState.SUSPECT)
+                broken = sum(1 for s in statuses if s.state is LinkState.BROKEN)
+                total_suspect_count += suspect
+                total_broken_count += broken
             documents.append(
                 {
                     "doc_id": doc_id,
@@ -449,46 +506,41 @@ class DocumentService:
                 if parent_id not in docs:
                     continue
                 # child -> parent (outgoing): "does each child obj justify itself?"
-                try:
-                    out_report = _coverage_report(
-                        docs, doc_id, parent_id, direction="outgoing"
-                    )
-                    coverage_rows.append(
-                        {
-                            "source_doc": doc_id,
-                            "target_doc": parent_id,
-                            "direction": "outgoing",
-                            "total": out_report.total,
-                            "covered": out_report.covered,
-                            "coverage_percent": out_report.coverage_percent,
-                        }
-                    )
-                except Exception:  # pragma: no cover — defensive
-                    pass
+                out_report = _coverage_report(
+                    docs, doc_id, parent_id, direction="outgoing"
+                )
+                coverage_rows.append(
+                    {
+                        "source_doc": doc_id,
+                        "target_doc": parent_id,
+                        "direction": "outgoing",
+                        "total": out_report.total,
+                        "covered": out_report.covered,
+                        "coverage_percent": out_report.coverage_percent,
+                    }
+                )
                 # parent -> child (incoming): "is each parent obj verified by a child?"
-                try:
-                    in_report = _coverage_report(
-                        docs, parent_id, doc_id, direction="incoming"
-                    )
-                    coverage_rows.append(
-                        {
-                            "source_doc": parent_id,
-                            "target_doc": doc_id,
-                            "direction": "incoming",
-                            "total": in_report.total,
-                            "covered": in_report.covered,
-                            "coverage_percent": in_report.coverage_percent,
-                        }
-                    )
-                except Exception:  # pragma: no cover — defensive
-                    pass
+                in_report = _coverage_report(
+                    docs, parent_id, doc_id, direction="incoming"
+                )
+                coverage_rows.append(
+                    {
+                        "source_doc": parent_id,
+                        "target_doc": doc_id,
+                        "direction": "incoming",
+                        "total": in_report.total,
+                        "covered": in_report.covered,
+                        "coverage_percent": in_report.coverage_percent,
+                    }
+                )
 
         return {
             "documents": documents,
             "coverage": coverage_rows,
             "total_validation_errors": total_validation_errors,
-            "total_suspect_count": total_suspect_count,
-            "total_broken_count": total_broken_count,
+            "total_suspect_count": None if suspect_scan is None else total_suspect_count,
+            "total_broken_count": None if suspect_scan is None else total_broken_count,
+            "suspect_scan_error": scan_error,
         }
 
     def scan_suspects(self, doc_id: str | None = None) -> dict[str, list[LinkStatus]]:
@@ -591,6 +643,7 @@ class DocumentService:
             )
         return trace_down(docs, doc_id, obj_id)
 
+    # Requirements: MELLON-TRACE-SRS-33
     def incoming_links(
         self, target_doc: str, target_id: str
     ) -> list[tuple[str, str, Link]]:
@@ -710,6 +763,7 @@ class DocumentService:
             raise ServiceError(ErrorCode.VALIDATION, str(e)) from e
         return root
 
+    # Requirements: MELLON-VER-SRS-60
     def compare_document(self, doc_id: str, ref_a: str, ref_b: str) -> DocumentDiff:
         """What changed in `doc_id` from version `ref_a` to `ref_b`; see
         `diff.compare_document`. `diff.WORKING_COPY` is the files on disk.
@@ -718,6 +772,8 @@ class DocumentService:
         try:
             return _compare_document(root, doc_id, ref_a, ref_b)
         except GitError as e:
+            # MELLON-VER-SRS-10, -26, -60: the library's message names the
+            # version, or the document and both versions; it is passed on.
             raise ServiceError(ErrorCode.GIT, str(e)) from e
 
     def compare_versions(self, doc_id: str, *, max_commits: int = 200) -> list[Version]:
@@ -747,15 +803,24 @@ class DocumentService:
         *,
         parent_id: str | None = None,
         description: str = "",
+        after: str | None = None,
     ) -> MutationResult[str]:
+        """Create an object, last under `parent_id`; with `after`, placed
+        right after that object instead. MELLON-STORE-SRS-174: the object
+        and its place land together or not at all."""
         self._require_write()
         folder = self._doc_folder(doc_id)
         try:
-            new_id = editor.create_object(folder, parent_id=parent_id, description=description)
+            with editor.journal():
+                new_id = editor.create_object(
+                    folder, parent_id=parent_id, description=description
+                )
+                if after is not None:
+                    editor.move_object(folder, new_id, after=after)
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -771,6 +836,7 @@ class DocumentService:
     # project has no transaction infrastructure and adding it just for these
     # tools would be invasive.
 
+    # Requirements: MELLON-EDIT-SRS-8, MELLON-EDIT-SRS-10
     @staticmethod
     def _validate_value_for_attr(attr, value: str) -> None:
         """Kind-check `value` against `attr`. Empty value is always accepted.
@@ -812,15 +878,15 @@ class DocumentService:
                     f"attribute {name!r}: {value!r} is not 'true' or 'false'",
                 )
         elif attr.kind == "date":
-            try:
-                _date.fromisoformat(value)
-            except ValueError as e:
+            # MELLON-STORE-SRS-98: YYYY-MM-DD only, as validation reads it.
+            if not is_date(value):
                 raise ServiceError(
                     ErrorCode.VALIDATION,
                     f"attribute {name!r}: {value!r} is not "
                     f"an ISO 8601 date (YYYY-MM-DD)",
-                ) from e
+                )
 
+    # Requirements: MELLON-EDIT-SRS-9
     def _validate_attr_pair(self, doc: Document, name: str, value: str) -> None:
         """Raise `ServiceError(VALIDATION)` if `(name, value)` doesn't fit the schema.
 
@@ -851,6 +917,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
 
+    # Requirements: MELLON-TRACE-SRS-5, MELLON-TRACE-SRS-6
     def _validate_composite_links(
         self, doc: Document, links: list[dict], *, require_type: bool
     ) -> list[tuple[str, str, str | None]]:
@@ -917,6 +984,8 @@ class DocumentService:
             out.append((target_doc, target_id, link_type))
         return out
 
+    # Requirements: MELLON-EDIT-SRS-12, MELLON-EDIT-SRS-117, MELLON-EDIT-SRS-119,
+    #   MELLON-TRACE-SRS-24
     @_recorded
     def create_object_full(
         self,
@@ -954,7 +1023,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
 
@@ -1002,6 +1071,8 @@ class DocumentService:
             description_changed=bool(description),
         )
 
+    # Requirements: MELLON-EDIT-SRS-12, MELLON-EDIT-SRS-140, MELLON-EDIT-SRS-141,
+    #   MELLON-TRACE-SRS-7, MELLON-TRACE-SRS-24, MELLON-TRACE-SRS-29
     @_recorded
     def update_object(
         self,
@@ -1103,7 +1174,7 @@ class DocumentService:
                 },
             ) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
 
         refreshed = self._reload(doc_id).document
         return CompositeWriteResult(
@@ -1116,6 +1187,8 @@ class DocumentService:
             description_changed=description_changed,
         )
 
+    # Requirements: MELLON-EDIT-SRS-143, MELLON-EDIT-SRS-146, MELLON-EDIT-SRS-147,
+    #   MELLON-EDIT-SRS-150, MELLON-EDIT-SRS-151
     @_recorded
     def copy_object(
         self,
@@ -1157,6 +1230,22 @@ class DocumentService:
         source_links = doc.links.get(obj_id, ())
         source_figure_path = folder / "figures" / f"{obj_id}.svg"
         has_figure = source_figure_path.is_file()
+        # MELLON-TRACE-SRS-6: a link to a target that isn't in the working
+        # copy is refused, so a copy with its links can't be made; refuse
+        # before anything is written, so no copy is left half made.
+        if copy_links:
+            missing = [
+                f"{link.target_doc}/{link.target_id}"
+                for link in source_links
+                if not _link_target_exists(folder, doc.id, link)
+            ]
+            if missing:
+                raise ServiceError(
+                    ErrorCode.VALIDATION,
+                    f"cannot copy {obj_id} with its links: link target(s) "
+                    f"{', '.join(missing)} do not exist in the working copy; "
+                    "remove those links or copy without links",
+                )
 
         effective_parent = parent_id
         if effective_parent is None:
@@ -1164,13 +1253,15 @@ class DocumentService:
 
         new_ids: list[str] = []
         try:
-            import shutil
             for _ in range(count):
                 new_id = editor.create_object(
                     folder, parent_id=effective_parent, description=source.description
                 )
                 for name, value in source.attrs.items():
                     editor.set_attribute(folder, new_id, name, value)
+                # MELLON-EDIT-SRS-145: a copy keeps the source's table.
+                if source.table is not None:
+                    editor.set_table(folder, new_id, source.table)
                 if copy_links:
                     for link in source_links:
                         editor.add_link(
@@ -1178,9 +1269,9 @@ class DocumentService:
                             link.target_doc, link.target_id, link.type,
                         )
                 if copy_figure and has_figure:
-                    dst = folder / "figures" / f"{new_id}.svg"
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source_figure_path, dst)
+                    editor.copy_figure_file(
+                        source_figure_path, folder / "figures" / f"{new_id}.svg"
+                    )
                 new_ids.append(new_id)
         except EditorError as e:
             self._reload(doc_id)
@@ -1203,6 +1294,7 @@ class DocumentService:
             value=new_ids, refreshed=refreshed, affected_docs=(doc_id,)
         )
 
+    # Requirements: MELLON-EDIT-SRS-12, MELLON-EDIT-SRS-155, MELLON-EDIT-SRS-156
     @_recorded
     def bulk_set_attribute(
         self,
@@ -1253,7 +1345,7 @@ class DocumentService:
                 },
             ) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
 
         refreshed = self._reload(doc_id).document
         return MutationResult(
@@ -1285,6 +1377,7 @@ class DocumentService:
         refreshed = self._reload(doc_id).document
         return MutationResult(value=doc_id, refreshed=refreshed, affected_docs=(doc_id,))
 
+    # Requirements: MELLON-EDIT-SRS-4
     @_recorded
     def set_attribute(
         self, doc_id: str, obj_id: str, name: str, value: str
@@ -1296,7 +1389,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id, keep_scans=True).document
@@ -1313,7 +1406,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id, keep_scans=True).document
@@ -1330,7 +1423,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1347,7 +1440,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1365,7 +1458,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id, keep_scans=True).document
@@ -1382,7 +1475,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1400,7 +1493,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1415,7 +1508,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1430,7 +1523,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1448,12 +1541,13 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
         return MutationResult(value=None, refreshed=refreshed, affected_docs=(doc_id,))
 
+    # Requirements: MELLON-EDIT-SRS-68, MELLON-EDIT-SRS-69
     @_recorded
     def add_attribute(
         self,
@@ -1492,7 +1586,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
 
@@ -1536,7 +1630,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1553,7 +1647,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1570,7 +1664,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1585,7 +1679,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1602,7 +1696,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1622,7 +1716,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1648,7 +1742,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1663,7 +1757,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1680,7 +1774,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1704,7 +1798,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1722,7 +1816,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1749,7 +1843,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1771,7 +1865,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1797,7 +1891,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1814,7 +1908,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
         refreshed = self._reload(doc_id).document
@@ -1832,7 +1926,7 @@ class DocumentService:
         except EditorError as e:
             raise _classify_editor_error(e) from e
         except LoaderError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         except (ValueError, OSError) as e:
             raise _classify_write_error(e) from e
 
@@ -1855,7 +1949,7 @@ class DocumentService:
         except OSError as e:
             raise ServiceError(ErrorCode.IO, str(e)) from e
         except etree.XMLSyntaxError as e:
-            raise ServiceError(ErrorCode.LOAD, str(e)) from e
+            raise _load_error(e) from e
         refreshed = self._reload(doc_id).document
         affected = (doc_id,) if rewritten else ()
         return MutationResult(
@@ -1906,6 +2000,7 @@ class DocumentService:
 
     # --- git commit ----------------------------------------------------
 
+    # Requirements: MELLON-VER-SRS-102
     def commit(
         self, message: str, paths: Iterable[str] | None = None
     ) -> CommitResult:
@@ -1922,6 +2017,7 @@ class DocumentService:
         paths_out: tuple[Path, ...] = tuple(Path(p) for p in paths) if paths else ()
         return CommitResult(short_hash=short_hash, paths=paths_out)
 
+    # Requirements: MELLON-GUI-SRS-117, MELLON-VER-SRS-102
     def uncommitted_document_paths(self) -> list[str]:
         """Uncommitted paths inside the document folders, repo-relative and
         sorted; other files in the git work tree don't count. A document
@@ -1960,6 +2056,7 @@ class DocumentService:
         folder_rel = folder.resolve().relative_to(root).as_posix()
         return bool(dirty_paths_under(repo, folder_rel))
 
+    # Requirements: MELLON-VER-SRS-190
     def discard_document_changes(self, doc_id: str) -> tuple[str, ...]:
         """Throw away every uncommitted change inside `doc_id`'s folder.
 
@@ -1998,6 +2095,8 @@ class DocumentService:
                     # Have the next repo-wide load report why it fails.
                     self._cache.invalidate_all()
 
+    # Requirements: MELLON-VER-SRS-146, MELLON-VER-SRS-147, MELLON-VER-SRS-149, MELLON-VER-SRS-160,
+    #   MELLON-VER-SRS-163, MELLON-VER-SRS-257
     def prepare_document_commit(self, doc_id: str) -> DocCommitPreview:
         """Compute paths, affected req-ids, default message, and parent warnings.
 
@@ -2084,6 +2183,7 @@ class DocumentService:
             upstream_warnings=tuple(self._upstream_warnings(doc_id, repo)),
         )
 
+    # Requirements: MELLON-VER-SRS-283
     def _upstream_warnings(self, doc_id: str, repo) -> list[str]:
         """Open points in the documents `doc_id` links up to, transitively.
 
@@ -2140,6 +2240,7 @@ class DocumentService:
                 out.append(f"{pid} — {errors} validation error(s)")
         return out
 
+    # Requirements: MELLON-VER-SRS-150
     def _dirty_parents(self, doc_id: str, repo) -> list[str]:
         """Sorted parent doc ids that currently have working-tree changes.
 
@@ -2169,6 +2270,8 @@ class DocumentService:
                 out.append(parent_id)
         return out
 
+    # Requirements: MELLON-VER-SRS-99, MELLON-VER-SRS-258, MELLON-VER-SRS-260, MELLON-VER-SRS-272,
+    #   MELLON-VER-SRS-288, MELLON-VER-SRS-292
     def commit_document(
         self,
         doc_id: str,
@@ -2244,6 +2347,7 @@ class DocumentService:
             repo_tag_error=repo_tag_error,
         )
 
+    # Requirements: MELLON-VER-SRS-265
     def tag_issue(self, doc_id: str, issue: str) -> str:
         """Create `<doc_id>-issue-<issue>` at HEAD. Returns the tag name.
 
@@ -2273,6 +2377,7 @@ class DocumentService:
                 raise ServiceError(ErrorCode.VALIDATION, msg) from e
             raise ServiceError(ErrorCode.GIT, msg) from e
 
+    # Requirements: MELLON-VER-SRS-280
     def tag_head(self, doc_id: str, name: str, message: str = "") -> str:
         """Tag HEAD `name`, annotated with `message`. Returns the name.
 

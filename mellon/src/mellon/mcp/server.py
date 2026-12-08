@@ -14,7 +14,8 @@ the repo root: `set_figure` reads the SVG at `source_path`, and
 `--read-only` disables it — that flag's promise is "this server cannot write
 to the filesystem").
 
-`--read-only` makes every write tool refuse with a `PermissionError`. Writes
+`--read-only` makes every write tool, `commit_changes` and `export_document`
+refuse with `{ok: False, error, error_type: "PermissionError"}`. Writes
 otherwise call service methods directly; `ServiceError` is translated to the
 long-established `{ok: False, error, error_type}` dict so existing agents
 don't see a breaking change.
@@ -25,10 +26,12 @@ All logging goes to stderr (MCP stdio reserves stdout for JSON-RPC).
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import os
 import sys
-from pathlib import Path
+import stat
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 from lxml import etree
@@ -39,7 +42,7 @@ from ..export import TectonicError, pdf as export_pdf
 from ..git_ops import GitError, discover_repo
 from .. import __version__, git_ops
 from ..repo import DocLoadError, discover_documents, find_document
-from ..schema import Table, TableCell, TableColumn, TableRow
+from ..schema import Table, TableCell, TableColumn, TableRow, is_object_id
 from ..service import DocumentService, ErrorCode, ServiceError
 from .serialize import (
     coverage_report_to_dict,
@@ -47,6 +50,7 @@ from .serialize import (
     document_map_to_dict,
     document_summary_to_dict,
     link_status_to_dict,
+    suspect_to_dict,
     load_error_to_dict,
     object_to_dict,
     search_hit_to_dict,
@@ -56,6 +60,7 @@ from .serialize import (
 
 log = logging.getLogger("mellon.mcp")
 
+# Requirements: MELLON-MCP-SRS-21, MELLON-MCP-SRS-37
 mcp = FastMCP("mellon")
 # FastMCP 1.x has no `version` kwarg; without this, serverInfo reports the
 # mcp SDK's version instead of Mellon's.
@@ -72,6 +77,7 @@ class _State:
 
 # `error_type` strings agents see on the wire. Kept stable across the service
 # refactor — tests pin these values.
+# Requirements: MELLON-MCP-SRS-52, MELLON-MCP-SRS-53, MELLON-MCP-SRS-54
 _ERROR_TYPE_BY_CODE: dict[ErrorCode, str] = {
     ErrorCode.NOT_FOUND: "EditorError",
     ErrorCode.VALIDATION: "EditorError",
@@ -92,6 +98,7 @@ def _require_root() -> Path:
     return _State.repo_root
 
 
+# Requirements: MELLON-MCP-SRS-2
 def _svc() -> DocumentService:
     """Return the active service, building or rebuilding it if the root or
     read-only flag changed.
@@ -110,32 +117,91 @@ def _svc() -> DocumentService:
     return _State.service
 
 
+class _Refusal(Exception):
+    """A tool call refused before it reaches the service.
+
+    A tool registered with `_refusing_tool` returns it as its failure result;
+    anywhere else FastMCP turns it into a tool error.
+    """
+
+    error_type = "Refusal"
+
+
+# Requirements: MELLON-MCP-SRS-100
+class _ReadOnlyRefusal(_Refusal):
+    error_type = _ERROR_TYPE_BY_CODE[ErrorCode.READ_ONLY]  # "PermissionError"
+
+
+# Requirements: MELLON-MCP-SRS-53
+class _NoDocument(_Refusal, ValueError):
+    """A doc_id names no document. A ValueError, which read tools raise."""
+
+    error_type = _ERROR_TYPE_BY_CODE[ErrorCode.NOT_FOUND]  # "EditorError"
+
+
+# Requirements: MELLON-MCP-SRS-45
+def _refusing_tool(*refusals: type[_Refusal]):
+    """`@mcp.tool()` for a tool that returns each of `refusals` as
+    `{ok: False, affected_files: [], message, error, error_type}`, the shape
+    of its other failures, instead of raising it."""
+
+    def register(fn):
+        @functools.wraps(fn)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(*args, **kwargs)
+            except refusals as e:
+                return {
+                    "ok": False,
+                    "affected_files": [],
+                    "message": f"{fn.__name__} refused",
+                    "error": str(e),
+                    "error_type": e.error_type,
+                }
+
+        return mcp.tool()(call)
+
+    return register
+
+
+# MELLON-MCP-SRS-45, -53, -100: a write tool returns its read-only refusal and
+# a doc_id that names no document as a failure result, not a tool error.
+# Requirements: MELLON-MCP-SRS-35
+_write_tool = _refusing_tool(_ReadOnlyRefusal, _NoDocument)
+# MELLON-MCP-SRS-100: commit_changes and export_document aren't write tools;
+# only their read-only refusal is a failure result.
+# Requirements: MELLON-MCP-SRS-99
+_changing_tool = _refusing_tool(_ReadOnlyRefusal)
+
+
+# Requirements: MELLON-MCP-SRS-99, MELLON-MCP-SRS-101
 def _guard_write() -> None:
     """Enforce --read-only at the MCP boundary.
 
     Read-only is tracked on `_State.read_only` so tests can monkeypatch it
-    mid-process and get the same `PermissionError` the pre-service server
-    raised. The service is built read-only too, as a second line of defence.
+    mid-process. The service is built read-only too, as a second line of
+    defence.
     """
     if _State.read_only:
-        raise PermissionError(
+        raise _ReadOnlyRefusal(
             "Server is running in --read-only mode; write tools are disabled."
         )
 
 
+# Requirements: MELLON-MCP-SRS-112
 def _require_doc(doc_id: str) -> Path:
-    """Resolve `doc_id` to its folder; raise ValueError if the doc is missing.
+    """Resolve `doc_id` to its folder; raise `_NoDocument` if the doc is missing.
 
-    Kept separate from the service so "no such document" surfaces as a clean
-    ValueError (which FastMCP turns into a JSON-RPC error) rather than the
-    in-band error dict used for per-object write failures.
+    Kept separate from the service. A read tool lets the ValueError through
+    (FastMCP turns it into a tool error); a write tool returns it as its
+    failure result (`_write_tool`).
     """
     root = _require_root()
     # Found by walking the repo's folders, so a doc_id is only ever compared
     # with folder names: "../X/X" can't reach outside the root.
     folder = find_document(root, doc_id)
     if folder is None:
-        raise ValueError(f"No document {doc_id!r} in repo at {root}")
+        raise _NoDocument(f"No document {doc_id!r} in repo at {root}")
     return folder
 
 
@@ -147,6 +213,7 @@ def _doc_rel(folder: Path, root: Path) -> str:
         return folder.name
 
 
+# Requirements: MELLON-MCP-SRS-67
 def _rel(path: Path) -> str:
     return path.resolve().relative_to(_require_root()).as_posix()
 
@@ -161,12 +228,14 @@ def _rels(paths) -> list[str]:
     return [_rel(Path(p)) for p in paths]
 
 
+# Requirements: MELLON-MCP-SRS-44
 def _write_result(*, affected: list[str], message: str, **extra: Any) -> dict:
     out: dict = {"ok": True, "affected_files": affected, "message": message}
     out.update(extra)
     return out
 
 
+# Requirements: MELLON-MCP-SRS-45
 def _service_error_result(err: ServiceError, *, message: str) -> dict:
     return {
         "ok": False,
@@ -177,6 +246,7 @@ def _service_error_result(err: ServiceError, *, message: str) -> dict:
     }
 
 
+# Requirements: MELLON-EDIT-SRS-193, MELLON-EDIT-SRS-195, MELLON-EDIT-SRS-197
 def _flat_outline(doc, nodes=None, level: int = 0, levels: int | None = None) -> list[dict]:
     """Pre-order rows for `nodes` (default: the whole outline), `levels` deep.
 
@@ -220,6 +290,7 @@ def _outline_node(nodes, ref_id: str, depth: int = 0):
     return None, 0
 
 
+# Requirements: MELLON-TRACE-SRS-170
 def _trim_tree(edges: list[dict], depth_left: int) -> list[dict]:
     if depth_left <= 0:
         return [dict(e, children=[]) for e in edges]
@@ -231,6 +302,7 @@ def _trim_tree(edges: list[dict], depth_left: int) -> list[dict]:
 # --- Read tools ------------------------------------------------------------
 
 
+# Requirements: MELLON-EDIT-SRS-55, MELLON-MCP-SRS-34, MELLON-STORE-SRS-41, MELLON-VER-SRS-250
 @mcp.tool()
 def list_documents(include: list[str] | None = None) -> list[dict]:
     """List every document in the configured repo (compact by default).
@@ -273,6 +345,7 @@ def list_documents(include: list[str] | None = None) -> list[dict]:
     return out
 
 
+# Requirements: MELLON-VER-SRS-251
 @mcp.tool()
 def show_document(doc_id: str, include: list[str] | None = None) -> dict:
     """Manifest-level detail for one document (compact by default).
@@ -296,6 +369,7 @@ def show_document(doc_id: str, include: list[str] | None = None) -> dict:
     )
 
 
+# Requirements: MELLON-EDIT-SRS-260, MELLON-EDIT-SRS-266
 @mcp.tool()
 def search_objects(
     query: str,
@@ -389,6 +463,7 @@ def show_object(doc_id: str, obj_id: str) -> dict:
     }
 
 
+# Requirements: MELLON-TRACE-SRS-175
 @mcp.tool()
 def inspect_object(
     doc_id: str,
@@ -491,6 +566,7 @@ def inspect_object(
     return result
 
 
+# Requirements: MELLON-EDIT-SRS-193, MELLON-EDIT-SRS-194, MELLON-MCP-SRS-34, MELLON-MCP-SRS-39
 @mcp.tool()
 def outline(
     doc_id: str,
@@ -525,6 +601,7 @@ def outline(
     return _flat_outline(doc, node.children, level + 1, depth)
 
 
+# Requirements: MELLON-CHECK-SRS-3, MELLON-CHECK-SRS-86, MELLON-CHECK-SRS-87
 @mcp.tool()
 def validate_document(doc_id: str) -> dict:
     """Run schema validation on a document.
@@ -543,6 +620,7 @@ def validate_document(doc_id: str) -> dict:
     }
 
 
+# Requirements: MELLON-CHECK-SRS-89, MELLON-CHECK-SRS-90, MELLON-CHECK-SRS-91, MELLON-CHECK-SRS-94
 @mcp.tool()
 def validate_repo() -> dict:
     """Run schema validation on every document; aggregate the results.
@@ -580,6 +658,7 @@ def validate_repo() -> dict:
     }
 
 
+# Requirements: MELLON-CHECK-SRS-102
 @mcp.tool()
 def repo_health() -> dict:
     """One-call snapshot of the repo: counts, validation, suspects, coverage.
@@ -600,6 +679,8 @@ def repo_health() -> dict:
         For deeper analysis, call `coverage_report` directly.
       - `total_validation_errors`, `total_suspect_count`, `total_broken_count`
         for at-a-glance health.
+      - `suspect_scan_error`: null, or why the suspect scan couldn't run (no
+        git repository); then every suspect and broken count is null, not 0.
       - `load_errors[]`: `{doc_id, file, line, message}` for each document
         that failed to load. Such a document is missing from every other
         field, so a non-empty list means the rest is incomplete.
@@ -612,6 +693,7 @@ def repo_health() -> dict:
     return result
 
 
+# Requirements: MELLON-TRACE-SRS-74, MELLON-TRACE-SRS-104, MELLON-TRACE-SRS-105
 @mcp.tool()
 def suspects(doc_id: str | None = None) -> list[dict]:
     """Scan outgoing links for OK / SUSPECT / BROKEN state.
@@ -638,12 +720,12 @@ def suspects(doc_id: str | None = None) -> list[dict]:
         for s in statuses:
             if s.state.value == "ok":
                 continue
-            d = link_status_to_dict(s)
-            d["doc_id"] = did
-            results.append(d)
+            results.append(suspect_to_dict(s, did))
     return results
 
 
+# Requirements: MELLON-TRACE-SRS-168, MELLON-TRACE-SRS-169, MELLON-TRACE-SRS-170,
+#   MELLON-TRACE-SRS-171, MELLON-TRACE-SRS-172
 @mcp.tool()
 def trace(
     doc_id: str,
@@ -681,6 +763,7 @@ def trace(
     return result
 
 
+# Requirements: MELLON-TRACE-SRS-37
 @mcp.tool()
 def incoming_links(doc_id: str, obj_id: str) -> list[dict]:
     """Every link across the repo that points AT (doc_id, obj_id)."""
@@ -692,6 +775,7 @@ def incoming_links(doc_id: str, obj_id: str) -> list[dict]:
     ]
 
 
+# Requirements: MELLON-TRACE-SRS-200
 @mcp.tool()
 def coverage_report(
     source_doc: str,
@@ -769,7 +853,8 @@ def document_map() -> dict:
 # --- Write tools -----------------------------------------------------------
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-117, MELLON-VER-SRS-171
+@_write_tool
 def new_object(
     doc_id: str,
     parent_id: str | None = None,
@@ -856,7 +941,8 @@ def new_object(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-138
+@_write_tool
 def set_attribute(
     doc_id: str,
     obj_id: str,
@@ -887,7 +973,8 @@ def set_attribute(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-139
+@_write_tool
 def edit_description(
     doc_id: str,
     obj_id: str,
@@ -911,7 +998,8 @@ def edit_description(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-140
+@_write_tool
 def update_object(
     doc_id: str,
     obj_id: str,
@@ -996,7 +1084,8 @@ def update_object(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-143, MELLON-EDIT-SRS-152
+@_write_tool
 def copy_object(
     doc_id: str,
     obj_id: str,
@@ -1056,7 +1145,8 @@ def copy_object(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-155
+@_write_tool
 def bulk_set_attribute(
     doc_id: str,
     obj_ids: list[str],
@@ -1109,7 +1199,8 @@ def bulk_set_attribute(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-232, MELLON-EDIT-SRS-236, MELLON-MCP-SRS-112, MELLON-MCP-SRS-115
+@_write_tool
 def set_figure(
     doc_id: str,
     obj_id: str,
@@ -1146,7 +1237,8 @@ def set_figure(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-240
+@_write_tool
 def clear_figure(
     doc_id: str,
     obj_id: str,
@@ -1223,7 +1315,8 @@ def _table_from_dict(data: Any) -> Table:
     return Table(columns=tuple(columns), rows=tuple(rows))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-203
+@_write_tool
 def set_table(
     doc_id: str,
     obj_id: str,
@@ -1267,7 +1360,8 @@ def set_table(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-204
+@_write_tool
 def clear_table(
     doc_id: str,
     obj_id: str,
@@ -1297,7 +1391,8 @@ def clear_table(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-36
+@_write_tool
 def edit_metadata(
     doc_id: str,
     field: str,
@@ -1323,7 +1418,8 @@ def edit_metadata(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-MCP-SRS-35, MELLON-VER-SRS-171, MELLON-VER-SRS-265
+@_write_tool
 def tag_issue(doc_id: str, issue: str) -> dict:
     """Create the `<doc_id>-issue-<issue>` lightweight tag at HEAD.
 
@@ -1346,7 +1442,8 @@ def tag_issue(doc_id: str, issue: str) -> dict:
     )
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-45
+@_write_tool
 def add_parent_doc(
     doc_id: str,
     parent_doc: str,
@@ -1366,7 +1463,8 @@ def add_parent_doc(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-46
+@_write_tool
 def remove_parent_doc(
     doc_id: str,
     parent_doc: str,
@@ -1395,7 +1493,8 @@ def remove_parent_doc(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-76
+@_write_tool
 def add_attr_option(
     doc_id: str,
     attr_name: str,
@@ -1416,7 +1515,8 @@ def add_attr_option(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-60, MELLON-EDIT-SRS-67
+@_write_tool
 def define_attribute(
     doc_id: str,
     name: str,
@@ -1481,7 +1581,8 @@ def define_attribute(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-91
+@_write_tool
 def change_attribute_required(
     doc_id: str,
     name: str,
@@ -1510,7 +1611,8 @@ def change_attribute_required(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-96
+@_write_tool
 def delete_attribute(
     doc_id: str,
     name: str,
@@ -1538,7 +1640,8 @@ def delete_attribute(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-81
+@_write_tool
 def remove_attr_option(
     doc_id: str,
     attr_name: str,
@@ -1567,7 +1670,8 @@ def remove_attr_option(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-337
+@_write_tool
 def manage_view(
     doc_id: str,
     action: Literal["create", "rename", "delete", "edit"],
@@ -1692,7 +1796,8 @@ def manage_view(
     }
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-19
+@_write_tool
 def create_document(
     doc_id: str,
     title: str = "",
@@ -1749,7 +1854,8 @@ def create_document(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-187
+@_write_tool
 def move_object(
     doc_id: str,
     obj_id: str,
@@ -1759,7 +1865,14 @@ def move_object(
     after: str | None = None,
     commit_message: str | None = None,
 ) -> dict:
-    """Reparent and/or reorder an object in the outline."""
+    """Reparent and/or reorder an object, with its sub-objects, in the outline.
+
+    `parent_id` moves it under that object (as the last child, or before or
+    after the child named by `before`/`after`); `to_top` moves it to the top
+    level. `before` or `after` alone moves it directly before or after that
+    object, under that object's parent, wherever it is. `parent_id` and
+    `to_top` exclude each other, as do `before` and `after`.
+    """
     _guard_write()
     log.info(
         "move_object %s %s parent=%s to_top=%s before=%s after=%s",
@@ -1779,7 +1892,8 @@ def move_object(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-189
+@_write_tool
 def reorder_outline(
     doc_id: str,
     ordering: list[dict],
@@ -1814,7 +1928,8 @@ def reorder_outline(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-TRACE-SRS-14, MELLON-TRACE-SRS-19
+@_write_tool
 def add_link(
     source_doc: str,
     source_id: str,
@@ -1846,7 +1961,8 @@ def add_link(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-MCP-SRS-112, MELLON-TRACE-SRS-27, MELLON-TRACE-SRS-28
+@_write_tool
 def remove_link(
     source_doc: str,
     source_id: str,
@@ -1862,7 +1978,8 @@ def remove_link(
     )
     folder = _require_doc(source_doc)
     links_path = folder / "links" / f"{source_id}.xml"
-    existed_before = links_path.exists()
+    # Only an object ID is looked up on disk; the service refuses anything else.
+    existed_before = is_object_id(source_doc, source_id) and links_path.exists()
     try:
         result = _svc().remove_link(source_doc, source_id, target_doc, target_id)
     except ServiceError as e:
@@ -1884,7 +2001,8 @@ def remove_link(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-EDIT-SRS-170, MELLON-MCP-SRS-67, MELLON-VER-SRS-107
+@_write_tool
 def delete_object(
     doc_id: str,
     obj_id: str,
@@ -1926,7 +2044,9 @@ def delete_object(
     ))
 
 
-@mcp.tool()
+# Requirements: MELLON-MCP-SRS-67, MELLON-TRACE-SRS-138, MELLON-TRACE-SRS-139,
+#   MELLON-TRACE-SRS-140, MELLON-TRACE-SRS-141, MELLON-TRACE-SRS-142, MELLON-TRACE-SRS-155
+@_write_tool
 def ack_suspects(
     doc_id: str,
     dry_run: bool = False,
@@ -1943,7 +2063,8 @@ def ack_suspects(
     The response includes:
       - `acknowledged`: links that were re-acked
       - `skipped`: requested keys that matched no SUSPECT link (already OK,
-        missing, or broken), each with a `reason`
+        missing, or broken), or a suspect link whose target was never
+        committed, each with a `reason`
 
     When `dry_run=True`, no files are written and `would_acknowledge` is
     returned instead of `acknowledged`.
@@ -1999,10 +2120,13 @@ def ack_suspects(
                         "target_doc": key[1],
                         "target_id": key[2],
                     },
+                    # MELLON-TRACE-SRS-45: a suspect link without a current
+                    # hash has a target that was never committed, so there
+                    # is no last change to record (MELLON-TRACE-SRS-130).
                     "reason": (
                         f"link state is {existing.state.value!r}, not suspect"
                         if existing.state.value != "suspect"
-                        else "no current_hash available (broken target)"
+                        else "target was never committed: commit it, then acknowledge"
                     ),
                 })
             else:
@@ -2046,6 +2170,7 @@ def ack_suspects(
 _COMMIT_TRAILER = "Via: mellon-mcp"
 
 
+# Requirements: MELLON-VER-SRS-174
 def _with_trailer(message: str) -> str:
     """Append the standard `Via: mellon-mcp` trailer to a commit message."""
     stripped = message.rstrip()
@@ -2053,6 +2178,9 @@ def _with_trailer(message: str) -> str:
     return f"{stripped}{sep}{_COMMIT_TRAILER}\n"
 
 
+# Requirements: MELLON-MCP-SRS-79, MELLON-MCP-SRS-81, MELLON-MCP-SRS-87, MELLON-MCP-SRS-91,
+#   MELLON-MCP-SRS-94, MELLON-VER-SRS-107, MELLON-VER-SRS-172, MELLON-VER-SRS-173,
+#   MELLON-VER-SRS-176
 def _auto_commit_if_requested(commit_message: str | None, result: dict) -> dict:
     """Commit affected_files with the standard trailer when commit_message is set.
 
@@ -2087,6 +2215,7 @@ def _auto_commit_if_requested(commit_message: str | None, result: dict) -> dict:
     return result
 
 
+# Requirements: MELLON-VER-SRS-230
 def _parse_object_xml(xml_text: str) -> dict:
     """Extract id / attrs / description from an object-file XML blob."""
     root = etree.fromstring(xml_text.encode("utf-8"))
@@ -2102,6 +2231,7 @@ def _parse_object_xml(xml_text: str) -> dict:
     }
 
 
+# Requirements: MELLON-TRACE-SRS-118
 _REVIEW_MAX_COMMITS = 20
 
 
@@ -2112,6 +2242,7 @@ def _table_xml(xml_text: str) -> bytes | None:
     return None if table is None else etree.tostring(table, method="c14n")
 
 
+# Requirements: MELLON-TRACE-SRS-119, MELLON-TRACE-SRS-120
 def _changed_fields(
     repo, target_rel: str, figure_rel: str, ref_a: str, ref_b: str
 ) -> list[str] | None:
@@ -2142,7 +2273,9 @@ def _changed_fields(
     return changed
 
 
-@mcp.tool()
+# Requirements: MELLON-MCP-SRS-36, MELLON-VER-SRS-102, MELLON-VER-SRS-105, MELLON-VER-SRS-126,
+#   MELLON-VER-SRS-174, MELLON-VER-SRS-176
+@_changing_tool
 def commit_changes(
     message: str,
     paths: list[str] | None = None,
@@ -2174,6 +2307,7 @@ def commit_changes(
     }
 
 
+# Requirements: MELLON-MCP-SRS-112, MELLON-VER-SRS-222
 @mcp.tool()
 def git_history(doc_id: str, obj_id: str, max_entries: int = 10) -> list[dict]:
     """Recent commits on HEAD's history that changed this object's file or
@@ -2186,7 +2320,9 @@ def git_history(doc_id: str, obj_id: str, max_entries: int = 10) -> list[dict]:
         return []
     doc_rel = _doc_rel(folder, root)
     rel = f"{doc_rel}/objects/{obj_id}.xml"
-    if not (root / rel).exists():
+    # An obj_id that isn't one of this document's IDs names no object: refuse
+    # it before it reaches the disk as a path.
+    if not is_object_id(doc_id, obj_id) or not (root / rel).exists():
         raise ValueError(f"No object {obj_id!r} in document {doc_id!r}")
     try:
         return git_ops.log_for_path(
@@ -2196,6 +2332,7 @@ def git_history(doc_id: str, obj_id: str, max_entries: int = 10) -> list[dict]:
         return []
 
 
+# Requirements: MELLON-VER-SRS-229
 @mcp.tool()
 def show_object_at(doc_id: str, obj_id: str, commit_ref: str) -> dict:
     """Parsed object as it looked at `commit_ref`."""
@@ -2214,6 +2351,7 @@ def show_object_at(doc_id: str, obj_id: str, commit_ref: str) -> dict:
     return parsed
 
 
+# Requirements: MELLON-MCP-SRS-36
 @mcp.tool()
 def compare_document(
     doc_id: str,
@@ -2230,6 +2368,10 @@ def compare_document(
     commit. `from_ref` defaults to the latest issue, or the issue before it
     when the document hasn't changed since; with no issue, pass it.
 
+    `from` and `to` name each version as given (`ref`) and the commit it
+    resolved to: `commit`, the full hash, and `short`, its first 7 digits.
+    The working copy has no commit: its `short` is `"working copy"`.
+
     `changes` come in outline order. Each has `changes` (Added, Deleted,
     Modified, Moved, Link reviewed) and the first line of the object's
     `text`. A modified object carries its changed fields with `from` and `to`
@@ -2240,6 +2382,8 @@ def compare_document(
     (`truncated`); `counts` and `total_changes` cover all of it.
     """
     log.info("compare_document %s %s..%s", doc_id, from_ref, to_ref)
+    # MELLON-VER-SRS-59: the changes Compare reports, with each changed field
+    # at both versions (`document_diff_to_dict`).
     svc = _svc()
     try:
         ref_a, ref_b = from_ref, to_ref
@@ -2254,10 +2398,15 @@ def compare_document(
             )
         diff = svc.compare_document(doc_id, ref_a, ref_b)
     except ServiceError as e:
+        # MELLON-VER-SRS-60: a version that resolves to no commit is an error
+        # naming it, not an empty result.
         raise ValueError(str(e)) from e
     return document_diff_to_dict(diff, max_changes=max(0, max_changes))
 
 
+# Requirements: MELLON-TRACE-SRS-79, MELLON-TRACE-SRS-115, MELLON-TRACE-SRS-116,
+#   MELLON-TRACE-SRS-117, MELLON-TRACE-SRS-118, MELLON-TRACE-SRS-120, MELLON-TRACE-SRS-122,
+#   MELLON-TRACE-SRS-123
 @mcp.tool()
 def review_suspect_link(
     source_doc: str,
@@ -2320,6 +2469,30 @@ def review_suspect_link(
     state = status.state.value if status is not None else "unknown"
     reason = status.reason if status is not None else ""
     current_commit = status.current_hash if status is not None else None
+
+    if not is_object_id(target_doc, target_id):
+        # MELLON-TRACE-SRS-77, -79: the target names no object, and could name
+        # a path outside the repository, so there is nothing to read.
+        return {
+            "source_doc": source_doc,
+            "source_id": source_id,
+            "target_doc": target_doc,
+            "target_id": target_id,
+            "link_type": link.type,
+            "state": state,
+            "reason": reason,
+            "parent_text_at_ack": None,
+            "parent_text_now": None,
+            "parent_attrs_at_ack": None,
+            "parent_attrs_now": None,
+            "parent_uncommitted": False,
+            "changed_fields": None,
+            "ack_found": False,
+            "acked_at_commit": link.ack,
+            "current_commit": None,
+            "commits_between": [],
+            "commits_between_truncated": False,
+        }
 
     repo, root = discover_repo(folder)
     target_folder = find_document(root, target_doc)
@@ -2398,7 +2571,77 @@ def review_suspect_link(
     }
 
 
-@mcp.tool()
+def _without_win_prefix(path: Path) -> Path:
+    r"""``path`` without a Windows ``\\?\`` or ``\\.\`` prefix (``\\?\UNC\``
+    becomes ``\\``), which ``Path.resolve`` keeps and which would make the
+    same folder compare unequal to its plain spelling."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + text[8:])
+    if text.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(text[4:])
+    return path
+
+
+# Windows' device names: a file whose name before the first dot is one of
+# these (letter case and trailing spaces aside) is the device, not a file.
+_WINDOWS_DEVICES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{kind}{n}" for kind in ("COM", "LPT") for n in "0123456789¹²³"}
+)
+
+
+# Requirements: MELLON-PDF-SRS-31
+def _unsafe_output(out_path: str, out: Path) -> str | None:
+    """Why the export tool refuses ``out_path``: it names a device or a pipe,
+    or holds a colon other than after a drive letter (on Windows such a colon
+    names a hidden stream inside another file). The text is checked first, the
+    same on every system, so a device is never opened to find out; then an
+    existing pipe, device or socket at ``out`` is refused too."""
+    spelled = PureWindowsPath(out_path)
+    if out_path.replace("\\", "/").lower().startswith(("//./", "//?/globalroot")):
+        return "names a device or a pipe"
+    if ":" in out_path[len(spelled.drive):]:
+        return "holds a colon other than after a drive letter"
+    if spelled.name.split(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICES:
+        return "names a device"
+    try:
+        mode = os.stat(out).st_mode
+    except (OSError, ValueError):
+        return None
+    if stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or stat.S_ISSOCK(mode):
+        return "names a device or a pipe"
+    return None
+
+
+# Requirements: MELLON-PDF-SRS-27
+def _inside_folder(path: Path, folder: Path) -> bool:
+    """Whether ``path`` is ``folder`` or lies under it, however either is
+    spelled: by resolved path without prefixes, and by file identity of each
+    existing folder on the way up (a junction, 8.3 name or volume path)."""
+    full = _without_win_prefix(path.resolve())
+    if full.is_relative_to(_without_win_prefix(folder.resolve())):
+        return True
+    try:
+        target = os.stat(folder)
+    except OSError:
+        return False
+    if not target.st_ino:  # no file identity on this file system
+        return False
+    for candidate in full.parents:
+        try:
+            st = os.stat(candidate)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) == (target.st_dev, target.st_ino):
+            return True
+    return False
+
+
+# Requirements: MELLON-MCP-SRS-36, MELLON-MCP-SRS-112, MELLON-MCP-SRS-115, MELLON-PDF-SRS-5,
+#   MELLON-PDF-SRS-10, MELLON-PDF-SRS-26, MELLON-PDF-SRS-27, MELLON-PDF-SRS-31, MELLON-PDF-SRS-56,
+#   MELLON-PDF-SRS-61, MELLON-PDF-SRS-62, MELLON-PDF-SRS-65, MELLON-PDF-SRS-84, MELLON-PDF-SRS-126
+@_changing_tool
 def export_document(
     doc_id: str,
     out_path: str,
@@ -2408,9 +2651,10 @@ def export_document(
     """Render a document to PDF (LaTeX via tectonic) and write it to disk.
 
     `out_path` is the destination file; it must end in `.pdf`, must not be
-    inside the repo's `.git` directory, and relative paths resolve against
-    the repo root. This tool writes to a filesystem path, so `--read-only`
-    refuses it.
+    inside the repo's `.git` directory, must not name a device or a pipe
+    (such as `NUL.pdf`) or hold a colon other than after a drive letter, and
+    relative paths resolve against the repo root. This tool writes to a
+    filesystem path, so `--read-only` refuses it.
 
     `rev` labels the cover page: omit it to use the document's current issue
     tag, pass an explicit string to override, or pass "" to suppress the rev
@@ -2419,8 +2663,10 @@ def export_document(
 
     Needs the `tectonic` binary, looked up as: the `MELLON_TECTONIC`
     environment variable, then `<exe-dir>/tools/` in the installed (frozen)
-    build, then PATH, then `<project-root>/tools/` in a source checkout. A
-    missing binary surfaces as `error_type: "TectonicError"`, not a crash.
+    build, then PATH. Apart from `MELLON_TECTONIC`, a program inside the
+    repository or directly in the folder the server started in is never
+    used. A missing binary surfaces as `error_type: "TectonicError"`, not a
+    crash.
     The PDF is not repo content — nothing is staged or committed.
 
     Attached figures are drawn by draw.io desktop (found via the
@@ -2461,7 +2707,13 @@ def export_document(
             ),
             message="export failed",
         )
-    if out.resolve().is_relative_to((_require_root() / ".git").resolve()):
+    why = _unsafe_output(out_path, out)
+    if why is not None:
+        return _service_error_result(
+            ServiceError(ErrorCode.VALIDATION, f"out_path {why}: {out_path!r}"),
+            message="export failed",
+        )
+    if _inside_folder(out, _require_root() / ".git"):
         return _service_error_result(
             ServiceError(
                 ErrorCode.VALIDATION,
@@ -2519,7 +2771,7 @@ def export_document(
             f"; {len(missing)} figure(s) not rendered (see unrendered_figures)"
         )
         extra["unrendered_figures"] = missing
-        if find_drawio() is None:
+        if find_drawio(_require_root()) is None:
             extra["drawio_found"] = False
     if problems:
         n_broken = sum(s.state.value == "broken" for s in problems)
@@ -2527,7 +2779,8 @@ def export_document(
             f"; {len(problems) - n_broken} suspect and {n_broken} broken "
             "link(s) (see suspect_links)"
         )
-        extra["suspect_links"] = [link_status_to_dict(s) for s in problems]
+        # MELLON-PDF-SRS-54: the same form as the suspects tool's items.
+        extra["suspect_links"] = [suspect_to_dict(s, doc_id) for s in problems]
     return _write_result(
         affected=[],
         message=message,
@@ -2541,6 +2794,11 @@ def export_document(
 # --- Entrypoint ------------------------------------------------------------
 
 
+# Requirements: MELLON-MCP-SRS-2, MELLON-MCP-SRS-3, MELLON-MCP-SRS-5, MELLON-MCP-SRS-6,
+#   MELLON-MCP-SRS-8, MELLON-MCP-SRS-9, MELLON-MCP-SRS-11, MELLON-MCP-SRS-12, MELLON-MCP-SRS-15,
+#   MELLON-MCP-SRS-20, MELLON-MCP-SRS-23, MELLON-MCP-SRS-25, MELLON-MCP-SRS-98, MELLON-MCP-SRS-105,
+#   MELLON-MCP-SRS-117, MELLON-MCP-SRS-118, MELLON-MCP-SRS-120, MELLON-MCP-SRS-121,
+#   MELLON-STORE-SRS-5, MELLON-STORE-SRS-13
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="mellon-mcp",
@@ -2570,11 +2828,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        stream=sys.stderr,
-        level=args.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    # MELLON-MCP-SRS-10, -15, -120: one plain stderr handler, "%(message)s",
+    # whatever FastMCP("mellon") above installed. When `rich` can be imported
+    # the MCP library installs its own handler, which wraps lines at 80
+    # columns and splits a long path over several lines. The level goes on
+    # the root logger, which every logger in the process defers to, the MCP
+    # library's included.
+    root_logger = logging.getLogger()
+    for old in list(root_logger.handlers):
+        root_logger.removeHandler(old)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root_logger.addHandler(handler)
+    root_logger.setLevel(args.log_level)
 
     repo_root = args.repo_root or Path(
         os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()

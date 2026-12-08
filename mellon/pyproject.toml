@@ -1,6 +1,6 @@
 [project]
 name = "mellon"
-version = "0.3.0"
+version = "0.5.0"
 description = "DOORS-like requirements management on top of XML files in a git repository, with a PySide6 GUI and an MCP server."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -35,6 +35,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pypdf>=6.21,<7",
     "pytest>=9.0.3",
     "pytest-qt>=4.4",
+    "pytest-xdist>=3.6",
 ]

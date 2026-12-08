@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-103">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Functional</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Creating a document shall be refused when its id is already used by a document anywhere in the repository, or when the folder is inside a document's folder.</description>
-</object>

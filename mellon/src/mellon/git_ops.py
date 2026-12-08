@@ -27,7 +27,9 @@ from typing import Iterable
 import pygit2
 
 
+# Requirements: MELLON-GUI-SRS-115, MELLON-STORE-SRS-122, MELLON-VER-SRS-67, MELLON-VER-SRS-176
 SHORT_HASH_LEN = 7
+# Requirements: MELLON-VER-SRS-243
 _ISSUE_RE = re.compile(r"^\d+(\.\d+)*$")
 _ISSUE_TAG_INFIX = "-issue-"
 
@@ -74,6 +76,7 @@ def last_commit_for_path(repo: pygit2.Repository, rel_path: str) -> str | None:
     return last_commit_for_paths(repo, [rel_path])
 
 
+# Requirements: MELLON-TRACE-SRS-59, MELLON-TRACE-SRS-60
 def last_commit_for_paths(
     repo: pygit2.Repository, paths: Iterable[str]
 ) -> str | None:
@@ -131,6 +134,7 @@ def git_user_name(repo: pygit2.Repository) -> str | None:
         return None
 
 
+# Requirements: MELLON-VER-SRS-112, MELLON-VER-SRS-113, MELLON-VER-SRS-115
 def _resolve_signature(repo: pygit2.Repository) -> pygit2.Signature:
     """Signature from `user.name` / `user.email` in the git config.
 
@@ -151,11 +155,31 @@ def _resolve_signature(repo: pygit2.Repository) -> pygit2.Signature:
     return pygit2.Signature(name, email)
 
 
+def _sequencer_in_progress(repo: pygit2.Repository) -> bool:
+    """True while git's sequencer has a cherry-pick or revert to finish.
+
+    MELLON-VER-SRS-118: `git cherry-pick --no-commit A..B` stopped on a
+    conflict leaves `sequencer/todo` and no CHERRY_PICK_HEAD, which libgit2
+    doesn't count as a state. `git status` (wt_status) does, from the todo
+    list's first command; the same rule is used here.
+    """
+    try:
+        todo = (Path(repo.path) / "sequencer" / "todo").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return False
+    words = todo.split(None, 1)
+    return bool(words) and words[0] in ("pick", "p", "revert")
+
+
+# Requirements: MELLON-VER-SRS-117, MELLON-VER-SRS-118, MELLON-VER-SRS-120
 def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
     """Raise GitError while a merge (or rebase, cherry-pick, ...) is unfinished."""
     if (
         repo.state() != pygit2.GIT_REPOSITORY_STATE_NONE
         or repo.index.conflicts is not None
+        or _sequencer_in_progress(repo)
     ):
         raise GitError(
             "a merge (or another git operation) is in progress; "
@@ -163,6 +187,7 @@ def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
         )
 
 
+# Requirements: MELLON-VER-SRS-121
 def _refuse_while_index_locked(repo: pygit2.Repository, then: str) -> None:
     """Raise GitError while another git program holds the index lock."""
     if (Path(repo.path) / "index.lock").exists():
@@ -172,6 +197,10 @@ def _refuse_while_index_locked(repo: pygit2.Repository, then: str) -> None:
         )
 
 
+# Requirements: MELLON-MCP-SRS-81, MELLON-VER-SRS-91, MELLON-VER-SRS-92, MELLON-VER-SRS-93,
+#   MELLON-VER-SRS-94, MELLON-VER-SRS-105, MELLON-VER-SRS-115, MELLON-VER-SRS-117,
+#   MELLON-VER-SRS-121, MELLON-VER-SRS-123, MELLON-VER-SRS-125, MELLON-VER-SRS-131,
+#   MELLON-VER-SRS-374
 def commit(
     repo_root: str | Path,
     message: str,
@@ -218,8 +247,7 @@ def commit(
         tree_index = pygit2.Index()
         if head is not None:
             tree_index.read_tree(head.tree)
-        for p in paths:
-            p_posix = str(p).replace("\\", "/")
+        for p_posix in _selected_files(repo, root, head, paths):
             if (root / p_posix).exists():
                 index.add(p_posix)
                 tree_index.add(index[p_posix])
@@ -253,9 +281,77 @@ def commit(
     return _short(oid)
 
 
+# Requirements: MELLON-MCP-SRS-115, MELLON-VER-SRS-92
+# Requirements: MELLON-MCP-SRS-112
+def _leaves_repo(rel: str) -> bool:
+    """Whether a path given relative to the repository root (posix-style)
+    could name something outside it: absolute, a share, a drive, or a `..`
+    part. Checked before the path reaches the disk."""
+    return (
+        rel.startswith("/")
+        or re.match(r"[A-Za-z]:", rel) is not None
+        or ".." in rel.split("/")
+    )
+
+
+def _selected_files(
+    repo: pygit2.Repository,
+    root: Path,
+    head: pygit2.Commit | None,
+    paths: Iterable[str],
+) -> list[str]:
+    """The files `commit` takes from `paths`, posix-style.
+
+    MELLON-VER-SRS-91/-92 (term Selected path): a folder selects each file
+    under it, in the work tree and at HEAD, so a folder deleted since HEAD
+    selects each file HEAD holds there. Only files that differ from HEAD
+    matter to the tree, so a folder is expanded to its uncommitted paths.
+    Editor side files are never selected, even when named.
+    """
+    out: list[str] = []
+    for p in paths:
+        rel = str(p).replace("\\", "/").rstrip("/")
+        if rel == ".":
+            rel = ""
+        if _leaves_repo(rel):
+            raise GitError(f"path is outside the repository: {p!r}")
+        target = root / rel
+        is_dir = target.is_dir() and not target.is_symlink()
+        if not is_dir and head is not None and rel and not os.path.lexists(target):
+            try:
+                is_dir = head.tree[rel].filemode == pygit2.GIT_FILEMODE_TREE
+            except KeyError:
+                pass
+        if is_dir:
+            out.extend(dirty_paths_under(repo, rel))
+        elif not is_side_file(rel):
+            out.append(rel)
+    return out
+
+
 _REGULAR_FILEMODES = (pygit2.GIT_FILEMODE_BLOB, pygit2.GIT_FILEMODE_BLOB_EXECUTABLE)
 
 
+def _special_entry_under(
+    repo: pygit2.Repository, tree: pygit2.Tree, rel: str
+) -> str | None:
+    """The first entry at or under `rel` in `tree` that is neither a folder
+    nor a plain file (a symlink, or a submodule's gitlink), or None."""
+    try:
+        stack = [(rel, tree[rel])]
+    except KeyError:
+        return None
+    while stack:
+        path, entry = stack.pop()
+        if entry.filemode == pygit2.GIT_FILEMODE_TREE:
+            stack.extend((f"{path}/{e.name}", e) for e in repo[entry.id])
+        elif entry.filemode not in _REGULAR_FILEMODES:
+            return path
+    return None
+
+
+# Requirements: MELLON-VER-SRS-190, MELLON-VER-SRS-191, MELLON-VER-SRS-193, MELLON-VER-SRS-194,
+#   MELLON-VER-SRS-205, MELLON-VER-SRS-208, MELLON-VER-SRS-211
 def discard_paths(repo: pygit2.Repository, paths: Iterable[str]) -> list[str]:
     """Put everything under `paths` back to HEAD, in the work tree and index.
 
@@ -292,6 +388,14 @@ def discard_paths(repo: pygit2.Repository, paths: Iterable[str]) -> list[str]:
                 raise GitError(
                     f"{rel!r} is not in the last commit, so there is nothing "
                     "to restore it to"
+                )
+            # MELLON-VER-SRS-209: refused when HEAD holds a symlink or
+            # submodule anywhere under the path, changed or not.
+            special = _special_entry_under(repo, head_tree, rel)
+            if special is not None:
+                raise GitError(
+                    f"{special!r} is a symlink or submodule in the last "
+                    "commit, which Mellon doesn't restore; discard with git"
                 )
         root = Path(repo.workdir)
         prefixes = tuple(f"{rel}/" for rel in rels)
@@ -352,6 +456,7 @@ _REPLACE_ATTEMPTS = 5
 _REPLACE_RETRY_DELAY = 0.05  # seconds
 
 
+# Requirements: MELLON-STORE-SRS-167, MELLON-STORE-SRS-171
 def _replace_file(path: Path, data: bytes, *, executable: bool = False) -> None:
     """Write `data` to a temp sibling and `os.replace` it over `path`.
 
@@ -380,6 +485,9 @@ def _replace_file(path: Path, data: bytes, *, executable: bool = False) -> None:
         raise
 
 
+# Requirements: MELLON-CHECK-SRS-117, MELLON-MCP-SRS-8, MELLON-MCP-SRS-10, MELLON-STORE-SRS-5,
+#   MELLON-STORE-SRS-6, MELLON-STORE-SRS-7, MELLON-STORE-SRS-8, MELLON-STORE-SRS-12,
+#   MELLON-STORE-SRS-14, MELLON-STORE-SRS-15
 def check_repo_root(root: str | Path) -> str | None:
     """Why `root` can't be used as a mellon repo root, or None when it can.
 
@@ -395,6 +503,25 @@ def check_repo_root(root: str | Path) -> str | None:
         # Found but unopenable: corrupt, unsupported format, or not owned
         # by the current user.
         return f"{root}: cannot open git repository: {e}"
+    # MELLON-STORE-SRS-9: libgit2 opens a .git folder whose HEAD git can't
+    # read, which git itself calls "not a git repository". Git's rule: HEAD
+    # holds a commit hash, or names a ref under refs/ (born or not).
+    try:
+        head = repo.lookup_reference("HEAD")
+    except (pygit2.GitError, KeyError) as e:
+        return f"{root}: cannot open git repository: {e}"
+    if isinstance(head.target, str) and not head.target.startswith("refs/"):
+        return (
+            f"{root}: cannot open git repository: HEAD names {head.target!r}, "
+            f"not a ref under refs/"
+        )
+    # MELLON-STORE-SRS-12: a bare repository has no work tree at all, so it
+    # isn't a subfolder of one either.
+    if repo.is_bare:
+        return (
+            f"{root} is not inside a git work tree: it is a bare repository "
+            f"(clone it with your git client and open the clone)"
+        )
     if Path(root).resolve() != git_root:
         return (
             f"{root} is not the root of its git work tree ({git_root}); "
@@ -550,6 +677,7 @@ def tree_doc_folder(
     return hits[0] if len(hits) == 1 else None
 
 
+# Requirements: MELLON-VER-SRS-375
 def head_summary(repo: pygit2.Repository) -> tuple[str | None, str | None]:
     """Return `(branch_name, short_hash)` for the repository's current HEAD.
 
@@ -596,11 +724,13 @@ _UNCOMMITTED_MASK = (
 _SIDE_FILE_PREFIXES = (".$", "~$")
 
 
+# Requirements: MELLON-VER-SRS-184
 def is_side_file(path: str) -> bool:
     """True for an editor side file (`.$*` / `~$*`), judged by its name."""
     return path.replace("\\", "/").rsplit("/", 1)[-1].startswith(_SIDE_FILE_PREFIXES)
 
 
+# Requirements: MELLON-GUI-SRS-117, MELLON-VER-SRS-146, MELLON-VER-SRS-184
 def dirty_paths_under(
     repo: pygit2.Repository, folder_rel: str
 ) -> list[str]:
@@ -633,6 +763,7 @@ def dirty_paths_under(
     return out
 
 
+# Requirements: MELLON-TRACE-SRS-117, MELLON-VER-SRS-62, MELLON-VER-SRS-217, MELLON-VER-SRS-222
 def log_for_path(
     repo: pygit2.Repository,
     rel_path: str | Iterable[str],
@@ -705,6 +836,7 @@ def log_for_path(
 # --- issue tags -----------------------------------------------------------
 
 
+# Requirements: MELLON-VER-SRS-243
 def validate_issue(value: str) -> None:
     """Raise `GitError` if `value` isn't a non-empty dot-separated numeric
     sequence. Accepts '1', '1.2', '12.23.54'; rejects '', 'draft', '1.2.x'."""
@@ -734,6 +866,7 @@ def _issue_key(issue: str) -> tuple[int, ...]:
     return tuple(int(p) for p in issue.split("."))
 
 
+# Requirements: MELLON-VER-SRS-239
 def _issue_tag_ref(doc_id: str, issue: str) -> str:
     return f"refs/tags/{doc_id}{_ISSUE_TAG_INFIX}{issue}"
 
@@ -753,6 +886,7 @@ def _is_ancestor(
     return base == ancestor_oid
 
 
+# Requirements: MELLON-CHECK-SRS-105, MELLON-VER-SRS-250
 def current_issue(repo: pygit2.Repository, doc_id: str) -> str:
     """Highest issue tag for `doc_id` reachable from HEAD.
 
@@ -848,6 +982,8 @@ def issue_tags_by_commit(repo: pygit2.Repository, doc_id: str) -> dict[str, str]
     return {oid: pair[1] for oid, pair in by_commit.items()}
 
 
+# Requirements: MELLON-VER-SRS-239, MELLON-VER-SRS-245, MELLON-VER-SRS-247, MELLON-VER-SRS-290,
+#   MELLON-VER-SRS-374
 def create_issue_tag(
     repo: pygit2.Repository,
     doc_id: str,
@@ -894,6 +1030,7 @@ def tag_names(repo: pygit2.Repository) -> tuple[str, ...]:
     )
 
 
+# Requirements: MELLON-VER-SRS-273, MELLON-VER-SRS-274, MELLON-VER-SRS-275
 def tag_name_error(name: str, existing: Iterable[str]) -> str:
     """Why `name` can't be a new tag, or "" when it can.
 
@@ -921,6 +1058,7 @@ def tag_name_error(name: str, existing: Iterable[str]) -> str:
     return ""
 
 
+# Requirements: MELLON-VER-SRS-272, MELLON-VER-SRS-290
 def create_tag(
     repo: pygit2.Repository,
     name: str,

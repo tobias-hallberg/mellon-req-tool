@@ -6,8 +6,9 @@ Suspect-link algorithm (see PLAN.md §4):
         2. If missing -> BROKEN
         3. Get target's last-commit short hash from git (object XML + figure
            SVG, following git's history simplification across merges; see
-           link_index.py)
-        4. If the link has no @ack, or @ack != current_hash -> SUSPECT
+           link_index.py). A target that was never committed has none.
+        4. If the link has no @ack, the target has no last commit, or
+           @ack != current_hash -> SUSPECT
         5. Otherwise -> OK
 """
 
@@ -21,9 +22,10 @@ from pathlib import Path
 
 from lxml import etree
 
-from .git_ops import discover_repo
+from .git_ops import GitError, discover_repo
 from .link_index import current_hashes
-from .schema import Document, Link
+from .loader import entry_problem
+from .schema import Document, Link, is_object_id
 
 
 class LinkState(str, Enum):
@@ -41,6 +43,8 @@ class LinkStatus:
     reason: str  # short human-readable explanation
 
 
+# Requirements: MELLON-TRACE-SRS-1, MELLON-TRACE-SRS-43, MELLON-TRACE-SRS-45, MELLON-TRACE-SRS-47,
+#   MELLON-TRACE-SRS-64, MELLON-TRACE-SRS-79
 def scan_document(
     doc: Document,
     doc_folder: Path,
@@ -79,15 +83,20 @@ def scan_document(
     existing: dict[str, set[str]] = {}
     for link_list in doc.links.values():
         for link in link_list:
+            # MELLON-TRACE-SRS-77, -79: a target from another clone can name a
+            # path outside the repository or a share; one that isn't an object
+            # ID names no object, so it is broken without a look at the disk.
+            if not is_object_id(link.target_doc, link.target_id):
+                continue
             if link.target_doc not in rels:
                 rels[link.target_doc] = rel = target_rel(link.target_doc)
                 listed[link.target_doc] = _object_files(repo_root, rel) if rel else set()
             rel = rels[link.target_doc]
             if rel is None:
                 continue
-            if (
-                f"{link.target_id}.xml" in listed[link.target_doc]
-                or (repo_root / _object_rel(rel, link.target_id)).is_file()
+            in_listing = f"{link.target_id}.xml" in listed[link.target_doc]
+            if in_listing or target_exists(
+                repo_root, link.target_doc, link.target_id, folder=repo_root / rel
             ):
                 existing.setdefault(link.target_doc, set()).add(link.target_id)
     current_by_doc = {
@@ -97,22 +106,33 @@ def scan_document(
 
     for source_id, link_list in doc.links.items():
         for link in link_list:
+            if not is_object_id(link.target_doc, link.target_id):
+                results.append(
+                    LinkStatus(source_id, link, LinkState.BROKEN, None, "target is not an object ID")
+                )
+                continue
             if link.target_id not in existing.get(link.target_doc, ()):
                 results.append(
                     LinkStatus(source_id, link, LinkState.BROKEN, None, "target file missing")
                 )
                 continue
 
+            # MELLON-TRACE-SRS-44, -45, -47: the target exists, so the link isn't
+            # broken. A target never committed has no last change (None), and
+            # neither a missing acknowledged commit nor a recorded one matches
+            # that, so the link is suspect.
             current = current_by_doc[link.target_doc][link.target_id]
-            if current is None:
-                results.append(
-                    LinkStatus(source_id, link, LinkState.BROKEN, None, "target not in git history")
-                )
-                continue
-
             if link.ack is None:
+                # MELLON-TRACE-SRS-46: say why, whether or not there's a last change.
                 results.append(
                     LinkStatus(source_id, link, LinkState.SUSPECT, current, "never reviewed")
+                )
+            elif current is None:
+                results.append(
+                    LinkStatus(
+                        source_id, link, LinkState.SUSPECT, None,
+                        f"ack={link.ack} but target was never committed",
+                    )
                 )
             elif link.ack != current:
                 results.append(
@@ -126,20 +146,67 @@ def scan_document(
     return results
 
 
-def _object_rel(doc_rel: str, obj_id: str) -> str:
-    return f"{doc_rel}/objects/{obj_id}.xml"
+def target_exists(
+    repo_root: Path, target_doc: str, target_id: str, *, folder: Path | None = None
+) -> bool:
+    """Whether a link target exists in the working copy: its object file is
+    there. The test for a broken link (MELLON-TRACE-SRS-44), which creating a
+    link shares (MELLON-TRACE-SRS-6), so a link Mellon creates never starts
+    broken. `folder` is the target document's folder when the caller knows
+    it; otherwise it is looked up under `repo_root`, at any depth.
+
+    MELLON-TRACE-SRS-77, -79: a target that isn't an object ID names no object
+    and could name a path outside the repository, so it doesn't exist and
+    nothing is opened for it.
+    """
+    if not is_object_id(target_doc, target_id):
+        return False
+    if folder is None:
+        from .repo import find_document
+
+        folder = find_document(repo_root, target_doc) or repo_root / target_doc
+    path = folder / "objects" / f"{target_id}.xml"
+    # MELLON-STORE-SRS-229, MELLON-TRACE-SRS-79: a linked folder or file is
+    # not followed, so its target doesn't exist.
+    if entry_problem(folder) or entry_problem(folder / "objects") or entry_problem(path):
+        return False
+    return path.is_file()
+
+
+def link_target_folder(source_folder: Path, source_doc: str, target_doc: str) -> Path:
+    """The folder of `target_doc`, linked to from the document in
+    `source_folder`: that folder for a link inside the document, otherwise
+    the document of that id anywhere in the repository, else the folder of
+    that name directly under the root. Outside a git repository the
+    repository is the folder above `source_folder`."""
+    if target_doc == source_doc:
+        return source_folder
+    from .repo import find_document
+
+    try:
+        _, root = discover_repo(source_folder)
+    except GitError:
+        root = source_folder.parent
+    return find_document(root, target_doc) or root / target_doc
 
 
 def _object_files(repo_root: Path, doc_rel: str) -> set[str]:
     """Names of the files in a document's `objects` folder (`doc_rel` is the
     folder's path relative to `repo_root`)."""
+    folder = repo_root / doc_rel
+    if entry_problem(folder) or entry_problem(folder / "objects"):
+        return set()
     try:
-        with os.scandir(repo_root / doc_rel / "objects") as entries:
-            return {e.name for e in entries if e.is_file()}
+        with os.scandir(folder / "objects") as entries:
+            return {
+                e.name for e in entries
+                if e.is_file(follow_symlinks=False) and not e.is_junction()
+            }
     except OSError:
         return set()
 
 
+# Requirements: MELLON-TRACE-SRS-105
 def scan_repo(repo_root: Path) -> dict[str, list[LinkStatus]]:
     """Scan every document under `repo_root` for suspect links.
 
@@ -160,6 +227,7 @@ def scan_repo(repo_root: Path) -> dict[str, list[LinkStatus]]:
     return out
 
 
+# Requirements: MELLON-STORE-SRS-122, MELLON-STORE-SRS-190
 def write_ack(
     links_file: Path, target_doc: str, target_id: str, new_ack: str
 ) -> bool:
@@ -185,10 +253,13 @@ def write_ack(
     if changed:
         from .editor import _write_tree
 
+        # MELLON-STORE-SRS-190: 2 spaces per level, as every other writer.
+        etree.indent(tree, space="  ")
         _write_tree(tree, links_file)
     return changed
 
 
+# Requirements: MELLON-TRACE-SRS-130, MELLON-TRACE-SRS-131
 def ack_all(
     doc_folder: Path, statuses: list[LinkStatus]
 ) -> list[LinkStatus]:

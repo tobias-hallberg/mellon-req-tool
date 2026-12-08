@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import os
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -84,11 +86,14 @@ def test_blank_template_is_an_editable_drawio_svg() -> None:
 
 @pytest.fixture
 def no_drawio(monkeypatch, tmp_path):
-    """A machine without draw.io: no override, empty install dirs, empty PATH."""
+    """A machine without draw.io: no override, empty install dirs, an empty
+    folder as PATH (``tmp_path / "bin"``)."""
     monkeypatch.delenv("MELLON_DRAWIO", raising=False)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
-    monkeypatch.setattr(drawio.shutil, "which", lambda name: None)
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     return tmp_path
 
 
@@ -114,11 +119,73 @@ def test_find_drawio_windows_install_dirs(no_drawio, monkeypatch, parts) -> None
     assert drawio.find_drawio() == str(exe)
 
 
+def _path_program(folder: Path, name: str) -> Path:
+    """A runnable program called ``name`` in ``folder``, as PATH lookup finds it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    prog = folder / (f"{name}.exe" if sys.platform == "win32" else name)
+    prog.write_bytes(b"")
+    prog.chmod(0o755)
+    return prog
+
+
 def test_find_drawio_falls_back_to_path(no_drawio, monkeypatch) -> None:
-    monkeypatch.setattr(
-        drawio.shutil, "which", lambda name: "/usr/bin/drawio" if name == "drawio" else None
+    exe = _path_program(no_drawio / "bin", "drawio")
+    assert Path(drawio.find_drawio()) == exe
+
+
+# MELLON-EDIT-SRS-247: the lookup leaves out the repository and the current
+# folder, unless MELLON_DRAWIO names the program.
+
+
+def test_edit_srs_247_drawio_in_current_folder_is_not_found(no_drawio, monkeypatch) -> None:
+    """A draw.io program committed to the repository Mellon was started in
+    isn't found (Windows finds a bare name in the current folder first)."""
+    repo = no_drawio / "repo"
+    _path_program(repo, "drawio")
+    _path_program(repo, "draw.io")
+    monkeypatch.chdir(repo)
+    assert drawio.find_drawio() is None
+    assert drawio.find_drawio(repo) is None
+
+
+def test_edit_srs_247_drawio_inside_repository_is_not_found(no_drawio, monkeypatch) -> None:
+    """A PATH entry inside the repository, or a relative one, is left out."""
+    repo = no_drawio / "repo"
+    _path_program(repo / "node_modules" / ".bin", "drawio")
+    _path_program(no_drawio / "start" / "bin", "drawio")
+    monkeypatch.chdir(no_drawio / "start")
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(repo / "node_modules" / ".bin"), "bin"])
     )
-    assert drawio.find_drawio() == "/usr/bin/drawio"
+    assert drawio.find_drawio(repo) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the install folders are Windows places")
+def test_edit_srs_247_install_folder_inside_repository_is_left_out(
+    no_drawio, monkeypatch
+) -> None:
+    repo = no_drawio / "repo"
+    monkeypatch.setenv("LOCALAPPDATA", str(repo))
+    _path_program(repo / "Programs" / "draw.io", "draw.io")
+    assert drawio.find_drawio(repo) is None
+
+
+def test_edit_srs_247_mellon_drawio_in_repository_is_used(no_drawio, monkeypatch) -> None:
+    repo = no_drawio / "repo"
+    named = _path_program(repo, "drawio")
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("MELLON_DRAWIO", str(named))
+    assert drawio.find_drawio(repo) == str(named)
+
+
+def test_edit_srs_247_drawio_on_path_outside_repository_is_found(
+    no_drawio, monkeypatch
+) -> None:
+    repo = no_drawio / "repo"
+    _path_program(repo, "drawio")
+    monkeypatch.chdir(repo)
+    outside = _path_program(no_drawio / "bin", "drawio")
+    assert Path(drawio.find_drawio(repo)) == outside
 
 
 # --- open_in_drawio ------------------------------------------------------------
@@ -302,7 +369,7 @@ class _Run:
         for f in sorted(src.iterdir()):
             self.inputs[f.name] = f.read_bytes()
             if f.stem in self.render:
-                (out_dir / f"{f.stem}.pdf").write_bytes(b"%PDF-1.7")
+                (out_dir / f"{f.stem}.pdf").write_bytes(b"%PDF-1.7\n%%EOF\n")
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
 
@@ -370,3 +437,297 @@ def test_wrap_plain_svg_sizes_the_picture() -> None:
     geo = etree.fromstring(xml).find(".//mxGeometry")
     assert (geo.get("width"), geo.get("height")) == ("200", "100")
     assert drawio._wrap_plain_svg(b"<html/>") is None
+
+
+# MELLON-EDIT-SRS blind tests (176 and up)
+
+from tests.edit_b_support import _fake_program  # noqa: E402
+
+
+def _drawio_places(tmp_path: Path, monkeypatch) -> dict[str, Path]:
+    """Point every place Mellon looks at an empty folder under tmp_path, and
+    return where a program would go in each."""
+    exe = "draw.io.exe" if sys.platform == "win32" else "drawio"
+    pf = tmp_path / "pf"
+    la = tmp_path / "la"
+    bin_dir = tmp_path / "bin"
+    for d in (pf, la, bin_dir):
+        d.mkdir()
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.delenv("MELLON_DRAWIO", raising=False)
+    monkeypatch.setenv("ProgramFiles", str(pf))
+    monkeypatch.setenv("ProgramW6432", str(pf))
+    monkeypatch.setenv("ProgramFiles(x86)", str(pf))
+    monkeypatch.setenv("LOCALAPPDATA", str(la))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    path_exe = "drawio.exe" if sys.platform == "win32" else "drawio"
+    return {
+        "env": tmp_path / "custom" / exe,
+        "programfiles": pf / "draw.io" / exe,
+        "localappdata": la / "Programs" / "draw.io" / exe,
+        "path": bin_dir / path_exe,
+    }
+
+
+def _same(found, expected: Path) -> bool:
+    return found is not None and Path(found).resolve() == expected.resolve()
+
+
+def test_edit_srs_246_mellon_drawio_wins_over_programfiles(tmp_path, monkeypatch):
+    """MELLON-EDIT-SRS-246 (a): MELLON_DRAWIO names a program and
+    %ProgramFiles%\\draw.io holds one: the MELLON_DRAWIO program is found."""
+    from mellon.drawio import find_drawio
+
+    places = _drawio_places(tmp_path, monkeypatch)
+    _fake_program(places["env"])
+    _fake_program(places["programfiles"])
+    _fake_program(places["path"])
+    monkeypatch.setenv("MELLON_DRAWIO", str(places["env"]))
+    found = find_drawio()
+    assert _same(found, places["env"]), found
+
+
+@pytest.mark.skipif(sys.platform != "win32",
+                    reason="%ProgramFiles% and %LOCALAPPDATA% are Windows places")
+def test_edit_srs_246_programfiles_wins_over_localappdata(tmp_path, monkeypatch):
+    """MELLON-EDIT-SRS-246 (b): %ProgramFiles%\\draw.io and
+    %LOCALAPPDATA%\\Programs\\draw.io both hold one: %ProgramFiles%'s."""
+    from mellon.drawio import find_drawio
+
+    places = _drawio_places(tmp_path, monkeypatch)
+    _fake_program(places["programfiles"])
+    _fake_program(places["localappdata"])
+    _fake_program(places["path"])
+    found = find_drawio()
+    assert _same(found, places["programfiles"]), found
+
+
+@pytest.mark.skipif(sys.platform != "win32",
+                    reason="%LOCALAPPDATA% is a Windows place")
+def test_edit_srs_246_localappdata_wins_over_path(tmp_path, monkeypatch):
+    """MELLON-EDIT-SRS-246 (c): %LOCALAPPDATA%\\Programs\\draw.io and PATH
+    both hold one: %LOCALAPPDATA%'s."""
+    from mellon.drawio import find_drawio
+
+    places = _drawio_places(tmp_path, monkeypatch)
+    _fake_program(places["localappdata"])
+    _fake_program(places["path"])
+    found = find_drawio()
+    assert _same(found, places["localappdata"]), found
+
+
+def test_edit_srs_246_path_is_last_place(tmp_path, monkeypatch):
+    """MELLON-EDIT-SRS-246: with only PATH holding draw.io, it is found on
+    PATH; with no place holding one, nothing is found."""
+    from mellon.drawio import find_drawio
+
+    places = _drawio_places(tmp_path, monkeypatch)
+    assert find_drawio() is None
+    _fake_program(places["path"])
+    assert _same(find_drawio(), places["path"])
+
+
+# MELLON-PDF-SRS blind tests
+import re  # noqa: E402
+from xml.sax.saxutils import escape as _xml_escape  # noqa: E402
+
+from mellon.drawio import find_drawio, is_drawio_svg  # noqa: E402
+from tests.pdf_support import (  # noqa: E402
+    PDF_PROGRAM,
+    Pdf,
+    _body,
+    drawing,
+    git_commit_all,
+    horizontal_rules,
+    mcp_export,
+    needs_pdf,
+    obj,
+    plain_svg,
+    squash,
+    write_doc,
+)
+
+
+DRAWIO = find_drawio()
+
+
+needs_drawio = pytest.mark.skipif(
+    DRAWIO is None, reason="draw.io desktop wasn't found: install it or set MELLON_DRAWIO"
+)
+
+
+def drawio_svg(*pages: tuple[str, str], width: int = 160, height: int = 60) -> bytes:
+    """A draw.io figure whose diagram has one figure page per (name, label),
+    each page one box of width x height holding the label."""
+    diagrams = []
+    for i, (name, label) in enumerate(pages):
+        diagrams.append(
+            f'<diagram id="p{i}" name="{name}"><mxGraphModel><root>'
+            f'<mxCell id="0"/><mxCell id="1" parent="0"/>'
+            f'<mxCell id="b{i}" value="{label}" style="rounded=0;whiteSpace=wrap;html=1;" '
+            f'vertex="1" parent="1"><mxGeometry x="0" y="0" width="{width}" height="{height}" '
+            f'as="geometry"/></mxCell></root></mxGraphModel></diagram>'
+        )
+    mxfile = f'<mxfile host="Electron" pages="{len(pages)}">{"".join(diagrams)}</mxfile>'
+    first_label = pages[0][1]
+    # Double-quoted, as draw.io writes it: draw.io reads no diagram from a
+    # single-quoted content attribute.
+    content = _xml_escape(mxfile, {'"': "&quot;"})
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width + 2}px" height="{height + 2}px" '
+        f'viewBox="-0.5 -0.5 {width + 2} {height + 2}" content="{content}">'
+        f'<g><rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff" stroke="#000000"/>'
+        f'<text x="10" y="30">{_xml_escape(first_label)}</text></g></svg>'
+    ).encode()
+
+
+# ==========================================================================
+# Figures (draw.io desktop and the PDF program)
+# ==========================================================================
+
+FIGURE_CAPTIONS = {
+    "DOC-3": "Caption of the multipage figure",
+    "DOC-1": "Caption of the drawio figure",
+    "DOC-5": "Caption of the tall figure",
+    "DOC-2": "Caption of the plain figure",
+    "DOC-4": "Caption of the wide figure",
+}  # in outline order
+
+
+@pytest.fixture(scope="module")
+def figures_export(tmp_path_factory):
+    if PDF_PROGRAM is None:
+        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
+    if DRAWIO is None:
+        pytest.skip("draw.io desktop wasn't found: install it or set MELLON_DRAWIO")
+    root = tmp_path_factory.mktemp("figures") / "repo"
+    figures = {
+        "DOC-3": drawio_svg(("Page-1", "PAGE-ONE"), ("Page-2", "PAGE-TWO")),
+        "DOC-1": drawio_svg(("Page-1", "ZORBLAX")),
+        "DOC-5": plain_svg(1000, 3000),
+        "DOC-2": plain_svg(240, 120),
+        "DOC-4": plain_svg(3000, 1000),
+    }
+    assert is_drawio_svg(figures["DOC-1"]) and is_drawio_svg(figures["DOC-3"])
+    assert not is_drawio_svg(figures["DOC-2"])
+    write_doc(root, "DOC", [obj(oid, caption, figure=figures[oid]) for oid, caption in FIGURE_CAPTIONS.items()])
+    git_commit_all(root, "doc")
+    out = root.parent / "figures.pdf"
+    res = mcp_export(root, "DOC", out, env={"MELLON_DRAWIO": DRAWIO})
+    assert res["ok"], res
+    return res, Pdf(out)
+
+
+@needs_pdf
+@needs_drawio
+def test_pdf_srs_149_figures_drawn_when_figure_program_found(figures_export):
+    """MELLON-PDF-SRS-149: with the figure program found and able to draw them,
+    the PDF draws each figure, draw.io and plain SVG alike: none reported as not
+    drawn, no placeholder, and the draw.io figure's label is in the PDF."""
+    res, pdf = figures_export
+    assert not res.get("unrendered_figures"), res
+    text = pdf.flat()
+    for oid in FIGURE_CAPTIONS:
+        assert f"{oid}.svg" not in text, f"a placeholder stands for {oid}'s figure"
+    assert "ZORBLAX" in text, "the draw.io figure's label isn't in the PDF"
+    drawn = sum(len(drawing(pdf, i)[1]) for i in range(len(pdf.pages)))
+    assert drawn == len(FIGURE_CAPTIONS), f"{drawn} figures drawn"
+
+
+def _captions(pdf: Pdf) -> list[tuple[int, str]]:
+    body = _body(pdf)
+    out = []
+    for oid, caption in FIGURE_CAPTIONS.items():
+        m = re.search(r"Figure(\d+):" + re.escape(squash(caption)), body)
+        out.append((int(m.group(1)) if m else -1, oid))
+    return out
+
+
+@needs_pdf
+@needs_drawio
+def test_pdf_srs_150_drawn_figures_numbered_from_1_in_order(figures_export):
+    """MELLON-PDF-SRS-150: drawn figures are numbered from 1 in the order they
+    appear (outline order, not ID order)."""
+    _, pdf = figures_export
+    numbers = [n for n, _ in _captions(pdf)]
+    assert numbers == list(range(1, len(FIGURE_CAPTIONS) + 1)), list(zip(numbers, FIGURE_CAPTIONS))
+
+
+@needs_pdf
+@needs_drawio
+def test_pdf_srs_152_figure_captioned_with_the_description_shown_once(figures_export):
+    """MELLON-PDF-SRS-152: on a requirement, the figure is shown in place of the
+    description, captioned 'Figure N:' and the description, which isn't shown
+    again."""
+    _, pdf = figures_export
+    body = _body(pdf)
+    for oid, caption in FIGURE_CAPTIONS.items():
+        assert re.search(r"Figure\d+:" + re.escape(squash(caption)), body), f"{oid}: no 'Figure N:' caption"
+        assert body.count(squash(caption)) == 1, f"{oid}: the description is shown more than once"
+
+
+def _text_area(pdf: Pdf, index: int) -> tuple[float, float, float, float]:
+    """(left, bottom, right, top) of page `index`'s text area: across the
+    page's long horizontal rules, between the header rule and the footer."""
+    rules = horizontal_rules(pdf, index)
+    assert rules, "precondition: the page draws rules that show the text width"
+    height = float(pdf.pages[index].mediabox.height)
+    left, right = min(r[0] for r in rules), max(r[1] for r in rules)
+    head = [r[2] for r in rules if r[2] > 0.75 * height]
+    top = max(head) if head else height
+    footer = [y for _, _, y in pdf.fragments(index) if y < 0.1 * height]
+    bottom = max(footer) if footer else 0.0
+    return left, bottom, right, top
+
+
+@needs_pdf
+@needs_drawio
+@pytest.mark.parametrize("oid, ratio", [("DOC-4", 3.0), ("DOC-5", 1 / 3)], ids=["wide", "tall"])
+def test_pdf_srs_154_large_figure_scaled_to_fit_keeping_proportions(figures_export, oid, ratio):
+    """MELLON-PDF-SRS-154: a figure wider (3000 x 1000 px) or taller
+    (1000 x 3000 px) than the text area is scaled down to fit the text area,
+    keeping its proportions."""
+    _, pdf = figures_export
+    caption = squash(FIGURE_CAPTIONS[oid])
+    index = next(i for i in range(2, len(pdf.pages)) if caption in squash(pdf.texts[i]))
+    forms = drawing(pdf, index)[1]
+    assert forms, f"precondition: {oid}'s figure is drawn on page {index + 1}"
+    candidates = [f for f in forms if abs((f["bbox"][2] - f["bbox"][0]) / (f["bbox"][3] - f["bbox"][1]) - ratio) / ratio < 0.02]
+    assert candidates, f"no drawn figure with the proportions {ratio:.2f}"
+    x0, y0, x1, y1 = candidates[0]["box"]
+    left, bottom, right, top = _text_area(pdf, index)
+    tol = 1.0
+    assert x0 >= left - tol and x1 <= right + tol, f"figure spans x {x0:.1f}..{x1:.1f}, text area {left:.1f}..{right:.1f}"
+    assert y0 >= bottom - tol and y1 <= top + tol, f"figure spans y {y0:.1f}..{y1:.1f}, text area {bottom:.1f}..{top:.1f}"
+    placed = (x1 - x0) / (y1 - y0)
+    assert abs(placed - ratio) / ratio < 0.02, f"placed with proportions {placed:.3f}, figure {ratio:.3f}"
+
+
+@needs_pdf
+@needs_drawio
+def test_pdf_srs_156_multipage_drawio_figure_draws_its_first_page(figures_export):
+    """MELLON-PDF-SRS-156: of a draw.io figure whose diagram has two figure
+    pages, the PDF draws the first: PAGE-ONE is in the PDF, PAGE-TWO isn't."""
+    _, pdf = figures_export
+    text = pdf.flat()
+    assert "PAGE-ONE" in text, "the first figure page isn't drawn"
+    assert "PAGE-TWO" not in text, "the second figure page is drawn"
+
+
+# --- code view findings (CV-STORE-*) ---
+
+
+@pytest.mark.parametrize("data", [
+    pytest.param(_svg_with_content("<diagrams><mxfile/></diagrams>"), id="other-root-holding-mxfile"),
+    pytest.param(_svg_with_content("<mxfileX"), id="not-xml"),
+    pytest.param(_svg_with_content("text <mxfile/> more"), id="mxfile-inside-text"),
+    pytest.param(_svg_with_content(_DIAGRAM).replace(b"http://www.w3.org/2000/svg",
+                                                     b"urn:not-svg"), id="svg-in-another-namespace"),
+])
+def test_store_srs_132_only_an_mxfile_root_in_an_svg_is_a_drawio_figure(data) -> None:
+    """CV-STORE-08, MELLON-STORE-SRS-132: a figure is a draw.io figure when the file's
+    root svg element has a content attribute whose value is XML with an mxfile root
+    element; these aren't."""
+    assert not drawio.is_drawio_svg(data)

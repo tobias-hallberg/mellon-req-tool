@@ -1,6 +1,6 @@
 # Mellon — orientation for Claude
 
-A DOORS-like requirements management tool. Requirements live as XML files in a git repo, so versioning, branching, diffs, and review come for free. The library, MCP server and PySide6 GUI are all feature-complete, and a frozen Windows installer is built from `mellon/packaging/`. v0.3.0 is the current release; see `mellon/CHANGELOG.md`.
+A DOORS-like requirements management tool. Requirements live as XML files in a git repo, so versioning, branching, diffs, and review come for free. The library, MCP server and PySide6 GUI are all feature-complete, and a frozen Windows installer is built from `mellon/packaging/`. v0.5.0 is the current release; see `mellon/CHANGELOG.md`.
 
 **The Python package is one directory deep**, in `mellon/`. Run all `uv` commands from there, not from this outer directory.
 
@@ -17,8 +17,13 @@ A DOORS-like requirements management tool. Requirements live as XML files in a g
 ├── .github/workflows/
 │   ├── ci.yml                  CI: ubuntu + windows tests, wheel smoke job
 │   └── installer.yml           Windows installer build (manual, or v* tag → draft release)
-├── MELLON-SRS/                 Mellon's own requirements, kept as a Mellon document (checked by mellon-check in CI)
-├── MELLON-STS/                 Mellon's own test specification; test cases verify MELLON-SRS
+├── docs/                       how Mellon specifies itself: specification.md, definitions.md, open-questions.md,
+│                               architecture.md, failure-analysis.md (not a Mellon document)
+├── MELLON-<AREA>-SRS/          Mellon's own requirements, one document per area (STORE, EDIT, CHECK, TRACE,
+│                               VER, PDF, MCP, GUI); checked by mellon-check in CI
+├── MELLON-<AREA>-STS/          Mellon's own test cases; each verifies its area's SRS
+├── tools/                      cloud-setup.sh (cloud environment setup); spec/ (released.py runs MCP calls on a
+│                               released build; render_srs.py renders each SRS to Markdown)
 ├── mellon/                     the actual Python package
 │   ├── README.md               short entry point
 │   ├── INSTALL.md              installer, MCP client config, dev env setup (uv, Python 3.12)
@@ -33,7 +38,7 @@ A DOORS-like requirements management tool. Requirements live as XML files in a g
 │   ├── tests/                  pytest suite
 │   ├── benchmarks/             scale benchmarks (not packaged, not run in CI)
 │   ├── packaging/              Windows installer: build.ps1, mellon.spec, mellon.iss, notices
-│   └── tools/                  (gitignored) optional vendored tectonic for source checkouts
+│   └── tools/                  (gitignored) a place to keep a tectonic binary; set MELLON_TECTONIC to it
 ├── req-test.bundle             test fixture (committed)
 └── req-test/                   unpacked fixture (.gitignored, auto-cloned)
 ```
@@ -79,7 +84,8 @@ All run from inside `mellon/`:
 | `search.py` | `search_objects`: case-insensitive substring scan with ranked hits |
 | `diff.py` | `compare_document(repo_root, doc_id, ref_a, ref_b)`: what changed between two versions (git refs or `WORKING_COPY`): added, deleted, modified, moved, link reviewed, with field deltas and both states. `document_versions` / `default_versions` feed the Compare dialog |
 | `merge.py` | Resolve a git merge that stopped with conflicts in documents: `pending`, `plan`, `resolve`. Renumbers the later of two objects created under one id (with their links), merges objects per field, link files as sets and outlines by position; only same-field conflicts go to the user (with trace context). GUI: Project Explorer banner + `MergeDialog` |
-| `export.py` | LaTeX/PDF export via Jinja2 + tectonic (`templates/syrs/`); tectonic lookup `MELLON_TECTONIC` → `<exe-dir>/tools` → PATH → `<project-root>/tools`. Figures are rendered by draw.io (`export.pdf(doc, folder=…)`) |
+| `export.py` | LaTeX/PDF export via Jinja2 + tectonic (`templates/syrs/`); tectonic lookup `MELLON_TECTONIC` → `<exe-dir>/tools` → PATH (`programs.which`), never inside the repository or directly in the start folder. Figures are rendered by draw.io (`export.pdf(doc, folder=…)`) |
+| `programs.py` | `which` and `allowed`: find the PDF program and draw.io in absolute `PATH` entries only, leaving out the repository and the start folder, so a program committed to a repository never runs |
 | `drawio.py` | draw.io desktop integration (stdlib + lxml only — the frozen MCP exe has no Qt): `find_drawio` (`MELLON_DRAWIO` → Windows install dirs → PATH), `is_drawio_svg`, `BLANK_DRAWIO_SVG`, `open_in_drawio`, `qt_svg` (QtSvg-friendly rewrite: `light-dark()` colours, HTML labels), `export_pdfs` (one batch CLI run → cropped vector PDFs) |
 | `mcp/server.py` | FastMCP stdio server, 47 tools (14 read / 27 write / 6 git+review) |
 | `mcp/serialize.py` | dataclass → JSON-serializable dicts |
@@ -88,6 +94,7 @@ All run from inside `mellon/`:
 | `gui/project_explorer_window.py` | Top-level window: list of docs + open editors. Double-click opens a `DocumentEditorWindow` |
 | `gui/main_window.py` | `DocumentEditorWindow` — three-pane editor for a single document |
 | `gui/controller.py` | `RepoController` (load, selection, Qt signals) |
+| `gui/plain.py` | Shows repository and git text as plain text: plain labels, `text` for tooltips and the static message-box and input-dialog functions, `esc` for labels that are rich on purpose. Use it for any text read from the repository |
 | `gui/theme.py` | `ThemeManager` singleton (dark/light tokens, `QPalette` + QSS) and `build_theme_menu` helper shared by both windows |
 | `gui/delegates.py` | Per-column grid delegates: state gutter, id, multi-line description (+ table preview rendered by `InlineTableWidget`), attribute-kind aware editor |
 | `gui/models/` | `ProjectTreeModel`, `OutlineModel`, `ObjectsGridModel` |
@@ -112,10 +119,27 @@ Tests mirror the layout: one `tests/test_<module>.py` per source module. `tests/
 - **Editor mutates, caller commits.** Every function in `editor.py` writes files but never commits. The GUI commits via an explicit dialog; the MCP server has a separate explicit `commit_changes` tool.
 - **Two-commit suspect-link rule is intentional.** A file cannot record its own commit's hash, so revising a parent and re-acking children always takes two commits. This is the design — don't try to "fix" it.
 - **One test file per source module.** Match the existing pattern when adding tests.
-- **Mellon specifies Mellon.** New behaviour is written as requirements in `MELLON-SRS` before it is built; existing behaviour gets requirements when it changes. Edit the documents through Mellon (GUI, MCP or `editor.py`), not by hand. A `MELLON-STS` test case links `verifies` to its requirements and lists its pytest node ids in `automated-tests`. Add those links only after the requirements are committed, or `mellon-check` reports them as suspect. `tests/test_mellon_sts.py` fails when a listed node id names no test, so rename or delete a test together with its test case (that file is the one test not tied to a source module).
+- **Mellon specifies Mellon.** `docs/specification.md` is the rulebook; read it before touching a spec document. In short:
+  - New behaviour is written as a requirement in its area's `MELLON-<AREA>-SRS` before it is built. Every area's existing behaviour is specified, and every built requirement has a test case.
+  - A requirement says exactly one of shall, should or could. It has `level: High` (Mellon is one program, so one level), a build-state `status` (Proposed, Accepted, Implemented, Deferred, Withdrawn) and a `rationale` that starts with its source (`as implemented:`, `stakeholder:`, `analysis:`, `derived:`, `parent:`).
+  - Requirements are implementation-free: they must survive a rewrite in another language or a replaced exporter, so they never name modules, libraries or pytest. Terms come from `docs/definitions.md` only.
+  - Edit the documents with a **released** Mellon build (GUI or MCP server), not the development build and not by hand. `tools/spec/released.py` runs a list of MCP tool calls on the released server (the installer's on Windows, `/opt/mellon-release/bin/mellon-mcp` elsewhere). Rules files (`<doc>.rules.xml`) have no tool, so they're the one thing edited by hand.
+  - A `MELLON-<AREA>-STS` test case is written in product terms, links `verifies` to its requirements, and lists its pytest node ids in `automated-tests`. Add those links only after the requirements are committed, or `mellon-check` reports them as suspect.
+  - `tests/test_mellon_spec.py` fails when a listed node id names no test, a requirement doesn't say exactly one keyword, or an Accepted or Implemented requirement has no test case. So rename or delete a test together with its test case. That file is the one test not tied to a source module.
 - **Folder name = manifest id.** A document's folder name must match its manifest's `id` attribute, and an object file's stem must match its `<object id>`.
 - **Outgoing links only on disk.** `links/<id>.xml` files hold *outgoing* links from object `<id>`. Incoming links are computed by scanning the whole repo.
 - **Canonical 2-space XML indentation** is applied on write via `lxml.etree.indent`. First edit of a hand-authored file may collapse decorative blank lines — expected, one-time.
+
+## Cloud sessions (claude.ai/code)
+
+The cloud environment's setup script is `tools/cloud-setup.sh`, pasted into the environment's settings. It installs the Qt libraries for offscreen GUI tests, the PDF program (tectonic 0.17.0, on `PATH`), Python 3.12, and the released Mellon at `/opt/mellon-release/bin`.
+
+- First `uv sync --all-groups` in `mellon/`. Run the tests with `QT_QPA_PLATFORM=offscreen uv run pytest -n auto`.
+- The VM is Linux. Windows behaviour (drive and share paths, the installer, the frozen exe) and draw.io figures are checked on Windows: CI's Windows job, or locally.
+- Mellon's own documents: through `tools/spec/released.py` only, never `uv run mellon-mcp`. `tools/spec/render_srs.py OUT_DIR` renders each SRS to one Markdown file for a reviewing agent.
+- The review checklists that `docs/specification.md` refers to come from a private framework that a cloud session can't reach, so the review views (requirements, failure analysis, code, blind tests) run locally. Fixes, tests, test cases, mutation testing and requirement citations can run in the cloud.
+- Work on a branch and push it. Don't push to `main` or `develop`, and open a PR only when asked.
+- This repository is public: no personal emails, local paths or machine names in what you commit.
 
 ## Fixture
 

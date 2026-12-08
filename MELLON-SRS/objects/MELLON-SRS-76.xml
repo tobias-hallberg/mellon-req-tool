@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-76">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Performance</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Placing and drawing the map of a repository with 50 documents shall take less than 1 s, not counting the suspect scan.</description>
-</object>

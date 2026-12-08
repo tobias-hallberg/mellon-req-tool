@@ -20,6 +20,7 @@ from PySide6.QtGui import QPalette, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QApplication, QStyle
 
 from ...repo import DocLoadError
+from .. import plain
 from ..controller import RepoController, describe_load_error
 
 
@@ -61,6 +62,7 @@ class ProjectTreeModel(QStandardItemModel):
             return ()
         return rel.parts[:-1]
 
+    # Requirements: MELLON-GUI-SRS-33, MELLON-STORE-SRS-27, MELLON-STORE-SRS-35
     def _rebuild(self, *_args) -> None:
         self.removeRows(0, self.rowCount())
         tree = _Folder("")
@@ -84,7 +86,7 @@ class ProjectTreeModel(QStandardItemModel):
             item = QStandardItem(f"{err.doc_id} — failed to load")
             item.setData(err.doc_id, DOC_ID_ROLE)
             item.setData(err, LOAD_ERROR_ROLE)
-            item.setToolTip(describe_load_error(err))
+            item.setToolTip(plain.text(describe_load_error(err)))
             item.setEditable(False)
             place(err.folder, err.doc_id, item)
 
@@ -130,6 +132,7 @@ class ProjectTreeModel(QStandardItemModel):
         )
         return matches[0] if matches else self.index(-1, -1)
 
+    # Requirements: MELLON-STORE-SRS-34
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DecorationRole and super().data(index, FOLDER_ROLE) is not None:
             return QApplication.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-94">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Usability</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Each grouping folder shall show how many documents are under it, at any depth.</description>
-</object>

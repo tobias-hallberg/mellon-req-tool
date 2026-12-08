@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QPushButton,
     QStackedWidget,
     QTableWidget,
@@ -35,11 +34,13 @@ from PySide6.QtWidgets import (
 from ...service import ServiceError
 from ..controller import RepoController
 from ..dialogs.object_at_commit import ObjectAtCommitDialog
+from .. import plain
 
 
 _HASH_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
+# Requirements: MELLON-VER-SRS-220
 class HistoryTab(QWidget):
     # A commit's short hash: compare the document there with the latest commit.
     compare_requested = Signal(str)
@@ -48,6 +49,7 @@ class HistoryTab(QWidget):
 
     COLUMNS = ("Hash", "Issue", "Date", "Author", "Message")
 
+    # Requirements: MELLON-VER-SRS-228
     def __init__(self, controller: RepoController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
@@ -183,6 +185,7 @@ class HistoryTab(QWidget):
         self._populate_table(commits)
         self._stack.setCurrentWidget(self._content)
 
+    # Requirements: MELLON-VER-SRS-220
     def _populate_table(self, commits: list[dict]) -> None:
         self._table.setRowCount(len(commits))
         cols = self.COLUMNS
@@ -218,6 +221,8 @@ class HistoryTab(QWidget):
         self._compare_button.setEnabled(selected)
 
     def _compare_with_latest(self) -> None:
+        # MELLON-VER-SRS-4: Compare with latest… asks for the selected commit
+        # as From; the window sets To to the latest commit.
         short_hash = self._selected_hash()
         if short_hash is not None:
             self.compare_requested.emit(short_hash)
@@ -235,6 +240,7 @@ class HistoryTab(QWidget):
         short_hash = items[0].data(_HASH_ROLE)
         return short_hash if isinstance(short_hash, str) and short_hash else None
 
+    # Requirements: MELLON-VER-SRS-228
     def _view_at_commit(self) -> None:
         if self._current_doc_id is None or self._current_obj_id is None:
             return
@@ -246,7 +252,7 @@ class HistoryTab(QWidget):
                 self._current_doc_id, self._current_obj_id, short_hash
             )
         except ServiceError as e:
-            QMessageBox.warning(
+            plain.warning(
                 self,
                 "Cannot show object at commit",
                 f"{short_hash}: {e}",

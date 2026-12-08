@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pygit2
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
@@ -20,9 +21,9 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QFileDialog,
-    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -38,10 +39,10 @@ from PySide6.QtCore import Qt
 from ..drawio import DOWNLOAD_URL, find_drawio
 from ..editor import Journal
 from ..export import TectonicError, pdf as export_pdf
-from ..git_ops import GitError, discover_repo, head_summary
+from ..git_ops import GitError, blob_id_at, discover_repo, head_summary
 from ..schema import Document
 from ..suspects import LinkState, LinkStatus
-from ..service import DocumentService, ServiceError
+from ..service import DocumentService, ErrorCode, ServiceError
 from . import branding, icons
 from .controller import RepoController, describe_load_error
 from .dialogs.about_dialog import show_about
@@ -55,6 +56,7 @@ from .panels.outline_pane import OutlinePane
 from .panels.right_pane import RightPane
 from .settings import make_settings
 from .theme import ThemeManager, build_theme_menu
+from . import plain
 
 
 _GEOMETRY_KEY = "document_editor/geometry"
@@ -65,6 +67,7 @@ _INSPECTOR_VISIBLE_KEY = "document_editor/inspector_visible"
 _INSPECTOR_WIDTH_KEY = "document_editor/inspector_width"
 _EXPORT_DIR_KEY = "document_editor/export_dir"
 # Links listed in the pre-export suspect warning before "… and N more".
+# Requirements: MELLON-PDF-SRS-49
 _LINK_WARNING_ROWS = 10
 
 _OUTLINE_DEFAULT_WIDTH = 280
@@ -96,6 +99,7 @@ class _ExportSignals(QObject):
     crashed = Signal(object)  # unexpected exception, re-raised on the GUI thread
 
 
+# Requirements: MELLON-PDF-SRS-7
 class _ExportJob(QRunnable):
     """Render a document to PDF and write the file, off the GUI thread.
 
@@ -121,6 +125,7 @@ class _ExportJob(QRunnable):
         self._target = target
         self._parents = parents
 
+    # Requirements: MELLON-PDF-SRS-2, MELLON-PDF-SRS-65
     def run(self) -> None:
         missing: list[str] = []
         try:
@@ -155,6 +160,9 @@ class DocumentEditorWindow(QMainWindow):
     window_closed = Signal(str)  # emitted with doc_id on close
     read_only_changed = Signal(bool)
 
+    # Requirements: MELLON-EDIT-SRS-116, MELLON-EDIT-SRS-317, MELLON-EDIT-SRS-349,
+    #   MELLON-EDIT-SRS-350, MELLON-GUI-SRS-45, MELLON-GUI-SRS-82, MELLON-GUI-SRS-85,
+    #   MELLON-GUI-SRS-86, MELLON-GUI-SRS-133, MELLON-GUI-SRS-137, MELLON-VER-SRS-5
     def __init__(
         self,
         doc_id: str,
@@ -220,7 +228,8 @@ class DocumentEditorWindow(QMainWindow):
         # --- status bar -------------------------------------------------
         self._status = QStatusBar(self)
         self.setStatusBar(self._status)
-        self._git_cell = QLabel()
+        # Requirements: MELLON-VER-SRS-380 (a branch name is anyone's text)
+        self._git_cell = plain.label()
         self._git_cell.setStyleSheet("padding: 0 6px; color: palette(mid);")
         self._status.addPermanentWidget(self._git_cell)
 
@@ -252,6 +261,11 @@ class DocumentEditorWindow(QMainWindow):
         self.grid_pane.clear_filters_requested.connect(self._clear_all_filters)
         self.grid_pane.filter_edit_requested.connect(self._open_filter_dialog)
         self.grid_pane.table_editor_changed.connect(self._on_table_editor_changed)
+        self.grid_pane.edit_refused.connect(
+            lambda message: self._status.showMessage(message, 8000)
+        )
+        # MELLON-VER-SRS-4: From is the History tab's selected commit, To the
+        # latest commit.
         self.right_pane.history.compare_requested.connect(
             lambda ref: self.open_compare(ref, LATEST)
         )
@@ -264,6 +278,9 @@ class DocumentEditorWindow(QMainWindow):
 
         # --- attach service and select document -------------------------
         self.controller.attach_service(service)
+        # MELLON-GUI-SRS-109: every write this window
+        # makes first checks that nothing it read changed on disk.
+        self.controller.set_write_check(self._check_before_write)
         self.controller.select_document(doc_id)
         # Every write the service makes for this document becomes an undo
         # step here; unhooked on close (and destroy, should close not run).
@@ -307,6 +324,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- close -----------------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-133
     def closeEvent(self, event: QCloseEvent) -> None:
         s = make_settings()
         doc_id = self._doc_id
@@ -326,6 +344,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- disk freshness ---------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-96, MELLON-TRACE-SRS-96
     def event(self, e: QEvent) -> bool:  # type: ignore[override]
         # Re-check on-disk freshness whenever the user comes back to this
         # window — the moment they'd start acting on possibly-stale data.
@@ -338,6 +357,8 @@ class DocumentEditorWindow(QMainWindow):
             self._check_head_moved()
         return super().event(e)
 
+    # Requirements: MELLON-EDIT-SRS-250, MELLON-EDIT-SRS-359, MELLON-GUI-SRS-96, MELLON-GUI-SRS-98,
+    #   MELLON-GUI-SRS-108
     def _check_disk_freshness(self) -> None:
         # A figure saved in place (by draw.io, after "Edit in draw.io") is
         # picked up without the banner; anything else changed means stale.
@@ -346,6 +367,23 @@ class DocumentEditorWindow(QMainWindow):
         if changed_figures:
             self.grid_pane.refresh_figures()
 
+    def _changed_on_disk(self) -> bool:
+        """Check the disk now, as activation does; True (and the Changed on
+        disk banner shown, MELLON-GUI-SRS-109) when a file of the document or
+        a parent document changed since this window read or wrote it."""
+        if not self.grid_pane.is_stale():
+            self._check_disk_freshness()
+        return self.grid_pane.is_stale()
+
+    # Requirements: MELLON-GUI-SRS-109
+    def _check_before_write(self) -> None:
+        """The controller's write check: refuse a write whose files changed
+        on disk since this window read them (MELLON-GUI-SRS-109). The
+        caller reports the refusal; the typed text stays where it is."""
+        if self._changed_on_disk():
+            raise ServiceError(ErrorCode.CONFLICT, STALE_EDIT_MESSAGE)
+
+    # Requirements: MELLON-EDIT-SRS-354, MELLON-TRACE-SRS-96
     def _check_head_moved(self) -> None:
         """Re-read the grid's link states when HEAD moved since they were
         last read. A commit — in this window, another window or a git
@@ -372,6 +410,7 @@ class DocumentEditorWindow(QMainWindow):
         self.right_pane.history.refresh()
         self._refresh_action_states()
 
+    # Requirements: MELLON-EDIT-SRS-353
     def _set_stale(self, on: bool) -> None:
         """Show/hide the "Changed on disk" banner. While it's up, edits are
         refused (no auto-reload) so cached text can't overwrite the change."""
@@ -380,6 +419,8 @@ class DocumentEditorWindow(QMainWindow):
         if on:
             self._clear_undo()  # the files are no longer what the steps left
 
+    # Requirements: MELLON-EDIT-SRS-351, MELLON-GUI-SRS-87, MELLON-GUI-SRS-105,
+    #   MELLON-STORE-SRS-37, MELLON-STORE-SRS-38, MELLON-STORE-SRS-40
     def _reload_from_disk(self) -> None:
         """Drop every cache and re-read this document from disk.
 
@@ -406,7 +447,7 @@ class DocumentEditorWindow(QMainWindow):
             # Still on disk but broken (e.g. a pull left conflict markers):
             # say what and where, not that it is gone.
             self._status.showMessage(f"{self._doc_id} failed to load.", 8000)
-            QMessageBox.warning(
+            plain.warning(
                 self,
                 "Document failed to load",
                 f"{self._doc_id} could not be reloaded:\n\n"
@@ -423,6 +464,10 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- menu ------------------------------------------------------------
 
+    # Requirements: MELLON-EDIT-SRS-277, MELLON-EDIT-SRS-342, MELLON-EDIT-SRS-343,
+    #   MELLON-EDIT-SRS-347, MELLON-GUI-SRS-83, MELLON-GUI-SRS-105, MELLON-GUI-SRS-140,
+    #   MELLON-GUI-SRS-159, MELLON-GUI-SRS-160, MELLON-GUI-SRS-161, MELLON-GUI-SRS-162,
+    #   MELLON-GUI-SRS-163, MELLON-VER-SRS-189
     def _build_menus(self) -> QMenu:
         menu = QMenu(self)
         menu.setMinimumWidth(260)
@@ -430,7 +475,9 @@ class DocumentEditorWindow(QMainWindow):
         # Export action lives on the toolbar too; reuse it here so the
         # shortcut + enabled state stay in sync.
         menu.addAction(self._export_act)
-        # Comparing only reads, so it stays enabled in read-only mode.
+        # MELLON-VER-SRS-2: the menu's Compare… action for this document.
+        # MELLON-VER-SRS-3: comparing only reads, so the action is never
+        # disabled, read-only mode included.
         self._compare_act = QAction("C&ompare…", self)
         self._compare_act.setToolTip(
             "Show what changed in this document between two versions: "
@@ -453,7 +500,9 @@ class DocumentEditorWindow(QMainWindow):
         # when the menu opens rather than on every selection change.
         menu.aboutToShow.connect(self._refresh_discard_action)
         close_act = QAction("&Close", self)
-        close_act.setShortcut(QKeySequence.StandardKey.Close)
+        # MELLON-GUI-SRS-164: Ctrl+W and Ctrl+F4 on every platform (the
+        # standard Close key is only Ctrl+F4 on Windows).
+        close_act.setShortcuts([QKeySequence("Ctrl+W"), QKeySequence("Ctrl+F4")])
         close_act.triggered.connect(self.close)
         # Window-rooted action so the shortcut fires without a menu bar.
         self.addAction(close_act)
@@ -500,7 +549,7 @@ class DocumentEditorWindow(QMainWindow):
         self._read_only_act.setToolTip(
             "Block all edits. Toggle off to allow editing this document."
         )
-        self._read_only_act.toggled.connect(self._set_read_only)
+        self._read_only_act.toggled.connect(self._on_read_only_toggled)
         self.addAction(self._read_only_act)
         menu.addAction(self._read_only_act)
         menu.addSeparator()
@@ -537,6 +586,11 @@ class DocumentEditorWindow(QMainWindow):
             tb.addSeparator()
         self._hamburger_btn = ham
 
+    # Requirements: MELLON-CHECK-SRS-79, MELLON-EDIT-SRS-159, MELLON-GUI-SRS-149,
+    #   MELLON-GUI-SRS-150, MELLON-GUI-SRS-151, MELLON-GUI-SRS-152, MELLON-GUI-SRS-153,
+    #   MELLON-GUI-SRS-154, MELLON-GUI-SRS-155, MELLON-GUI-SRS-156, MELLON-GUI-SRS-157,
+    #   MELLON-GUI-SRS-158, MELLON-GUI-SRS-167, MELLON-PDF-SRS-2, MELLON-PDF-SRS-3,
+    #   MELLON-TRACE-SRS-16, MELLON-TRACE-SRS-177, MELLON-VER-SRS-141, MELLON-VER-SRS-142
     def _build_toolbar(self) -> None:
         tb = QToolBar("Outline", self)
         tb.setMovable(False)
@@ -725,6 +779,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- action-state refresh ------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-89, MELLON-GUI-SRS-90, MELLON-VER-SRS-145, MELLON-VER-SRS-279
     def _refresh_action_states(self, *_args) -> None:
         doc_id = self.controller.current_doc_id()
         obj_id = self.controller.current_obj_id()
@@ -788,6 +843,14 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- read-only toggle ----------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-86
+    def _on_read_only_toggled(self, on: bool) -> None:
+        # MELLON-GUI-SRS-74: the Read-only action saves the pending edits
+        # first; read-only mode itself drops what is left in the fields.
+        if on:
+            self._save_pending_edits()
+        self._set_read_only(on)
+
     def _set_read_only(self, on: bool) -> None:
         on = bool(on)
         if self._read_only == on:
@@ -824,6 +887,7 @@ class DocumentEditorWindow(QMainWindow):
             default_width=_INSPECTOR_DEFAULT_WIDTH,
         )
 
+    # Requirements: MELLON-GUI-SRS-46
     def _set_pane_visible(
         self,
         visible: bool,
@@ -874,6 +938,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- mutation handlers ---------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-74
     def flush_pending_edits(self) -> None:
         """Commit an open grid cell editor and pending Inspector text.
 
@@ -884,27 +949,47 @@ class DocumentEditorWindow(QMainWindow):
         self.grid_pane.commit_open_editor()
         self.inspector.commit_pending()
 
-    def _prepare_edit(self) -> bool:
+    # Requirements: MELLON-GUI-SRS-74, MELLON-GUI-SRS-91, MELLON-GUI-SRS-104, MELLON-GUI-SRS-111,
+    #   MELLON-STORE-SRS-39, MELLON-VER-SRS-143, MELLON-VER-SRS-144, MELLON-VER-SRS-145
+    def _prepare_edit(self, *, check_disk: bool = True) -> bool:
         """Preamble for every mutating action; False means don't run it.
 
         Refused while read-only, and while the "Changed on disk" banner is up
         (pending text is left in its editor rather than written over the
-        external change). Otherwise pending text is committed first.
+        external change). With `check_disk`, the disk is checked first, so a
+        change no activation has noticed yet puts the banner up and refuses
+        too (MELLON-GUI-SRS-109, -111). Otherwise pending text is committed
+        first.
         """
         if self._read_only:
             return False
-        if self.grid_pane.is_stale():
+        stale = self._changed_on_disk() if check_disk else self.grid_pane.is_stale()
+        if stale:
             self._status.showMessage(STALE_EDIT_MESSAGE, 6000)
             return False
         self.flush_pending_edits()
-        return True
+        # The flush's own write check may have found a change and put the
+        # banner up; the action is refused then too.
+        return not self.grid_pane.is_stale()
+
+    def _save_pending_edits(self) -> None:
+        """MELLON-GUI-SRS-74: save pending edits before an action that
+        doesn't edit (Trace, Validate, Read-only). Nothing is pending while
+        read-only; under the Changed on disk banner the text stays in its
+        field, as `_prepare_edit` leaves it."""
+        if not self._read_only and not self.grid_pane.is_stale():
+            self.flush_pending_edits()
 
     # --- undo / redo ----------------------------------------------------
 
+    # Requirements: MELLON-EDIT-SRS-341, MELLON-EDIT-SRS-360
     def _on_files_changed(self, doc_id: str, label: str, changes: Journal) -> None:
         """Service change listener: an edit to this document is an undo step."""
         if doc_id != self._doc_id:
             return
+        # An edit of this document through the shared service is this
+        # window's own, not a change on disk (MELLON-GUI-SRS-109).
+        self.controller.note_written(changes.paths)
         self._undo_steps.append((label, changes))
         self._redo_steps.clear()
         self._refresh_undo_actions()
@@ -914,6 +999,7 @@ class DocumentEditorWindow(QMainWindow):
         self._redo_steps.clear()
         self._refresh_undo_actions()
 
+    # Requirements: MELLON-EDIT-SRS-344, MELLON-EDIT-SRS-361, MELLON-STORE-SRS-39
     def _refresh_undo_actions(self) -> None:
         usable = not self._read_only and not self.grid_pane.is_stale()
         for act, steps, verb in (
@@ -923,11 +1009,16 @@ class DocumentEditorWindow(QMainWindow):
             act.setEnabled(usable and bool(steps))
             act.setText(f"&{verb} {steps[-1][0]}" if steps else f"&{verb}")
 
+    # Requirements: MELLON-EDIT-SRS-342, MELLON-EDIT-SRS-343, MELLON-EDIT-SRS-345,
+    #   MELLON-EDIT-SRS-348, MELLON-EDIT-SRS-358
     def _replay_step(self, *, undo: bool) -> None:
         """Undo the newest step (or redo the newest undone one): the files it
         changed go back to their bytes before (after) it. Refused, and the
         history cleared, when a file changed since."""
-        if not self._prepare_edit():
+        # Undo and Redo aren't edits (docs/definitions.md): the replay checks
+        # the step's own files and names the one that changed
+        # (MELLON-EDIT-SRS-356 to -358).
+        if not self._prepare_edit(check_disk=False):
             return
         # The flush may have written pending text: that is the newest step
         # now (and a redo has nothing left to redo).
@@ -946,7 +1037,7 @@ class DocumentEditorWindow(QMainWindow):
         except ServiceError as e:
             self._clear_undo()
             self._status.showMessage(f"Can't {verb} {label}.", 8000)
-            QMessageBox.warning(
+            plain.warning(
                 self,
                 f"Can't {verb}",
                 f"{e}\n\nThe undo history of this window is cleared.",
@@ -966,6 +1057,7 @@ class DocumentEditorWindow(QMainWindow):
             f"{'Undid' if undo else 'Redid'} {label}.", 4000
         )
 
+    # Requirements: MELLON-EDIT-SRS-113, MELLON-STORE-SRS-174
     def _new_sibling(self) -> None:
         if not self._prepare_edit():
             return
@@ -978,10 +1070,9 @@ class DocumentEditorWindow(QMainWindow):
         )
         svc = self.controller.require_service()
         try:
-            result = svc.create_object(doc_id, parent_id=parent_id)
+            # MELLON-STORE-SRS-174: one write, so a failure leaves nothing.
+            result = svc.create_object(doc_id, parent_id=parent_id, after=sel)
             new_id = result.value
-            if sel is not None:
-                svc.move_object(doc_id, new_id, after=sel)
         except ServiceError as e:
             self._status.showMessage(f"New sibling failed: {e}", 6000)
             return
@@ -989,6 +1080,7 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.select_object(doc_id, new_id)
         self._status.showMessage(f"Created {new_id}", 3000)
 
+    # Requirements: MELLON-EDIT-SRS-114, MELLON-EDIT-SRS-115
     def _new_child(self) -> None:
         if not self._prepare_edit():
             return
@@ -1026,6 +1118,7 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.select_object(doc_id, new_id)
         self._status.showMessage(f"Created {new_id}", 3000)
 
+    # Requirements: MELLON-EDIT-SRS-180
     def _indent(self) -> None:
         if not self._prepare_edit():
             return
@@ -1047,6 +1140,7 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.reload_document(doc_id)
         self.controller.select_object(doc_id, sel)
 
+    # Requirements: MELLON-EDIT-SRS-181
     def _outdent(self) -> None:
         if not self._prepare_edit():
             return
@@ -1076,6 +1170,7 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.reload_document(doc_id)
         self.controller.select_object(doc_id, sel)
 
+    # Requirements: MELLON-EDIT-SRS-178
     def _move_up(self) -> None:
         if not self._prepare_edit():
             return
@@ -1094,6 +1189,7 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.reload_document(doc_id)
         self.controller.select_object(doc_id, sel)
 
+    # Requirements: MELLON-EDIT-SRS-179
     def _move_down(self) -> None:
         if not self._prepare_edit():
             return
@@ -1112,10 +1208,11 @@ class DocumentEditorWindow(QMainWindow):
         self.controller.reload_document(doc_id)
         self.controller.select_object(doc_id, sel)
 
+    # Requirements: MELLON-EDIT-SRS-160
     def _confirm_delete(self, obj_id: str) -> bool:
         # Always asked, though Ctrl+Z brings the object back: a delete can
         # also strip links in other documents.
-        box = QMessageBox(self)
+        box = plain.make_plain(QMessageBox(self))
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Delete object")
         box.setText(f"Delete {obj_id}?")
@@ -1125,6 +1222,8 @@ class DocumentEditorWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         return box.exec() == QMessageBox.StandardButton.Ok
 
+    # Requirements: MELLON-EDIT-SRS-159, MELLON-EDIT-SRS-160, MELLON-EDIT-SRS-162,
+    #   MELLON-EDIT-SRS-164
     def _delete_selected(self) -> None:
         if not self._prepare_edit():
             return
@@ -1135,7 +1234,7 @@ class DocumentEditorWindow(QMainWindow):
         svc = self.controller.require_service()
 
         if self.controller.outline_has_children(doc_id, sel):
-            QMessageBox.warning(
+            plain.warning(
                 self,
                 "Cannot delete object",
                 f"'{sel}' has sub-objects in the outline.\n\n"
@@ -1164,7 +1263,7 @@ class DocumentEditorWindow(QMainWindow):
             f"Delete {sel}? This will also remove {len(report.incoming)} "
             f"incoming link(s) from {sources}."
         )
-        choice = QMessageBox.question(
+        choice = plain.question(
             self,
             "Delete object",
             msg,
@@ -1187,6 +1286,7 @@ class DocumentEditorWindow(QMainWindow):
             5000,
         )
 
+    # Requirements: MELLON-TRACE-SRS-16
     def _add_link(self) -> None:
         if not self._prepare_edit():
             return
@@ -1215,7 +1315,9 @@ class DocumentEditorWindow(QMainWindow):
             f"Linked {sel} --[{link_type}]--> {target_doc}/{target_id}", 4000
         )
 
+    # Requirements: MELLON-TRACE-SRS-177
     def _show_trace(self) -> None:
+        self._save_pending_edits()  # MELLON-GUI-SRS-74
         doc_id = self.controller.current_doc_id()
         sel = self.controller.current_obj_id()
         if doc_id is None or sel is None:
@@ -1225,6 +1327,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- compare ----------------------------------------------------------
 
+    # Requirements: MELLON-VER-SRS-2
     def open_compare(
         self, from_ref: str | None = None, to_ref: str | None = None
     ) -> CompareDialog:
@@ -1233,8 +1336,13 @@ class DocumentEditorWindow(QMainWindow):
         document's default versions; with refs, it compares those."""
         dlg = self._compare_dialog
         if dlg is None:
+            # MELLON-VER-SRS-5: a child of this window, so it is closed and
+            # deleted with the window.
             dlg = CompareDialog(self.controller, self._doc_id, self)
             dlg.destroyed.connect(self._forget_compare_dialog)
+            dlg.save_pending_edits.connect(
+                self._save_pending_edits_for_compare, Qt.ConnectionType.DirectConnection
+            )
             self._compare_dialog = dlg
             dlg.start(from_ref, to_ref)
         elif from_ref is not None or to_ref is not None:
@@ -1246,6 +1354,36 @@ class DocumentEditorWindow(QMainWindow):
 
     def _forget_compare_dialog(self, *_args) -> None:
         self._compare_dialog = None
+
+    def _save_pending_edits_for_compare(self) -> None:
+        # MELLON-VER-SRS-73: save the pending edits before comparing with the
+        # working copy. Each writes only what it writes on focus-out
+        # (MELLON-VER-SRS-56).
+        if self._read_only:
+            return
+        failed: list[str] = []
+
+        def on_failed(_doc_id: str, _obj_id: str, field: str, _message: str) -> None:
+            failed.append(field)
+
+        self.controller.edit_failed.connect(on_failed)
+        try:
+            if not self.grid_pane.is_stale():
+                self.flush_pending_edits()
+            else:
+                # Under the "Changed on disk" banner the grid's save would be
+                # refused and close its cell editor, dropping the typed text
+                # (as in `_prepare_edit`), so it stays in its editor. The
+                # Inspector refuses too, keeping its text.
+                table = self.grid_pane.table
+                if table.state() == QAbstractItemView.State.EditingState:
+                    failed.append("cell")
+                self.inspector.commit_pending()
+        finally:
+            self.controller.edit_failed.disconnect(on_failed)
+        # MELLON-VER-SRS-88: the dialog says the edits aren't compared.
+        if failed and self._compare_dialog is not None:
+            self._compare_dialog.pending_edits_not_saved()
 
     # --- figures --------------------------------------------------------
 
@@ -1285,6 +1423,7 @@ class DocumentEditorWindow(QMainWindow):
 
     # --- suspect review -------------------------------------------------
 
+    # Requirements: MELLON-TRACE-SRS-152, MELLON-TRACE-SRS-154
     def _ack_selected(self) -> None:
         if not self._prepare_edit():
             return
@@ -1314,7 +1453,7 @@ class DocumentEditorWindow(QMainWindow):
 
     def _on_repo_load_failed(self, root: str, message: str) -> None:
         self._status.showMessage(f"Failed to open {root}")
-        QMessageBox.warning(self, "Could not open repository", message)
+        plain.warning(self, "Could not open repository", message)
 
     def _on_document_selected(self, doc_id: str) -> None:
         doc = self.controller.document(doc_id)
@@ -1361,6 +1500,8 @@ class DocumentEditorWindow(QMainWindow):
         self._figure_menu = menu
         return button
 
+    # Requirements: MELLON-EDIT-SRS-230, MELLON-EDIT-SRS-238, MELLON-EDIT-SRS-245,
+    #   MELLON-EDIT-SRS-255
     def _populate_figure_menu(self) -> None:
         self._figure_menu.clear()
         doc_id = self.controller.current_doc_id()
@@ -1442,6 +1583,9 @@ class DocumentEditorWindow(QMainWindow):
         obj = self.controller.document(doc_id).objects.get(obj_id)
         return doc_id, obj_id, obj
 
+    # Requirements: MELLON-EDIT-SRS-200, MELLON-EDIT-SRS-201, MELLON-EDIT-SRS-213,
+    #   MELLON-EDIT-SRS-215, MELLON-EDIT-SRS-216, MELLON-EDIT-SRS-218, MELLON-EDIT-SRS-221,
+    #   MELLON-EDIT-SRS-224, MELLON-EDIT-SRS-226, MELLON-EDIT-SRS-227
     def _populate_table_menu(self) -> None:
         self._table_menu.clear()
         doc_id, obj_id, obj = self._selected_object()
@@ -1560,6 +1704,7 @@ class DocumentEditorWindow(QMainWindow):
         self._views_menu = menu
         return button
 
+    # Requirements: MELLON-EDIT-SRS-325, MELLON-EDIT-SRS-329, MELLON-EDIT-SRS-331
     def _populate_views_menu(self) -> None:
         self._views_menu.clear()
         try:
@@ -1594,10 +1739,12 @@ class DocumentEditorWindow(QMainWindow):
         )
         self._views_menu.addAction(manage_act)
 
+    # Requirements: MELLON-EDIT-SRS-325
     def _apply_view(self, slug: str, visible: tuple[str, ...]) -> None:
         self.grid_pane.apply_view(slug, visible)
         self._status.showMessage(f"Applied view {slug!r}", 3000)
 
+    # Requirements: MELLON-EDIT-SRS-329
     def _new_view(self) -> None:
         if self._read_only:
             return
@@ -1622,7 +1769,7 @@ class DocumentEditorWindow(QMainWindow):
                 self._doc_id, dlg.view_name(), tuple(dlg.visible_attrs())
             )
         except (ServiceError, ValueError) as exc:
-            QMessageBox.warning(self, "Create view failed", str(exc))
+            plain.warning(self, "Create view failed", str(exc))
             return
         # Seed the new bucket with the current header layout, then activate
         # the view (which restores those widths after applying visibility).
@@ -1655,6 +1802,7 @@ class DocumentEditorWindow(QMainWindow):
         self._filters_menu = menu
         return button
 
+    # Requirements: MELLON-EDIT-SRS-313
     def _populate_filters_menu(self) -> None:
         self._filters_menu.clear()
         try:
@@ -1710,6 +1858,7 @@ class DocumentEditorWindow(QMainWindow):
         dlg = ManageFiltersDialog(self.controller, self._doc_id, self)
         dlg.exec()
 
+    # Requirements: MELLON-EDIT-SRS-313
     def _apply_filter_by_slug(self, slug: str) -> None:
         try:
             doc = self.controller.document(self._doc_id)
@@ -1799,6 +1948,7 @@ class DocumentEditorWindow(QMainWindow):
         # mirrors filt.slug into QSettings (or clears the entry when slug=="").
         self.grid_pane.apply_filter(filt)
 
+    # Requirements: MELLON-EDIT-SRS-277
     def _dialog_save(self, filt, seed):
         """Persist the filter; return the on-disk Filter, or None on failure.
 
@@ -1807,7 +1957,7 @@ class DocumentEditorWindow(QMainWindow):
         a fresh one.
         """
         if self._read_only:
-            QMessageBox.warning(
+            plain.warning(
                 self, "Read-only", "Read-only mode — filters can't be saved."
             )
             return None
@@ -1830,7 +1980,7 @@ class DocumentEditorWindow(QMainWindow):
                     filt.keep_ancestors, filt.rules,
                 )
         except (ServiceError, ValueError) as exc:
-            QMessageBox.warning(self, "Save filter failed", str(exc))
+            plain.warning(self, "Save filter failed", str(exc))
             return None
 
         self._status.showMessage(f"Saved filter {filt.name!r}", 3000)
@@ -1864,6 +2014,7 @@ class DocumentEditorWindow(QMainWindow):
             # → _on_active_filter_changed clears the QSettings entry.
             self.grid_pane.clear_active_filter()
 
+    # Requirements: MELLON-EDIT-SRS-317
     def _restore_active_filter(self, doc_id: str) -> None:
         # Re-apply whatever filter the user had active for this doc last time.
         slug = self._read_active_filter(doc_id)
@@ -1887,6 +2038,7 @@ class DocumentEditorWindow(QMainWindow):
         s = _settings.make_settings()
         return str(s.value(f"{self._ACTIVE_FILTER_PREFIX}/{doc_id}", "") or "")
 
+    # Requirements: MELLON-EDIT-SRS-318
     def _persist_active_filter(self, doc_id: str, slug: str) -> None:
         from . import settings as _settings
         s = _settings.make_settings()
@@ -1932,6 +2084,9 @@ class DocumentEditorWindow(QMainWindow):
         doc_name = doc.metadata.title or self._doc_id
         self.setWindowTitle(f"{doc_name} — Document Explorer — Mellon")
 
+    # Requirements: MELLON-GUI-SRS-88, MELLON-VER-SRS-126, MELLON-VER-SRS-135, MELLON-VER-SRS-141,
+    #   MELLON-VER-SRS-143, MELLON-VER-SRS-144, MELLON-VER-SRS-153, MELLON-VER-SRS-164,
+    #   MELLON-VER-SRS-167, MELLON-VER-SRS-292
     def _commit_current_doc(self) -> None:
         if not self._prepare_edit():
             return
@@ -1948,7 +2103,7 @@ class DocumentEditorWindow(QMainWindow):
             shown = "\n".join(str(err) for err in errors[:10])
             if len(errors) > 10:
                 shown += f"\n… and {len(errors) - 10} more"
-            QMessageBox.critical(
+            plain.critical(
                 self,
                 "Cannot commit — validation failed",
                 f"{doc_id} has {len(errors)} validation error(s). "
@@ -1975,6 +2130,11 @@ class DocumentEditorWindow(QMainWindow):
         if not message:
             self._status.showMessage("Empty commit message — aborted.", 4000)
             return
+        # MELLON-GUI-SRS-111: checked again at the moment of commit, so a
+        # change made while the dialog was open stops it too.
+        if self._changed_on_disk():
+            self._status.showMessage(f"Commit refused. {STALE_EDIT_MESSAGE}", 8000)
+            return
         svc = self.controller.require_service()
         meta_updates = (
             ("author", dlg.author(), preview.current_author),
@@ -1990,17 +2150,33 @@ class DocumentEditorWindow(QMainWindow):
         undo_mark = len(self._undo_steps)
 
         def restore_manifest() -> None:
-            # Only while nothing was committed: once HEAD moved, the commit
-            # may hold the manifest as it is now, and putting the old bytes
-            # back would revert it with the next commit.
-            if self._head_id() != head_before:
+            try:
+                now = manifest.read_bytes()
+            except OSError:
+                now = None
+            if now == manifest_before:
                 return
-            if manifest.read_bytes() != manifest_before:
-                manifest.write_bytes(manifest_before)
-                # The metadata writes are undone by hand: drop their steps.
-                del self._undo_steps[undo_mark:]
-                self._refresh_undo_actions()
-                self.controller.reload_document(doc_id)
+            # Once HEAD moved, a commit may hold the manifest as it is now,
+            # and putting the old bytes back would revert it with the next
+            # commit. MELLON-VER-SRS-168: a commit another git program made
+            # while Mellon recorded doesn't hold it, so the edit goes back.
+            if self._head_id() != head_before and self._head_holds(manifest, now):
+                return
+            # MELLON-STORE-SRS-167 (CF-S34): put back with the editor's atomic
+            # write, so a failure leaves the manifest whole; say so if it fails.
+            if Journal(before={manifest: manifest_before}).restore():
+                plain.warning(
+                    self,
+                    "Manifest not put back",
+                    f"{manifest.name} could not be put back as it was before "
+                    "the commit, so it keeps the author and date written for "
+                    f"the commit.\n\n{manifest}",
+                )
+                return
+            # The metadata writes are undone by hand: drop their steps.
+            del self._undo_steps[undo_mark:]
+            self._refresh_undo_actions()
+            self.controller.reload_document(doc_id)
 
         for field, new_val, current in meta_updates:
             if new_val == current:
@@ -2031,7 +2207,7 @@ class DocumentEditorWindow(QMainWindow):
             self._status.showMessage(f"Commit failed: {e}", 8000)
             # In full: e.g. a missing git identity comes with the `git
             # config` commands to run, too long for the status bar.
-            QMessageBox.critical(self, "Commit failed", str(e))
+            plain.critical(self, "Commit failed", str(e))
             return
         except Exception:
             # Not every git failure is a ServiceError (another client holding
@@ -2063,13 +2239,14 @@ class DocumentEditorWindow(QMainWindow):
             )
         self._set_read_only(True)
 
+    # Requirements: MELLON-GUI-SRS-88, MELLON-VER-SRS-153, MELLON-VER-SRS-280
     def _tag_current_commit(self, doc_id: str, name: str, message: str) -> None:
         """The commit dialog's Tag with nothing to commit: tag HEAD."""
         try:
             self.controller.tag_head(doc_id, name, message)
         except ServiceError as e:
             self._status.showMessage(f"Tag failed: {e}", 8000)
-            QMessageBox.critical(self, "Tag failed", str(e))
+            plain.critical(self, "Tag failed", str(e))
             return
         self._status.showMessage(f"Tagged the current commit {name}.", 6000)
         self._set_read_only(True)
@@ -2082,6 +2259,21 @@ class DocumentEditorWindow(QMainWindow):
         except Exception:  # noqa: BLE001 — no repo, or HEAD unreadable
             return None
 
+    def _head_holds(self, path: Path, data: bytes | None) -> bool:
+        """True when HEAD holds the file `path` as `data`: the same bytes,
+        or git status finds the file unchanged (after git's filters)."""
+        if data is None:
+            return False
+        try:
+            repo, root = discover_repo(path.parent)
+            rel = path.resolve().relative_to(root).as_posix()
+            if blob_id_at(repo, rel, "HEAD") == pygit2.hash(data):
+                return True
+            return repo.status_file(rel) == pygit2.GIT_STATUS_CURRENT
+        except Exception:  # noqa: BLE001 — no repo, HEAD unreadable
+            return False
+
+    # Requirements: MELLON-VER-SRS-202, MELLON-VER-SRS-203, MELLON-VER-SRS-204
     def _refresh_discard_action(self) -> None:
         """Enable "Discard uncommitted changes…" for a writable document that
         has uncommitted changes and a last commit to go back to."""
@@ -2095,6 +2287,8 @@ class DocumentEditorWindow(QMainWindow):
                 enabled = False
         self._discard_act.setEnabled(enabled)
 
+    # Requirements: MELLON-EDIT-SRS-352, MELLON-VER-SRS-195, MELLON-VER-SRS-196,
+    #   MELLON-VER-SRS-202, MELLON-VER-SRS-211
     def _discard_document_changes(self) -> None:
         """Put this document's folder back to its last commit, after asking.
 
@@ -2104,6 +2298,11 @@ class DocumentEditorWindow(QMainWindow):
         """
         if self._read_only:
             return
+        # MELLON-GUI-SRS-74: pending text is written before the question, so
+        # a cancelled discard keeps it, and a discard throws it away with the
+        # rest (left pending, the reload's own flush would write it back over
+        # the restored files).
+        self._save_pending_edits()
         doc_id = self._doc_id
         svc = self.controller.require_service()
         if not svc.has_uncommitted_changes(doc_id):
@@ -2117,7 +2316,7 @@ class DocumentEditorWindow(QMainWindow):
                 6000,
             )
             return
-        choice = QMessageBox.question(
+        choice = plain.question(
             self,
             "Discard uncommitted changes",
             f"All edits since the last commit to {doc_id} will be lost, "
@@ -2134,10 +2333,6 @@ class DocumentEditorWindow(QMainWindow):
         if choice != QMessageBox.StandardButton.Discard:
             self._status.showMessage("Discard cancelled.", 3000)
             return
-        # Write pending typed text first, so it is discarded with the rest:
-        # left pending, the reload's own flush would write it back over the
-        # restored files.
-        self.flush_pending_edits()
         error: ServiceError | None = None
         try:
             restored = svc.discard_document_changes(doc_id)
@@ -2147,7 +2342,7 @@ class DocumentEditorWindow(QMainWindow):
         self._reload_from_disk()
         if error is not None:
             self._status.showMessage(f"Discard failed: {error}", 8000)
-            QMessageBox.critical(self, "Discard failed", str(error))
+            plain.critical(self, "Discard failed", str(error))
             return
         self._status.showMessage(
             f"Discarded uncommitted changes to {doc_id} "
@@ -2168,6 +2363,7 @@ class DocumentEditorWindow(QMainWindow):
             return []
         return [s for s in scan[doc_id] if s.state is not LinkState.OK]
 
+    # Requirements: MELLON-PDF-SRS-45, MELLON-PDF-SRS-49, MELLON-PDF-SRS-52
     def _ask_export_despite_links(
         self, doc_id: str, problems: list[LinkStatus]
     ) -> bool:
@@ -2181,7 +2377,7 @@ class DocumentEditorWindow(QMainWindow):
         ]
         if len(problems) > _LINK_WARNING_ROWS:
             shown.append(f"… and {len(problems) - _LINK_WARNING_ROWS} more")
-        box = QMessageBox(self)
+        box = plain.make_plain(QMessageBox(self))
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Suspect links")
         box.setText(
@@ -2195,6 +2391,8 @@ class DocumentEditorWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is export
 
+    # Requirements: MELLON-PDF-SRS-7, MELLON-PDF-SRS-10, MELLON-PDF-SRS-22, MELLON-PDF-SRS-37,
+    #   MELLON-PDF-SRS-45, MELLON-PDF-SRS-84
     def _export_current_doc(self) -> None:
         if self.is_exporting():
             self._status.showMessage("An export is already running.", 4000)
@@ -2266,6 +2464,7 @@ class DocumentEditorWindow(QMainWindow):
         assert ctx is not None
         return ctx
 
+    # Requirements: MELLON-PDF-SRS-58, MELLON-PDF-SRS-59
     def _on_export_finished(self, size: int, missing: list) -> None:
         doc_id, target = self._end_export()
         make_settings().setValue(
@@ -2275,7 +2474,7 @@ class DocumentEditorWindow(QMainWindow):
             f"Exported {doc_id} → {target} ({size} bytes).", 6000
         )
         if missing:
-            if find_drawio() is None:
+            if find_drawio(self.controller.root) is None:
                 why = (
                     "PDF export draws figures with draw.io desktop, which Mellon "
                     f"couldn't find. Install it from {DOWNLOAD_URL} (or set "
@@ -2283,7 +2482,7 @@ class DocumentEditorWindow(QMainWindow):
                 )
             else:
                 why = "draw.io couldn't render them; an empty figure is one reason."
-            QMessageBox.information(
+            plain.information(
                 self,
                 "Figures not in the PDF",
                 f"Exported {doc_id} to {target}.\n\n"
@@ -2291,42 +2490,79 @@ class DocumentEditorWindow(QMainWindow):
                 "marks each):\n\n" + ", ".join(missing) + f"\n\n{why}",
             )
 
+    # Requirements: MELLON-PDF-SRS-65
     def _on_export_failed(self, message: str) -> None:
         self._end_export()
         self._status.showMessage("Export failed.", 6000)
-        QMessageBox.critical(self, "Export failed", message)
+        plain.critical(self, "Export failed", message)
 
+    # Requirements: MELLON-GUI-SRS-20
     def _on_export_crashed(self, error: object) -> None:
         self._end_export()
         self._status.showMessage("Export failed.", 6000)
         # Unexpected: leave it to the excepthook (log file + dialog).
         raise error  # type: ignore[misc]
 
+    # Requirements: MELLON-CHECK-SRS-2, MELLON-CHECK-SRS-9, MELLON-CHECK-SRS-79,
+    #   MELLON-GUI-SRS-122
     def _validate_current_doc(self) -> None:
+        self._save_pending_edits()  # MELLON-GUI-SRS-74
         doc_id = self.controller.current_doc_id()
         if doc_id is None:
             self._status.showMessage("No document selected.", 4000)
             return
         try:
-            errors = self.controller.require_service().validate_document(doc_id)
+            # MELLON-CHECK-SRS-2: read the working copy, so a file a pull or
+            # another program broke since the window read it is reported as
+            # the load error it now is, not validated from the old copy.
+            errors = self.controller.require_service().validate_document(
+                doc_id, from_disk=True
+            )
         except ServiceError as e:
+            if e.code is ErrorCode.LOAD:
+                self._status.showMessage(f"{doc_id} failed to load.", 8000)
+                plain.warning(
+                    self,
+                    "Document failed to load",
+                    f"{doc_id} can't be validated, because it fails to load:\n\n"
+                    f"{e.message}\n\n"
+                    "Fix the file (for a merge conflict, use Resolve merge… in "
+                    "the Project Explorer, or your git client), then press F5.",
+                )
+                return
             self._status.showMessage(f"Validation unavailable: {e}", 6000)
             return
         if not errors:
             self._status.showMessage(f"{doc_id}: validation passed.", 4000)
             return
-        shown = "\n".join(str(err) for err in errors[:10])
-        if len(errors) > 10:
-            shown += f"\n… and {len(errors) - 10} more"
-        QMessageBox.warning(
-            self,
-            "Validation failed",
-            f"{doc_id} has {len(errors)} validation error(s).\n\n{shown}",
-        )
+        self._show_validation_errors(doc_id, [str(err) for err in errors])
         self._status.showMessage(
             f"{doc_id}: {len(errors)} validation error(s).", 6000
         )
 
+    # Requirements: MELLON-CHECK-SRS-79, MELLON-GUI-SRS-122
+    def _show_validation_errors(self, doc_id: str, lines: list[str]) -> None:
+        """Each validation error, one per line, in a scrollable list."""
+        from PySide6.QtWidgets import QDialogButtonBox, QPlainTextEdit, QVBoxLayout
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Validation failed")
+        layout = QVBoxLayout(dlg)
+        # MELLON-GUI-SRS-122: repository text is shown as written.
+        layout.addWidget(plain.label(f"{doc_id} has {len(lines)} validation error(s).", dlg))
+        text = QPlainTextEdit(dlg)
+        text.setReadOnly(True)
+        text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        text.setPlainText("\n".join(lines))
+        text.setMinimumSize(640, 240)
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok, dlg)
+        buttons.accepted.connect(dlg.accept)
+        layout.addWidget(buttons)
+        dlg.exec()
+
+    # Requirements: MELLON-GUI-SRS-115, MELLON-GUI-SRS-117, MELLON-GUI-SRS-118, MELLON-VER-SRS-183,
+    #   MELLON-VER-SRS-376, MELLON-VER-SRS-377
     def _refresh_git_cell(self) -> None:
         root = self.controller.root
         self._git_head = None

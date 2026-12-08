@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-50">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_folders.py::test_a_document_that_fails_to_load_is_listed_in_its_folder
-tests/test_gui_folders.py::test_list_notices_a_document_moved_into_another_folder</attr>
-  <description>Break a document in a grouping folder, and move another into a different folder outside Mellon; the broken one is listed in its folder, and the list follows the move.</description>
-</object>

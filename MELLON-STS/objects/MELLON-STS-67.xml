@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-67">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_hover_and_focus_highlight_the_traces
-tests/test_docmap.py::test_lineage_follows_lines_both_ways
-tests/test_docmap.py::test_lineage_lines_leave_out_side_branches</attr>
-  <description>Hover a box, then give a box keyboard focus; every document it traces up to or that traces down to it, and the lines between them, stay highlighted, and all other boxes and lines are dimmed.</description>
-</object>

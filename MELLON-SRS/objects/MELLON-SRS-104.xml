@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-104">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Interface</attr>
-  <attr name="verification-method">Test</attr>
-  <description>The MCP server's create_document tool shall accept the folder to create the document in.</description>
-</object>

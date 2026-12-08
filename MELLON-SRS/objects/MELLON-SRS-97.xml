@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-97">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Functional</attr>
-  <attr name="verification-method">Test</attr>
-  <description>A document that fails to load shall be listed under the folder that holds it.</description>
-</object>

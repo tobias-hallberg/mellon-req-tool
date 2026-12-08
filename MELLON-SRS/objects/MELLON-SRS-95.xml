@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-95">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Usability</attr>
-  <attr name="verification-method">Test</attr>
-  <description>The user shall be able to collapse and expand each grouping folder. All folders shall be expanded when a repository is opened.</description>
-</object>

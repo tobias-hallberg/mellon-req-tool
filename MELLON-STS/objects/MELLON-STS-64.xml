@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-64">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_line_labels_show_types_coverage_and_suspects
-tests/test_gui_document_map.py::test_coverage_control_keeps_suspect_counts
-tests/test_docmap.py::test_suspect_counts_come_from_the_scans</attr>
-  <description>Revise objects that another document links to and commit; those lines are dashed in the suspect colour and labelled with the number of suspect links, the linking document's box shows its suspect count, and turning Coverage off hides the coverage labels but keeps the suspect counts.</description>
-</object>

@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-44">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_suspects.py::test_moving_a_document_makes_links_to_it_suspect_once
-tests/test_repo.py::test_find_document_and_doc_folders_reach_any_depth</attr>
-  <description>Move a linked-to document into a grouping folder in a commit of its own; it keeps its id, its links still point at it, and they read as suspect once.</description>
-</object>

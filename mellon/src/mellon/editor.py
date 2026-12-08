@@ -20,7 +20,6 @@ import shutil
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import date as _date
 from pathlib import Path
 from typing import Optional, TypeVar
 
@@ -34,21 +33,35 @@ from .filter import (
 )
 from .git_ops import GitError, _replace_file, discover_repo
 from .link_index import current_hashes
-from .loader import LoaderError, load_document
+from .loader import (
+    DOCUMENT_SUBFOLDERS,
+    LoaderError,
+    entry_problem,
+    has_manifest,
+    load_document,
+    read_text,
+)
 from .repo import DocLoadError, doc_folder_names, find_document, load_sibling_docs
 from .schema import (
+    NEXT_OBJECT_NUMBER_ATTR,
     TABLE_ALIGNMENTS,
     Document,
     FilterRule,
     Table,
+    is_object_id,
+    object_number,
     table_geometry_errors,
+    whole_number,
 )
+from .suspects import link_target_folder, target_exists
+from .validator import is_date
 
 
 class EditorError(Exception):
     """Raised when an editor operation can't proceed (bad inputs, conflicts)."""
 
 
+# Requirements: MELLON-STORE-SRS-189
 _XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n'
 
 
@@ -56,8 +69,10 @@ _XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n'
 # engine, coverage, and export). Information and Note are the default
 # non-structural types. Documents that contain requirements add "Requirement"
 # to their own type schema along with a RequirementType attribute.
+# Requirements: MELLON-EDIT-SRS-25
 DEFAULT_TYPE_OPTIONS = ("Heading", "Information", "Note")
 
+# Requirements: MELLON-EDIT-SRS-25
 DEFAULT_ATTR_SCHEMA: list[dict] = [
     {"name": "type", "kind": "enum", "required": True, "options": list(DEFAULT_TYPE_OPTIONS)},
     {"name": "rationale", "kind": "text", "required": False},
@@ -65,6 +80,7 @@ DEFAULT_ATTR_SCHEMA: list[dict] = [
 
 
 # Default rule set: Heading objects carry no body content.
+# Requirements: MELLON-EDIT-SRS-26
 DEFAULT_RULES: list[dict] = [
     {"when": {"type": "Heading"},
      "then": [("rationale", "forbidden")]},
@@ -75,6 +91,8 @@ _REPLACE_ATTEMPTS = 5
 _REPLACE_RETRY_DELAY = 0.05  # seconds
 
 
+# Requirements: MELLON-EDIT-SRS-4, MELLON-STORE-SRS-167, MELLON-STORE-SRS-171,
+#   MELLON-STORE-SRS-187, MELLON-STORE-SRS-188, MELLON-STORE-SRS-192, MELLON-STORE-SRS-208
 def _write_tree(tree: etree._ElementTree, path: Path) -> None:
     """Serialize an lxml tree with a canonical header and trailing newline.
 
@@ -156,6 +174,7 @@ class Journal:
         files that couldn't be restored."""
         return _put_files(reversed(list(self.before.items())))
 
+    # Requirements: MELLON-EDIT-SRS-345
     def revert(self) -> None:
         """Undo a sealed journal: back to the before state.
 
@@ -170,18 +189,27 @@ class Journal:
         guard as `revert`."""
         self._switch(self.before, self.after, "redo")
 
+    # Requirements: MELLON-EDIT-SRS-345, MELLON-EDIT-SRS-356
     def _switch(
         self,
         expect: dict[Path, bytes | None],
         target: dict[Path, bytes | None],
         what: str,
     ) -> None:
-        changed = [p for p, b in expect.items() if _read_or_none(p) != b]
+        disk = {p: _read_or_none(p) for p in expect}
+        # A manifest whose only difference is a next object number that a
+        # later undo kept higher (below) is still the state this step left.
+        changed = [p for p, b in expect.items() if not _same_or_higher_number(disk[p], b)]
         if changed:
             names = ", ".join(p.name for p in changed[:5])
             raise EditorError(
                 f"can't {what}: changed on disk since ({names})"
             )
+        # MELLON-EDIT-SRS-346: a manifest goes back with the higher of its
+        # next object number now and the one it had, or the next new object
+        # would take an ID already given out. The kept bytes become this
+        # side's state, so the next undo or redo finds what it wrote.
+        target.update(_keep_next_numbers(disk, target))
         failed = _put_files(target.items())
         if failed:
             names = ", ".join(p.name for p in failed[:5])
@@ -192,6 +220,66 @@ def _read_or_none(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
     except FileNotFoundError:
+        return None
+
+
+# Requirements: MELLON-EDIT-SRS-346
+def _keep_next_numbers(
+    now: dict[Path, bytes | None], target: dict[Path, bytes | None]
+) -> dict[Path, bytes]:
+    """The manifests in `target` rewritten to keep the higher next object
+    number of their bytes in `now` (on disk) and in `target`."""
+    kept: dict[Path, bytes] = {}
+    for path, data in target.items():
+        if data is None or path.name != f"{path.parent.name}.xml":
+            continue  # not a manifest, or one the step deletes
+        current = _next_number_of(now.get(path))
+        if current is None or current <= (_next_number_of(data) or 0):
+            continue
+        rewritten = _with_next_number(data, current)
+        if rewritten is not None:
+            kept[path] = rewritten
+    return kept
+
+
+def _same_or_higher_number(disk: bytes | None, expected: bytes | None) -> bool:
+    """True if `disk` is `expected`, or is `expected` with a higher next
+    object number written as `_keep_next_numbers` writes it."""
+    if disk == expected:
+        return True
+    if disk is None or expected is None:
+        return False
+    number = _next_number_of(disk)
+    if number is None or number <= (_next_number_of(expected) or 0):
+        return False
+    return _with_next_number(expected, number) == disk
+
+
+def _with_next_number(data: bytes, number: int) -> bytes | None:
+    """A manifest's bytes with its next object number set to `number`, in the
+    form `_write_tree` writes; None if the bytes don't parse."""
+    root = _parse_bytes(data)
+    if root is None:
+        return None
+    root.set(NEXT_OBJECT_NUMBER_ATTR, str(number))
+    body = etree.tostring(root, encoding="UTF-8")
+    if not body.endswith(b"\n"):
+        body += b"\n"
+    return _XML_HEADER.encode("utf-8") + body
+
+
+def _next_number_of(data: bytes | None) -> int | None:
+    root = _parse_bytes(data) if data is not None else None
+    return None if root is None else whole_number(root.get(NEXT_OBJECT_NUMBER_ATTR))
+
+
+def _parse_bytes(data: bytes) -> etree._Element | None:
+    """The root element of a data file's bytes, or None if they don't parse.
+    Entities aren't expanded and nothing outside the bytes is read."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    try:
+        return etree.fromstring(data, parser)
+    except etree.XMLSyntaxError:
         return None
 
 
@@ -222,9 +310,50 @@ _JOURNALS: contextvars.ContextVar[tuple[Journal, ...]] = contextvars.ContextVar(
 
 
 def _touch(path: Path) -> None:
-    """Record `path`'s current bytes in every open journal before it changes."""
+    """Refuse a path reached through a link, then record its current bytes in
+    every open journal before it changes. Every write and delete calls it."""
+    _refuse_links(path)
     for j in _JOURNALS.get():
         j.note(path)
+
+
+# Requirements: MELLON-STORE-SRS-228
+def _refuse_links(path: Path) -> None:
+    """Refuse to write or delete `path`, or make it as a folder, when it or a
+    folder between the repository root and it is a symbolic link, a junction,
+    or something other than a plain file or folder. The root and the folders
+    above it aren't looked at, so a root reached through a link still works.
+    """
+    for entry in _below_root(path):
+        why = entry_problem(entry)
+        if why is not None:
+            raise EditorError(f"{entry}: {why}; Mellon doesn't write or delete through it")
+
+
+def _below_root(path: Path) -> list[Path]:
+    """`path` and the folders above it, up to and including its document's
+    folder. A document's files lie in the document folder or one folder
+    below it (`DOCUMENT_SUBFOLDERS`); a folder named like one of those is the
+    document folder itself unless the folder above holds a manifest."""
+    doc = path.parent
+    if doc.name in DOCUMENT_SUBFOLDERS:
+        above = doc.parent
+        if os.path.lexists(above / f"{above.name}.xml"):
+            doc = above
+    chain = [path]
+    folder = path.parent
+    while folder != doc and folder != folder.parent:
+        chain.append(folder)
+        folder = folder.parent
+    chain.append(doc)
+    return chain
+
+
+def _make_folder(folder: Path) -> None:
+    """Make a folder of a document (and the ones above it within the
+    document), refusing one reached through a link (MELLON-STORE-SRS-228)."""
+    _refuse_links(folder)
+    folder.mkdir(parents=True, exist_ok=True)
 
 
 def journal_open() -> bool:
@@ -232,6 +361,7 @@ def journal_open() -> bool:
     return bool(_JOURNALS.get())
 
 
+# Requirements: MELLON-STORE-SRS-174
 @contextlib.contextmanager
 def journal(*, rollback: bool = True) -> Iterator[Journal]:
     """Record every file the editor writes or deletes inside the block.
@@ -262,6 +392,7 @@ def journal(*, rollback: bool = True) -> Iterator[Journal]:
 _F = TypeVar("_F", bound=Callable)
 
 
+# Requirements: MELLON-STORE-SRS-174
 def _atomic(fn: _F) -> _F:
     """Run an editor mutation inside a rollback journal: if it raises, every
     file it touched is put back."""
@@ -278,7 +409,20 @@ def _atomic(fn: _F) -> _F:
 # pasted from Word or PDFs carries \x0b (manual line break) and \x0c (page
 # break), so those become newlines; anything else is refused up front. CRLF
 # and lone CR (Windows clients) become LF too, so no `&#13;` lands in diffs.
+# Requirements: MELLON-STORE-SRS-214, MELLON-STORE-SRS-215
 _XML_ILLEGAL_C0_RE = re.compile(r"[\x00-\x08\x0e-\x1f]")
+
+
+# Requirements: MELLON-STORE-SRS-89, MELLON-STORE-SRS-212, MELLON-STORE-SRS-213,
+#   MELLON-STORE-SRS-214
+# Requirements: MELLON-STORE-SRS-87, MELLON-STORE-SRS-208
+def _set_text(el: etree._Element, value: str) -> None:
+    """Make `value` the whole content of the text element `el`: child nodes
+    the format doesn't define (and the text after them) go, so the file holds
+    what is read back, and an empty value is written in one form, `<x/>`."""
+    for child in list(el):
+        el.remove(child)
+    el.text = value or None
 
 
 def _sanitize_text(value: str, what: str) -> str:
@@ -294,8 +438,14 @@ def _sanitize_text(value: str, what: str) -> str:
     return value
 
 
+# Requirements: MELLON-STORE-SRS-226
 def _child_path(folder: Path, name: str) -> Path:
     """Return `folder / name`, refusing a name that would resolve outside `folder`."""
+    # MELLON-STORE-SRS-223, -226: refuse a name with a path separator or a
+    # drive from its text alone, before `resolve` looks it up: on Windows that
+    # would reach the share that a name like //host/share names.
+    if not name or name in {".", ".."} or any(c in name for c in "/\\:"):
+        raise EditorError(f"invalid file name {name!r}: must stay inside {folder.name}/")
     path = folder / name
     # Resolve only the parent: a symlinked file inside `folder` is fine, a
     # name that steps into another directory ("../x", "sub/x", "..") is not.
@@ -305,19 +455,26 @@ def _child_path(folder: Path, name: str) -> Path:
 
 
 def allocate_next_id(doc: Document) -> str:
-    """Return the next unused id for `doc`: `<doc.id>-<N>` with N = max+1 (or 0)."""
-    prefix = f"{doc.id}-"
-    used = []
-    for obj_id in doc.objects:
-        if not obj_id.startswith(prefix):
-            continue
-        tail = obj_id[len(prefix):]
-        if tail.isdigit():
-            used.append(int(tail))
-    n = max(used) + 1 if used else 0
-    return f"{prefix}{n}"
+    """Return the id `create_object` gives `doc`'s next object: `<doc.id>-<N>`.
+
+    N is the higher of the manifest's next object number (`next-object-number`;
+    missing or not a whole number counts as 0) and one more than the highest
+    object number present (0 with none). Creating records N + 1 and deleting
+    leaves it, so a deleted object's id isn't given out again, and a manifest
+    from a Mellon that doesn't record the number still gets an unused id.
+    """
+    return f"{doc.id}-{_next_object_number(doc)}"
 
 
+def _next_object_number(doc: Document) -> int:
+    # MELLON-EDIT-SRS-1: the higher of the recorded number and one more than
+    # the highest object number present.
+    numbers = (object_number(obj_id, doc.id) for obj_id in doc.objects)
+    highest = max((n for n in numbers if n is not None), default=-1)
+    return max(whole_number(doc.next_object_number) or 0, highest + 1)
+
+
+# Requirements: MELLON-EDIT-SRS-1, MELLON-EDIT-SRS-2, MELLON-EDIT-SRS-119, MELLON-STORE-SRS-81
 @_atomic
 def create_object(
     folder: Path,
@@ -326,29 +483,34 @@ def create_object(
 ) -> str:
     """Create a new object in `folder`. Returns the new object id.
 
-    If `parent_id` is given, nest the new object as its last child in the
-    outline. Otherwise append as a new top-level sibling.
+    The id is `allocate_next_id`'s, and the manifest's `next-object-number`
+    becomes one more than its number. If `parent_id` is given, nest the new
+    object as its last child in the outline. Otherwise append as a new
+    top-level sibling.
     """
     description = _sanitize_text(description, "description")
     doc = load_document(folder)
-    new_id = allocate_next_id(doc)
+    number = _next_object_number(doc)
+    new_id = f"{doc.id}-{number}"
 
-    # The object file, then the outline ref (`_atomic` undoes both on failure).
+    # The object file, then the outline ref and the next object number
+    # (`_atomic` undoes both on failure).
     obj_path = folder / "objects" / f"{new_id}.xml"
     if obj_path.exists():
         raise EditorError(f"object file already exists: {obj_path}")
     obj_el = etree.Element("object", id=new_id)
-    etree.SubElement(obj_el, "description").text = description
+    _set_text(etree.SubElement(obj_el, "description"), description)
     tree = etree.ElementTree(obj_el)
     etree.indent(tree, space="  ")
     # git doesn't track an empty objects/, so a fresh clone may lack it.
-    obj_path.parent.mkdir(parents=True, exist_ok=True)
+    _make_folder(obj_path.parent)
     _write_tree(tree, obj_path)
 
-    _add_outline_ref(folder / f"{doc.id}.xml", new_id, parent_id)
+    _add_outline_ref(folder / f"{doc.id}.xml", new_id, parent_id, number + 1)
     return new_id
 
 
+# Requirements: MELLON-EDIT-SRS-21
 _DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -368,7 +530,12 @@ def _grouping_folder(root: Path, folder: str) -> Path:
                 "spaces, dots, hyphens or underscores, and not start with a dot"
             )
         out = out / part
-        if (out / f"{part}.xml").is_file():
+        # MELLON-STORE-SRS-228: a folder reached through a link isn't made or
+        # written into.
+        why = entry_problem(out) if os.path.lexists(out) else None
+        if why is not None:
+            raise EditorError(f"{out}: {why}; Mellon doesn't write or delete through it")
+        if has_manifest(out):
             raise EditorError(
                 f"invalid folder {folder!r}: {out.relative_to(root).as_posix()} "
                 "is a document's folder"
@@ -376,6 +543,8 @@ def _grouping_folder(root: Path, folder: str) -> Path:
     return out
 
 
+# Requirements: MELLON-EDIT-SRS-20, MELLON-EDIT-SRS-21, MELLON-EDIT-SRS-23, MELLON-EDIT-SRS-26,
+#   MELLON-EDIT-SRS-27
 def create_document(
     root: Path,
     doc_id: str,
@@ -441,6 +610,7 @@ def create_document(
     return folder
 
 
+# Requirements: MELLON-EDIT-SRS-20, MELLON-EDIT-SRS-30, MELLON-EDIT-SRS-31
 def _write_manifest(
     folder: Path,
     doc_id: str,
@@ -451,7 +621,7 @@ def _write_manifest(
 ) -> None:
     root_el = etree.Element("document", id=doc_id)
     meta = etree.SubElement(root_el, "metadata")
-    etree.SubElement(meta, "title").text = title
+    _set_text(etree.SubElement(meta, "title"), title)
 
     if parents:
         parents_el = etree.SubElement(root_el, "parents")
@@ -503,6 +673,8 @@ def _write_rules_file(folder: Path, doc_id: str, rules: list[dict]) -> None:
     _write_tree(tree, folder / f"{doc_id}.rules.xml")
 
 
+# Requirements: MELLON-EDIT-SRS-8, MELLON-EDIT-SRS-9, MELLON-EDIT-SRS-10, MELLON-STORE-SRS-84,
+#   MELLON-STORE-SRS-93, MELLON-STORE-SRS-190
 @_atomic
 def set_attribute(folder: Path, obj_id: str, attr_name: str, value: str) -> None:
     """Set `attr_name = value` on an object, validated against the manifest schema.
@@ -525,6 +697,9 @@ def set_attribute(folder: Path, obj_id: str, attr_name: str, value: str) -> None
             f"{value!r} is not a valid option for {attr_name!r} "
             f"(options: {list(attr.options)})"
         )
+    # MELLON-STORE-SRS-97: a boolean is held as true or false, in lower case.
+    if attr.kind == "boolean" and value.isascii() and value.lower() in ("true", "false"):
+        value = value.lower()
 
     obj_path = folder / "objects" / f"{obj_id}.xml"
     tree = etree.parse(str(obj_path))
@@ -537,10 +712,10 @@ def set_attribute(folder: Path, obj_id: str, attr_name: str, value: str) -> None
             break
 
     if existing is not None:
-        existing.text = value
+        _set_text(existing, value)
     else:
         new = etree.Element("attr", name=attr_name)
-        new.text = value
+        _set_text(new, value)
         # Insert before <description>/<figure> if present, else at end.
         description = root.find("description")
         if description is not None:
@@ -552,6 +727,7 @@ def set_attribute(folder: Path, obj_id: str, attr_name: str, value: str) -> None
     _write_tree(tree, obj_path)
 
 
+# Requirements: MELLON-EDIT-SRS-139, MELLON-STORE-SRS-87, MELLON-STORE-SRS-89
 @_atomic
 def set_description(folder: Path, obj_id: str, text: str) -> None:
     """Replace the <description> text of an object. Multiline is fine."""
@@ -567,12 +743,13 @@ def set_description(folder: Path, obj_id: str, text: str) -> None:
     description = root.find("description")
     if description is None:
         description = etree.SubElement(root, "description")
-    description.text = text
+    _set_text(description, text)
 
     etree.indent(tree, space="  ")
     _write_tree(tree, obj_path)
 
 
+# Requirements: MELLON-EDIT-SRS-205, MELLON-EDIT-SRS-206, MELLON-EDIT-SRS-207, MELLON-STORE-SRS-113
 def _validate_table(table: Table) -> None:
     """Raise EditorError unless `table` has valid alignments, spans, and tiling."""
     for col in table.columns:
@@ -593,6 +770,8 @@ def _validate_table(table: Table) -> None:
         raise EditorError("inconsistent table geometry: " + "; ".join(problems))
 
 
+# Requirements: MELLON-STORE-SRS-100, MELLON-STORE-SRS-103, MELLON-STORE-SRS-105,
+#   MELLON-STORE-SRS-108
 def _build_table_element(table: Table) -> etree._Element:
     """Serialize a Table into a fresh `<table>` lxml element.
 
@@ -617,6 +796,7 @@ def _build_table_element(table: Table) -> etree._Element:
     return table_el
 
 
+# Requirements: MELLON-EDIT-SRS-203, MELLON-STORE-SRS-90, MELLON-STORE-SRS-115
 @_atomic
 def set_table(folder: Path, obj_id: str, table: Table) -> None:
     """Replace (or create) an object's `<table>`, placed after `<description>`.
@@ -648,6 +828,7 @@ def set_table(folder: Path, obj_id: str, table: Table) -> None:
     _write_tree(tree, obj_path)
 
 
+# Requirements: MELLON-EDIT-SRS-204
 @_atomic
 def clear_table(folder: Path, obj_id: str) -> bool:
     """Remove an object's `<table>` if present. Returns True iff one was removed."""
@@ -668,11 +849,17 @@ def clear_table(folder: Path, obj_id: str) -> bool:
     return True
 
 
+_SVG_NS = "http://www.w3.org/2000/svg"
+
+
+# Requirements: MELLON-STORE-SRS-129
 def figure_path(folder: Path, obj_id: str) -> Path:
     """Return the on-disk path where `obj_id`'s figure would live (whether or not it exists)."""
     return _child_path(folder / "figures", f"{obj_id}.svg")
 
 
+# Requirements: MELLON-EDIT-SRS-232, MELLON-EDIT-SRS-233, MELLON-STORE-SRS-130,
+#   MELLON-STORE-SRS-133
 @_atomic
 def set_figure(folder: Path, obj_id: str, src_path: Path) -> None:
     """Attach an SVG figure to `obj_id` by copying `src_path` into `figures/<obj_id>.svg`.
@@ -700,17 +887,29 @@ def set_figure(folder: Path, obj_id: str, src_path: Path) -> None:
         raise EditorError(
             f"figure source is not well-formed XML: {src_path} ({e})"
         ) from e
-    if etree.QName(src_root.tag).localname != "svg":
+    # MELLON-STORE-SRS-131: the root is svg in SVG's own namespace.
+    if src_root.tag != f"{{{_SVG_NS}}}svg":
         raise EditorError(
-            f"figure source root must be <svg>, got <{src_root.tag}>: {src_path}"
+            f"figure source root must be <svg> in the namespace {_SVG_NS}, "
+            f"got <{src_root.tag}>: {src_path}"
         )
 
-    dest = figure_path(folder, obj_id)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    copy_figure_file(src_path, figure_path(folder, obj_id))
+
+
+# Requirements: MELLON-STORE-SRS-167, MELLON-STORE-SRS-228
+def copy_figure_file(src_path: Path, dest: Path) -> None:
+    """Copy a figure file's bytes to `dest` through a temporary sibling and
+    `os.replace`, so a failed write or a stop during it leaves `dest` holding
+    its old content or the new content in full. `dest` is journaled, and
+    neither it nor its folder is written through a link."""
+    data = Path(src_path).read_bytes()
+    _make_folder(dest.parent)
     _touch(dest)
-    shutil.copyfile(src_path, dest)
+    _replace_file(dest, data)
 
 
+# Requirements: MELLON-EDIT-SRS-240
 @_atomic
 def clear_figure(folder: Path, obj_id: str) -> bool:
     """Remove `obj_id`'s figure file if it exists. Returns True iff a file was removed.
@@ -739,9 +938,11 @@ def _remove_figure_file(path: Path) -> bool:
     return True
 
 
+# Requirements: MELLON-STORE-SRS-65
 _METADATA_FIELDS = ("title", "author", "date")
 
 
+# Requirements: MELLON-EDIT-SRS-36
 @_atomic
 def set_metadata(folder: Path, field: str, value: str) -> None:
     """Set one metadata field on the manifest. Creates the element if missing.
@@ -755,14 +956,11 @@ def set_metadata(folder: Path, field: str, value: str) -> None:
             f"(known: {list(_METADATA_FIELDS)})"
         )
     value = _sanitize_text(value, f"metadata {field!r}")
-    if field == "date" and value:
-        try:
-            _date.fromisoformat(value)
-        except ValueError:
-            raise EditorError(
-                f"manifest metadata: date={value!r} is not "
-                f"an ISO 8601 date (YYYY-MM-DD)"
-            )
+    # MELLON-STORE-SRS-64: YYYY-MM-DD only, not another ISO 8601 form.
+    if field == "date" and value and not is_date(value):
+        raise EditorError(
+            f"manifest metadata: date={value!r} is not an ISO 8601 date (YYYY-MM-DD)"
+        )
     doc = load_document(folder)
     manifest = folder / f"{doc.id}.xml"
     tree = etree.parse(str(manifest))
@@ -774,14 +972,23 @@ def set_metadata(folder: Path, field: str, value: str) -> None:
     el = metadata.find(field)
     if el is None:
         el = etree.SubElement(metadata, field)
-    el.text = value
+    _set_text(el, value)
     etree.indent(tree, space="  ")
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-45, MELLON-EDIT-SRS-47, MELLON-STORE-SRS-68
 @_atomic
 def add_parent(folder: Path, parent_doc: str) -> None:
     """Add a `<parent doc=...>` reference to the manifest's `<parents>`."""
+    parent_doc = _sanitize_text(parent_doc, "parent document ID")
+    # MELLON-STORE-SRS-68, -27: the doc attribute holds a document ID; an
+    # empty one is a load error for the whole manifest.
+    if not _DOC_ID_RE.match(parent_doc):
+        raise EditorError(
+            f"invalid parent document ID {parent_doc!r}: "
+            "use letters, digits, hyphens, underscores"
+        )
     doc = load_document(folder)
     if parent_doc == doc.id:
         raise EditorError(f"cannot add {doc.id!r} as a parent of itself")
@@ -804,6 +1011,7 @@ def add_parent(folder: Path, parent_doc: str) -> None:
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-46, MELLON-EDIT-SRS-51
 @_atomic
 def remove_parent(folder: Path, parent_doc: str) -> bool:
     """Remove a `<parent doc=...>` from the manifest. Returns True if removed.
@@ -831,6 +1039,7 @@ def remove_parent(folder: Path, parent_doc: str) -> bool:
     return True
 
 
+# Requirements: MELLON-EDIT-SRS-75, MELLON-EDIT-SRS-78, MELLON-EDIT-SRS-80
 @_atomic
 def add_attr_option(folder: Path, attr_name: str, option: str) -> None:
     """Append a new enum option to an existing enum attribute."""
@@ -868,10 +1077,14 @@ def add_attr_option(folder: Path, attr_name: str, option: str) -> None:
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-61
 _ATTR_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# Requirements: MELLON-EDIT-SRS-64
 _ATTR_KINDS = ("enum", "text", "integer", "real", "boolean", "date")
 
 
+# Requirements: MELLON-EDIT-SRS-60, MELLON-EDIT-SRS-61, MELLON-EDIT-SRS-63, MELLON-EDIT-SRS-64,
+#   MELLON-EDIT-SRS-66, MELLON-STORE-SRS-69, MELLON-STORE-SRS-75
 @_atomic
 def add_attribute(
     folder: Path,
@@ -896,6 +1109,10 @@ def add_attribute(
     label = _sanitize_text(label, "attribute label")
     options = tuple(_sanitize_text(opt, "enum option") for opt in options)
     if kind == "enum":
+        # MELLON-EDIT-SRS-65: an enumeration without options can hold no value,
+        # and its manifest wouldn't load; refuse before anything is written.
+        if not options:
+            raise EditorError(f"enum attribute {name!r} needs at least one option")
         seen: set[str] = set()
         for opt in options:
             if not opt:
@@ -929,6 +1146,7 @@ def add_attribute(
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-93
 @_atomic
 def change_attribute_required(folder: Path, name: str, required: bool) -> None:
     """Flip the `required` flag on an existing attribute.
@@ -961,6 +1179,7 @@ def change_attribute_required(folder: Path, name: str, required: bool) -> None:
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-98, MELLON-EDIT-SRS-99, MELLON-EDIT-SRS-100
 @_atomic
 def delete_attribute(folder: Path, name: str) -> list[Path]:
     """Remove an attribute declaration and cascade to objects + rules.
@@ -1033,6 +1252,7 @@ def delete_attribute(folder: Path, name: str) -> list[Path]:
     return written
 
 
+# Requirements: MELLON-EDIT-SRS-83
 @_atomic
 def remove_attr_option(folder: Path, attr_name: str, option: str) -> list[Path]:
     """Remove an enum option from a manifest attribute and blank matching values.
@@ -1093,8 +1313,8 @@ def remove_attr_option(folder: Path, attr_name: str, option: str) -> list[Path]:
             oroot = otree.getroot()
             changed = False
             for a in oroot.findall("attr"):
-                if a.get("name") == attr_name and (a.text or "") == option:
-                    a.text = ""
+                if a.get("name") == attr_name and read_text(a) == option:
+                    _set_text(a, "")
                     changed = True
             if changed:
                 etree.indent(otree, space="  ")
@@ -1103,6 +1323,7 @@ def remove_attr_option(folder: Path, attr_name: str, option: str) -> list[Path]:
     return written
 
 
+# Requirements: MELLON-EDIT-SRS-176, MELLON-EDIT-SRS-177
 @_atomic
 def move_object(
     folder: Path,
@@ -1120,7 +1341,9 @@ def move_object(
     exclusive, as are `before` and `after`.
 
     `before`/`after` position the ref adjacent to a sibling under the target
-    parent. Without either, the ref is appended as the last child. Moves
+    parent; with neither `parent_id` nor `to_top`, the target parent is the
+    anchor's own parent, wherever it is. Without `before`/`after`, the ref is
+    appended as the last child. Moves
     preserve the ref's subtree — children travel with their parent.
     """
     if parent_id is not None and to_top:
@@ -1166,6 +1389,18 @@ def move_object(
     anchor = None
     if before is not None or after is not None:
         anchor_id = before if before is not None else after
+        if parent_id is None and not to_top:
+            # MELLON-EDIT-SRS-187: with no parent named, the object goes
+            # directly before or after the anchor, under the anchor's parent.
+            if _find_ref(ref_el, anchor_id) is not None:
+                raise EditorError(
+                    f"cannot position {obj_id!r} relative to its own "
+                    f"descendant {anchor_id!r}"
+                )
+            found = _find_ref(outline, anchor_id)
+            if found is None:
+                raise EditorError(f"{anchor_id!r} not found in outline")
+            target_parent = found.getparent()
         for r in target_parent.findall("ref"):
             if r.get("id") == anchor_id:
                 anchor = r
@@ -1193,6 +1428,7 @@ def move_object(
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-EDIT-SRS-190
 @_atomic
 def set_outline(folder: Path, ordering: list[dict]) -> None:
     """Rewrite the manifest's `<outline>` to match `ordering` in one pass.
@@ -1257,6 +1493,9 @@ def set_outline(folder: Path, ordering: list[dict]) -> None:
     _write_tree(tree, manifest)
 
 
+# Requirements: MELLON-STORE-SRS-117, MELLON-STORE-SRS-118, MELLON-STORE-SRS-120,
+#   MELLON-STORE-SRS-122, MELLON-STORE-SRS-125, MELLON-TRACE-SRS-3, MELLON-TRACE-SRS-4,
+#   MELLON-TRACE-SRS-5, MELLON-TRACE-SRS-7, MELLON-TRACE-SRS-14
 @_atomic
 def add_link(
     folder: Path,
@@ -1272,9 +1511,14 @@ def add_link(
     @ack is omitted (link starts suspect — never reviewed).
 
     Returns the ack value written, or None if no ack was set.
-    Raises if the link already exists (same target-doc + target-id on source).
+    Raises if the target object isn't in the working copy, or if the link
+    already exists (same target-doc + target-id on source).
     """
     link_type = _sanitize_text(link_type, "link type")
+    # MELLON-STORE-SRS-120, -27: a link without a type is a load error for its
+    # links file, so it is never written.
+    if not link_type:
+        raise EditorError("link type cannot be empty")
     doc = load_document(folder)
     if source_id not in doc.objects:
         raise EditorError(f"no object {source_id!r} in document {doc.id!r}")
@@ -1285,6 +1529,25 @@ def add_link(
             f"declared parents are {list(doc.parents)} "
             f"(add a <parent doc={target_doc!r}/> first if intentional)"
         )
+
+    # MELLON-TRACE-SRS-6: a link to an object that isn't in the working copy
+    # would start broken, so it is refused, by the test the link state uses
+    # (MELLON-TRACE-SRS-44). The target document can sit in any folder.
+    target_folder = (
+        link_target_folder(folder, doc.id, target_doc)
+        if is_object_id(target_doc, target_id) else None
+    )
+    if target_folder is None or not target_exists(
+        target_folder.parent, target_doc, target_id, folder=target_folder
+    ):
+        missing = f"link target {target_doc}/{target_id} does not exist in the working copy"
+        try:
+            no_document = target_folder is not None and not has_manifest(target_folder)
+        except OSError:
+            no_document = False
+        if no_document:
+            missing += f": there is no document {target_doc!r}"
+        raise EditorError(missing)
 
     ack = _compute_ack(folder, target_doc, target_id)
 
@@ -1310,7 +1573,7 @@ def add_link(
     if ack is not None:
         link_el.set("ack", ack)
     etree.indent(tree, space="  ")
-    links_path.parent.mkdir(parents=True, exist_ok=True)
+    _make_folder(links_path.parent)
     _write_tree(tree, links_path)
 
     return ack
@@ -1334,6 +1597,8 @@ class DeleteReport:
     performed: bool
 
 
+# Requirements: MELLON-EDIT-SRS-162, MELLON-EDIT-SRS-163, MELLON-EDIT-SRS-167, MELLON-EDIT-SRS-168,
+#   MELLON-EDIT-SRS-169
 @_atomic
 def delete_object(
     folder: Path,
@@ -1449,6 +1714,7 @@ def delete_object(
     )
 
 
+# Requirements: MELLON-STORE-SRS-127, MELLON-STORE-SRS-226, MELLON-TRACE-SRS-27
 @_atomic
 def remove_link(
     folder: Path, source_id: str, target_doc: str, target_id: str
@@ -1486,10 +1752,15 @@ def remove_link(
 
 
 _VIEW_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
 
 
 def _slugify_view_name(name: str) -> str:
-    slug = _VIEW_SLUG_RE.sub("-", name.strip().lower()).strip("-")
+    # MELLON-STORE-SRS-153: only A-Z become a-z; str.lower() would also turn
+    # the Kelvin sign into k and the dotted capital I into i.
+    slug = _VIEW_SLUG_RE.sub("-", name.strip().translate(_ASCII_LOWER)).strip("-")
     return slug
 
 
@@ -1497,6 +1768,7 @@ def _slugify_view_name(name: str) -> str:
 _SLUG_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
+# Requirements: MELLON-STORE-SRS-155
 def _slug_path(folder: Path, subdir: str, slug: str) -> Path:
     """Return `folder/<subdir>/<slug>.xml`, refusing a slug that isn't one."""
     if not _SLUG_RE.fullmatch(slug or ""):
@@ -1506,6 +1778,8 @@ def _slug_path(folder: Path, subdir: str, slug: str) -> Path:
     return _child_path(folder / subdir, f"{slug}.xml")
 
 
+# Requirements: MELLON-STORE-SRS-135, MELLON-STORE-SRS-136, MELLON-STORE-SRS-137,
+#   MELLON-STORE-SRS-154
 @_atomic
 def create_view(
     folder: Path,
@@ -1529,7 +1803,7 @@ def create_view(
         )
 
     views_dir = folder / "views"
-    views_dir.mkdir(parents=True, exist_ok=True)
+    _make_folder(views_dir)
 
     slug = base_slug
     n = 2
@@ -1540,6 +1814,7 @@ def create_view(
     seen: set[str] = set()
     deduped: list[str] = []
     for attr in visible_attrs:
+        attr = _sanitize_text(attr, "view column name")
         if attr in seen:
             continue
         seen.add(attr)
@@ -1563,6 +1838,7 @@ def delete_view(folder: Path, slug: str) -> None:
     _unlink(path)
 
 
+# Requirements: MELLON-STORE-SRS-154
 @_atomic
 def rename_view(folder: Path, slug: str, new_name: str) -> str:
     """Rename a view's display name (and re-slug the file if needed).
@@ -1606,6 +1882,7 @@ def rename_view(folder: Path, slug: str, new_name: str) -> str:
     return new_slug
 
 
+# Requirements: MELLON-EDIT-SRS-338
 @_atomic
 def set_view_visible(
     folder: Path,
@@ -1625,6 +1902,7 @@ def set_view_visible(
     seen: set[str] = set()
     deduped: list[str] = []
     for attr in visible_attrs:
+        attr = _sanitize_text(attr, "view column name")
         if attr in seen:
             continue
         seen.add(attr)
@@ -1670,7 +1948,8 @@ def _validate_rules(rules: tuple[FilterRule, ...] | list[FilterRule]) -> None:
         if rule.kind == "attr":
             if not rule.attr:
                 raise EditorError("attr rule missing attribute name")
-            if rule.op and rule.op not in _ALL_ATTR_OPS:
+            # MELLON-STORE-SRS-148: the loader refuses a missing or empty op.
+            if rule.op not in _ALL_ATTR_OPS:
                 raise EditorError(
                     f"attr rule op {rule.op!r} is not a recognised operator"
                 )
@@ -1681,6 +1960,7 @@ def _validate_rules(rules: tuple[FilterRule, ...] | list[FilterRule]) -> None:
                 )
 
 
+# Requirements: MELLON-STORE-SRS-145, MELLON-STORE-SRS-146
 def _write_filter(
     path: Path,
     name: str,
@@ -1702,7 +1982,7 @@ def _write_filter(
     for rule in rules:
         attrs = {"kind": rule.kind, "op": rule.op}
         if rule.attr:
-            attrs["attr"] = rule.attr
+            attrs["attr"] = _sanitize_text(rule.attr, "filter attribute name")
         if rule.value:
             attrs["value"] = _sanitize_text(rule.value, "filter value")
         etree.SubElement(root_el, "rule", **attrs)
@@ -1711,6 +1991,7 @@ def _write_filter(
     _write_tree(tree, path)
 
 
+# Requirements: MELLON-EDIT-SRS-278, MELLON-STORE-SRS-140, MELLON-STORE-SRS-154
 @_atomic
 def create_filter(
     folder: Path,
@@ -1736,7 +2017,7 @@ def create_filter(
         )
 
     filters_dir = folder / "filters"
-    filters_dir.mkdir(parents=True, exist_ok=True)
+    _make_folder(filters_dir)
 
     slug = base_slug
     n = 2
@@ -1763,6 +2044,7 @@ def delete_filter(folder: Path, slug: str) -> None:
     _unlink(path)
 
 
+# Requirements: MELLON-EDIT-SRS-278
 @_atomic
 def rename_filter(folder: Path, slug: str, new_name: str) -> str:
     """Rename a filter's display name (and re-slug the file if needed).
@@ -1839,11 +2121,16 @@ def set_filter_rules(
     )
 
 
+# Requirements: MELLON-EDIT-SRS-115, MELLON-EDIT-SRS-118, MELLON-STORE-SRS-1, MELLON-STORE-SRS-79
 def _add_outline_ref(
-    manifest: Path, new_id: str, parent_id: Optional[str]
+    manifest: Path, new_id: str, parent_id: Optional[str], next_number: int
 ) -> None:
+    """Add a new object's outline ref and record the next object number, in
+    one write of the manifest."""
     tree = etree.parse(str(manifest))
     root = tree.getroot()
+    # MELLON-EDIT-SRS-2: one more than the new object's number.
+    root.set(NEXT_OBJECT_NUMBER_ATTR, str(next_number))
     outline = root.find("outline")
     if outline is None:
         outline = etree.SubElement(root, "outline")
@@ -1885,7 +2172,12 @@ def _find_ref(parent: etree._Element, ref_id: str) -> etree._Element | None:
     return None
 
 
+# Requirements: MELLON-TRACE-SRS-3
 def _compute_ack(folder: Path, target_doc: str, target_id: str) -> str | None:
+    # MELLON-TRACE-SRS-79: a target that isn't an object ID could name a path
+    # outside the repository; it has no commit to record, so look no further.
+    if not is_object_id(target_doc, target_id):
+        return None
     try:
         repo, repo_root = discover_repo(folder)
     except GitError:

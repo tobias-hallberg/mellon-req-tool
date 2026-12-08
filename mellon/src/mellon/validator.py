@@ -8,19 +8,47 @@ Covers everything from PLAN.md § Verification that doesn't require git:
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date as _date
 
 from .schema import (
+    NEXT_OBJECT_NUMBER_ATTR,
     TABLE_ALIGNMENTS,
     Document,
+    Link,
     RequirementObject,
     Rule,
     table_geometry_errors,
+    whole_number,
 )
 
+# Ten ASCII characters YYYY-MM-DD; `[0-9]` takes no other script's digits.
+# Requirements: MELLON-CHECK-SRS-21
+_DATE_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
+
+# Requirements: MELLON-EDIT-SRS-134, MELLON-STORE-SRS-64, MELLON-STORE-SRS-98
+def is_date(text: str) -> bool:
+    """True when `text` is ten ASCII characters YYYY-MM-DD naming a Gregorian
+    date from 0001-01-01 to 9999-12-31.
+
+    MELLON-CHECK-SRS-21, MELLON-CHECK-SRS-42: one check for attribute values
+    and the metadata date. `date.fromisoformat` alone isn't enough: since
+    Python 3.11 it also takes other ISO 8601 forms, such as 20260210 and the
+    week date 2026-W06-2, so the form is matched first.
+    """
+    if _DATE_FORM.fullmatch(text) is None:
+        return False
+    try:
+        _date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+# Requirements: MELLON-CHECK-SRS-3
 @dataclass(frozen=True, slots=True)
 class ValidationError:
     code: str
@@ -30,10 +58,12 @@ class ValidationError:
         return f"[{self.code}] {self.message}"
 
 
+# Requirements: MELLON-CHECK-SRS-4, MELLON-CHECK-SRS-9, MELLON-CHECK-SRS-32
 def validate(doc: Document) -> list[ValidationError]:
     """Return a list of problems found in `doc`. Empty = valid."""
     errors: list[ValidationError] = []
     errors.extend(_check_metadata(doc))
+    errors.extend(_check_next_number(doc))
     errors.extend(_check_outline(doc))
     errors.extend(_check_attrs(doc))
     errors.extend(_check_tables(doc))
@@ -43,13 +73,13 @@ def validate(doc: Document) -> list[ValidationError]:
     return errors
 
 
+# Requirements: MELLON-STORE-SRS-64
 def _check_metadata(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
     date_value = doc.metadata.date
     if date_value:
-        try:
-            _date.fromisoformat(date_value)
-        except ValueError:
+        # MELLON-CHECK-SRS-42: the same date check as an attribute value's.
+        if not is_date(date_value):
             errors.append(
                 ValidationError(
                     "META_BAD_DATE",
@@ -60,6 +90,22 @@ def _check_metadata(doc: Document) -> list[ValidationError]:
     return errors
 
 
+def _check_next_number(doc: Document) -> list[ValidationError]:
+    # MELLON-STORE-SRS-2: the next object number, when the manifest has one,
+    # is a whole number of 0 or more.
+    number = doc.next_object_number
+    if number is None or whole_number(number) is not None:
+        return []
+    return [
+        ValidationError(
+            "DOC_BAD_NEXT_NUMBER",
+            f"manifest: {NEXT_OBJECT_NUMBER_ATTR}={number!r} is not "
+            f"a whole number of 0 or more",
+        )
+    ]
+
+
+# Requirements: MELLON-CHECK-SRS-26, MELLON-CHECK-SRS-27, MELLON-CHECK-SRS-28
 def _check_outline(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
     outline_ids = doc.iter_outline_ids()
@@ -93,6 +139,7 @@ def _check_outline(doc: Document) -> list[ValidationError]:
     return errors
 
 
+# Requirements: MELLON-CHECK-SRS-12, MELLON-CHECK-SRS-13, MELLON-CHECK-SRS-14
 def _check_attrs(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
     schema = {a.name: a for a in doc.attributes}
@@ -124,6 +171,15 @@ def _check_attrs(doc: Document) -> list[ValidationError]:
     return errors
 
 
+def value_fits(attr, value: str) -> bool:
+    """True when `value` is empty or fits `attr`'s kind (and options): the
+    check validation makes, so an editor can refuse a misfit before saving it
+    (MELLON-EDIT-SRS-132 to -134)."""
+    return _check_attr_value("", attr, value) is None
+
+
+# Requirements: MELLON-CHECK-SRS-16, MELLON-CHECK-SRS-20, MELLON-CHECK-SRS-22, MELLON-CHECK-SRS-24,
+#   MELLON-EDIT-SRS-133, MELLON-STORE-SRS-93, MELLON-STORE-SRS-97, MELLON-STORE-SRS-98
 def _check_attr_value(obj_id, attr, value: str) -> "ValidationError | None":
     """Type-check a non-empty attribute value against its declared kind.
 
@@ -164,9 +220,8 @@ def _check_attr_value(obj_id, attr, value: str) -> "ValidationError | None":
                 f"'true' or 'false'",
             )
     elif attr.kind == "date":
-        try:
-            _date.fromisoformat(value)
-        except ValueError:
+        # MELLON-CHECK-SRS-21: only YYYY-MM-DD, not other ISO 8601 forms.
+        if not is_date(value):
             return ValidationError(
                 "ATTR_BAD_DATE",
                 f"object {obj_id!r}: attribute {attr.name!r}={value!r} is not "
@@ -222,6 +277,29 @@ def _check_tables(doc: Document) -> list[ValidationError]:
     return errors
 
 
+# Requirements: MELLON-CHECK-SRS-32, MELLON-CHECK-SRS-34
+def link_target_missing(doc: Document, link: Link) -> bool:
+    """True when `link`, an outgoing link of `doc`, is reported as
+    LINK_TARGET_MISSING: its target is in `doc` and isn't one of its objects.
+
+    `mellon-check` uses this to print such a broken link once
+    (MELLON-CHECK-SRS-134).
+    """
+    return link.target_doc == doc.id and link.target_id not in doc.objects
+
+
+# Requirements: MELLON-CHECK-SRS-33
+def link_not_allowed(doc: Document, link: Link) -> bool:
+    """True when `link`, an outgoing link of `doc`, is reported as
+    LINK_NOT_ALLOWED: its target is neither in `doc` nor in a parent of `doc`.
+
+    `mellon-check` uses this to print such a link once, whether its target
+    exists or not (MELLON-CHECK-SRS-134).
+    """
+    return link.target_doc != doc.id and link.target_doc not in doc.parents
+
+
+# Requirements: MELLON-CHECK-SRS-34
 def _check_links(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
     for source, link_list in doc.links.items():
@@ -233,7 +311,7 @@ def _check_links(doc: Document) -> list[ValidationError]:
                 )
             )
         for link in link_list:
-            if link.target_doc == doc.id and link.target_id not in doc.objects:
+            if link_target_missing(doc, link):
                 errors.append(
                     ValidationError(
                         "LINK_TARGET_MISSING",
@@ -244,12 +322,12 @@ def _check_links(doc: Document) -> list[ValidationError]:
     return errors
 
 
+# Requirements: MELLON-CHECK-SRS-33
 def _check_link_policy(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
-    allowed = {doc.id, *doc.parents}
     for source, link_list in doc.links.items():
         for link in link_list:
-            if link.target_doc not in allowed:
+            if link_not_allowed(doc, link):
                 errors.append(
                     ValidationError(
                         "LINK_NOT_ALLOWED",
@@ -262,25 +340,32 @@ def _check_link_policy(doc: Document) -> list[ValidationError]:
     return errors
 
 
+def _attr_has_value(obj: RequirementObject, name: str, expected: str) -> bool:
+    # MELLON-CHECK-SRS-54: an attribute that isn't set has no value, so it
+    # matches no value, not even "". One set to an empty value matches "".
+    return name in obj.attrs and obj.attrs[name] == expected
+
+
+# Requirements: MELLON-CHECK-SRS-52, MELLON-CHECK-SRS-53, MELLON-CHECK-SRS-54, MELLON-CHECK-SRS-56,
+#   MELLON-CHECK-SRS-57, MELLON-STORE-SRS-161, MELLON-STORE-SRS-162
 def _rule_matches(rule: Rule, obj: RequirementObject, has_link: bool) -> bool:
     for key, expected in rule.conditions.items():
-        if key == "type":
-            if obj.attrs.get("type", "") != expected:
-                return False
-        elif key == "requirement-type":
-            if obj.attrs.get("RequirementType", "") != expected:
+        if key == "requirement-type":
+            # MELLON-CHECK-SRS-55: an alias, so it matches as the name does.
+            if not _attr_has_value(obj, "RequirementType", expected):
                 return False
         elif key == "has-outgoing-link":
             actual = "true" if has_link else "false"
             if actual != expected.lower():
                 return False
         else:
-            # Fallback: any unrecognised predicate matches `obj.attrs[key]`.
-            if obj.attrs.get(key, "") != expected:
+            # Any other name, `type` among them, is an attribute's name.
+            if not _attr_has_value(obj, key, expected):
                 return False
     return True
 
 
+# Requirements: MELLON-CHECK-SRS-51, MELLON-CHECK-SRS-63
 def effective_directives(
     rules: tuple[Rule, ...], obj: RequirementObject, has_link: bool
 ) -> dict[str, str]:
@@ -292,6 +377,8 @@ def effective_directives(
     return out
 
 
+# Requirements: MELLON-CHECK-SRS-51, MELLON-CHECK-SRS-56, MELLON-CHECK-SRS-57, MELLON-CHECK-SRS-59,
+#   MELLON-CHECK-SRS-61, MELLON-CHECK-SRS-62, MELLON-CHECK-SRS-64
 def _check_rules(doc: Document) -> list[ValidationError]:
     errors: list[ValidationError] = []
     if not doc.rules:
@@ -332,6 +419,7 @@ def _check_rules(doc: Document) -> list[ValidationError]:
     return errors
 
 
+# Requirements: MELLON-CHECK-SRS-66
 def _effective_link_directives(rules, obj, has_link):
     """Accumulate link directives from every matching rule."""
     out = []

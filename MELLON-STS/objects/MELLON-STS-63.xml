@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-63">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_line_labels_show_types_coverage_and_suspects
-tests/test_gui_document_map.py::test_coverage_level_colours
-tests/test_docmap.py::test_lines_carry_link_types_and_coverage</attr>
-  <description>Each line is labelled with its link types and the child's coverage of the parent, coloured ok from 90 %, warning from 50 % and error below; the label's tooltip gives the covered and total objects and the number of links; a line without links reads No links.</description>
-</object>

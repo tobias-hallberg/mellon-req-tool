@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-62">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Usability</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Hovering a line's label shall show how many of the parent's objects are covered, out of how many, and how many links there are.</description>
-</object>

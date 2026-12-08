@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-48">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_folders.py::test_documents_list_mirrors_the_folders
-tests/test_gui_folders.py::test_folders_without_documents_are_not_shown
-tests/test_gui_folders.py::test_a_repo_without_folders_stays_a_flat_list</attr>
-  <description>Open a repository with documents at the root and in nested grouping folders, and empty folders beside them; the list shows the folders as a tree, folders before documents, with document counts, and leaves out the empty folders. A repository without grouping folders shows a flat list.</description>
-</object>

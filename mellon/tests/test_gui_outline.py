@@ -349,3 +349,188 @@ def test_empty_state_button_triggers_new_top_level(qtbot, tmp_path: Path):
     assert len(w.controller.document("EMPTY").objects) == 1
     # Empty state is replaced by the table now.
     assert w.grid_pane._stack.currentWidget() is w.grid_pane.table
+
+
+# MELLON-EDIT-SRS blind tests (1-175)
+#
+# Written blind from MELLON-EDIT-SRS and the public signatures (docs/specification.md,
+# step 7). Helpers are in tests/edit_support.py, which builds on tests/store_support.py.
+
+import pytest  # noqa: E402
+
+from tests.edit_support import (  # noqa: E402
+    V,
+    all_object_ids,
+    find_action,
+    open_editor_window,
+    select,
+    sub_objects,
+    vcu_repo,
+)
+
+
+def test_edit_srs_113_new_sibling_goes_directly_after_selected(qtbot, tmp_path, modals, commit_all):
+    """MELLON-EDIT-SRS-113: New sibling on VCU3-SRS-1 (sub-objects 1, 2, 11, 12, 13) creates
+    the object as the next sibling: 1, <new>, 2, 11, 12, 13."""
+    root = vcu_repo(tmp_path, commit_all)
+    w = open_editor_window(qtbot, root, V)
+    select(qtbot, w, f"{V}-1")
+    before_ids = all_object_ids(root, V)
+    find_action(w, "New").trigger()
+    qtbot.wait(100)
+    new = all_object_ids(root, V) - before_ids
+    assert len(new) == 1, new
+    (new_id,) = new
+    assert sub_objects(root, V, f"{V}-0") == [f"{V}-1", new_id, f"{V}-2", f"{V}-11", f"{V}-12", f"{V}-13"]
+
+
+@pytest.mark.parametrize("parent,expected_before", [
+    (f"{V}-0", [f"{V}-1", f"{V}-2", f"{V}-11", f"{V}-12", f"{V}-13"]),
+    (f"{V}-12", []),
+], ids=["with-sub-objects", "without-sub-objects"])
+def test_edit_srs_115_new_child_goes_last(qtbot, tmp_path, modals, commit_all, parent, expected_before):
+    """MELLON-EDIT-SRS-115: New child places the new object last among the selected
+    object's sub-objects (and as the only one when it had none)."""
+    root = vcu_repo(tmp_path, commit_all)
+    w = open_editor_window(qtbot, root, V)
+    select(qtbot, w, parent)
+    before_ids = all_object_ids(root, V)
+    find_action(w, "Child").trigger()
+    qtbot.wait(100)
+    new = all_object_ids(root, V) - before_ids
+    assert len(new) == 1, new
+    assert sub_objects(root, V, parent) == expected_before + [new.pop()]
+
+
+# MELLON-GUI-SRS blind tests
+import re  # noqa: E402
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+from tests.gui_support import SRS, _description, _outline  # noqa: E402
+
+
+# --------------------------------------------------------------------------- outline pane and selection
+
+
+def _outline_oid(gui, ed, repo, doc, idx) -> str:
+    """The object an outline-pane item shows: `<id>: text`, or a heading's number and title."""
+    text = str(idx.model().data(idx))
+    m = re.match(rf"^({re.escape(doc)}-\d+):", text)
+    if m:
+        return m.group(1)
+    title = re.sub(r"^[\d.]+\s+", "", text).strip()
+    hits = [oid for oid, _ in _outline(repo, doc) if _description(repo, doc, oid).splitlines()[0].strip() == title]
+    assert len(hits) == 1, f"outline item {text!r} matches {hits}"
+    return hits[0]
+
+
+def test_gui_srs_47_outline_pane_shows_each_object_nested(gui_gui, repo):
+    """MELLON-GUI-SRS-47: the outline pane shows each object of the document, once, nested as the outline
+    nests them, in outline order, and nothing else."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    shown = []
+    for _, _, idx in gui_gui.outline_items(ed):
+        parent = idx.parent()
+        shown.append((_outline_oid(gui_gui, ed, repo, SRS, idx),
+                      _outline_oid(gui_gui, ed, repo, SRS, parent) if parent.isValid() else None))
+    assert shown == _outline(repo, SRS)
+
+
+def test_gui_srs_52_at_most_one_object_selected(gui_gui, repo):
+    """MELLON-GUI-SRS-52: the user can select at most one object: after a click, a Ctrl+click and a
+    Shift+click, only the last clicked row is selected, and the outline pane has one selected item."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    gui_gui.click_cell(ed, "VCU3-SRS-1")
+    gui_gui.pause()
+    gui_gui.click_cell(ed, "VCU3-SRS-11", mods=Qt.KeyboardModifier.ControlModifier)
+    gui_gui.pause()
+    gui_gui.click_cell(ed, "VCU3-SRS-13", mods=Qt.KeyboardModifier.ShiftModifier)
+    assert gui_gui.selected_grid_ids(ed) == ["VCU3-SRS-13"]
+    assert len({(i.row(), i.parent()) for i in gui_gui.outline_selected(ed)}) == 1
+
+
+def test_gui_srs_53_outline_selection_selects_grid_row(gui_gui, repo):
+    """MELLON-GUI-SRS-53: selecting an object in the outline pane selects it in the grid, scrolled into view."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    tv = gui_gui.table(ed)
+    tv.scrollToBottom()
+    gui_gui.app.processEvents()
+    m = tv.model()
+    target = m.index(gui_gui.row(ed, "VCU3-SRS-1"), gui_gui.col(ed, "ID"))
+    assert not tv.visualRect(target).intersects(tv.viewport().rect()), "precondition: VCU3-SRS-1 starts out of view"
+    view = ed.outline_pane.outline_view
+    view.expandAll()
+    idx = gui_gui.outline_index(ed, repo, SRS, "VCU3-SRS-1")
+    view.scrollTo(idx)
+    gui_gui.app.processEvents()
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     view.visualRect(idx).center())
+    gui_gui.app.processEvents()
+    assert gui_gui.selected_grid_ids(ed) == ["VCU3-SRS-1"]
+    assert tv.visualRect(target).intersects(tv.viewport().rect()), "the selected row is out of view"
+
+
+def test_gui_srs_54_grid_selection_selects_outline_item(gui_gui, repo):
+    """MELLON-GUI-SRS-54: selecting an object in the grid selects it in the outline pane, its parent expanded."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    view = ed.outline_pane.outline_view
+    view.collapseAll()
+    gui_gui.app.processEvents()
+    gui_gui.click_cell(ed, "VCU3-SRS-1")
+    sel = gui_gui.outline_selected(ed)
+    assert len({(i.row(), i.parent()) for i in sel}) == 1
+    assert _outline_oid(gui_gui, ed, repo, SRS, sel[0]) == "VCU3-SRS-1"
+    assert view.isExpanded(sel[0].parent()), "the parent object stays collapsed"
+
+
+# --------------------------------------------------------------------------- grid
+
+
+def test_gui_srs_64_grid_rows_in_outline_order(gui_gui, repo):
+    """MELLON-GUI-SRS-64: the grid shows the objects in outline order (depth first), and follows a move."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS, editing=True)
+    assert gui_gui.grid_ids(ed) == [oid for oid, _ in _outline(repo, SRS)]
+    gui_gui.select(ed, "VCU3-SRS-1")
+    gui_gui.action(ed, "Move down").trigger()
+    gui_gui.app.processEvents()
+    after = [oid for oid, _ in _outline(repo, SRS)]
+    assert after.index("VCU3-SRS-1") > after.index("VCU3-SRS-2"), "precondition: the move reached the manifest"
+    assert gui_gui.grid_ids(ed) == after
+
+
+# --- code view findings (CV-STORE-*) ---
+
+
+def test_store_srs_174_new_sibling_that_cant_be_placed_leaves_no_object(window, monkeypatch):
+    """CV-STORE-15, MELLON-STORE-SRS-174: New sibling writes the object and its place in
+    the outline. If the manifest can't be written when the new object is placed after
+    the selection, the object file already written is removed again, and no undo step
+    is recorded."""
+    import errno
+
+    from mellon import editor
+
+    w, dst = window
+    w.controller.select_document("VCU3-SRS")
+    w.controller.select_object("VCU3-SRS", "VCU3-SRS-10")
+    objects = dst / "VCU3-SRS" / "objects"
+    before_files = sorted(p.name for p in objects.iterdir())
+    manifest = dst / "VCU3-SRS" / "VCU3-SRS.xml"
+    manifest_before = manifest.read_bytes()
+    steps_before = len(w._undo_steps)
+
+    def move_fails(*_a, **_k):
+        raise PermissionError(errno.EACCES, "Permission denied", str(manifest))
+
+    monkeypatch.setattr(editor, "move_object", move_fails)
+    w._new_sibling()
+    assert sorted(p.name for p in objects.iterdir()) == before_files
+    assert manifest.read_bytes() == manifest_before
+    assert len(w._undo_steps) == steps_before

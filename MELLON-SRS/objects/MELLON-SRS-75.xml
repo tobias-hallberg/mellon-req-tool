@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-75">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Design Constraint</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Showing the map shall not change any file in the working tree, the git index or any ref.</description>
-</object>

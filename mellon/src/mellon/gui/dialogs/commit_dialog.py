@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 
 from ...git_ops import tag_name_error
 from ...service import DocCommitPreview
+from .. import plain
 
 
 _ISSUE_RE = re.compile(r"^\d+(\.\d+)*$")
@@ -54,6 +55,8 @@ def _issue_key(issue: str) -> tuple[int, ...]:
 
 
 class CommitDialog(QDialog):
+    # Requirements: MELLON-VER-SRS-146, MELLON-VER-SRS-149, MELLON-VER-SRS-150, MELLON-VER-SRS-160,
+    #   MELLON-VER-SRS-163, MELLON-VER-SRS-257
     def __init__(
         self,
         preview: DocCommitPreview,
@@ -64,7 +67,9 @@ class CommitDialog(QDialog):
         self.setWindowTitle(f"Commit — {preview.doc_id}")
         self.resize(560, 600)
 
-        self._title = QLabel(f"Commit changes to {preview.doc_id}")
+        # Requirements: MELLON-GUI-SRS-122 (the document ID and typed tag
+        # names show as written)
+        self._title = plain.label(f"Commit changes to {preview.doc_id}")
         self._title.setStyleSheet("font-weight: bold; font-size: 10pt;")
 
         self._message_label = QLabel("Commit message")
@@ -78,7 +83,7 @@ class CommitDialog(QDialog):
 
         self._issue_edit = QLineEdit(preview.prefill_issue)
         self._issue_edit.setPlaceholderText("none")
-        issue_tip = (
+        issue_tip = plain.text(
             "Leave the issue as it is for a plain commit. Change it (for "
             "example 2 → 3) to cut a new issue: the commit is then tagged "
             f"{preview.doc_id}-issue-<n>."
@@ -89,7 +94,7 @@ class CommitDialog(QDialog):
         self._date_edit.setPlaceholderText("YYYY-MM-DD")
 
         # What the issue field will do; kept current by `_refresh_ok`.
-        self._issue_hint = QLabel()
+        self._issue_hint = plain.label()
         self._issue_hint.setStyleSheet("color: palette(mid); font-size: 9pt;")
         self._issue_hint.setToolTip(issue_tip)
 
@@ -149,7 +154,7 @@ class CommitDialog(QDialog):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self._upstream_list.addItem(item)
 
-        self._meta_error = QLabel("")
+        self._meta_error = plain.label("")
         self._meta_error.setStyleSheet(
             "color: palette(highlight); font-size: 9pt;"
         )
@@ -256,6 +261,8 @@ class CommitDialog(QDialog):
 
         self._refresh_ok()
 
+    # Requirements: MELLON-VER-SRS-161, MELLON-VER-SRS-165, MELLON-VER-SRS-243, MELLON-VER-SRS-245,
+    #   MELLON-VER-SRS-273
     def _metadata_error(self) -> str:
         issue = self._issue_edit.text().strip()
         # Empty means "no issue tag" (a document without one yet).
@@ -317,6 +324,7 @@ class CommitDialog(QDialog):
             text = "no issue yet; enter one to cut the first issue"
         self._issue_hint.setText(text)
 
+    # Requirements: MELLON-VER-SRS-283
     def _refresh_tag_warning(self) -> None:
         """Show the upstream open points while a tag is entered. They cover
         the direct parents too, so the parent warning steps aside meanwhile."""
@@ -329,11 +337,13 @@ class CommitDialog(QDialog):
             self._warning_label.setVisible(not show)
             self._warning_list.setVisible(not show)
 
+    # Requirements: MELLON-VER-SRS-279
     def tag_only(self) -> bool:
         """Nothing to commit and a tag entered: OK tags the current commit
         instead of committing."""
         return not self._has_changes() and bool(self.tag())
 
+    # Requirements: MELLON-VER-SRS-261
     def _refresh_ok(self) -> None:
         ok_btn = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         self._refresh_issue_hint()

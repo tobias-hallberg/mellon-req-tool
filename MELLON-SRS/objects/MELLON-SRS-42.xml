@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-42">
-  <attr name="type">Information</attr>
-  <attr name="status">Draft</attr>
-  <description>The GUI remembers each user's preferences between sessions: the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. Documents, views and filters themselves are kept in the repository, not here.</description>
-</object>

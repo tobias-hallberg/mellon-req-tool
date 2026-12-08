@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-45">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Functional</attr>
-  <attr name="verification-method">Test</attr>
-  <description>The GUI shall leave the native store untouched when the preferences could not be written to the INI file.</description>
-</object>

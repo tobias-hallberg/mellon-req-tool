@@ -3,7 +3,7 @@
 A snapshot of what's built, what's deferred, and where to pick up. For the
 per-release list of changes, see [CHANGELOG.md](CHANGELOG.md).
 
-**Current release:** v0.3.0, with draw.io figure support. It ships as a Windows installer (see [Packaging](#packaging-windows-installer)),
+**Current release:** v0.5.0, which fixes the STORE and CHECK defects found by reviewing the code against Mellon's own requirements. It ships as a Windows installer (see [Packaging](#packaging-windows-installer)),
 and the team routine is in [TEAM.md](TEAM.md). Documents are meant for up to
 1,000 objects each; [SCALING.md](SCALING.md) has measurements up to 5,000.
 
@@ -168,9 +168,10 @@ resolve relative paths against the repo root:
 - It refuses a folder that isn't the root of a full git clone, and explains
   which folder to open instead.
 - Uncaught exceptions are logged to
-  `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log` (Qt's
-  `AppLocalDataLocation`; it falls back to the temp folder) and shown in a
-  rate-limited dialog.
+  `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log` (read from the
+  environment variable on Windows, `%TEMP%\logs\` when it is unset or not a
+  folder; Qt's `AppLocalDataLocation` elsewhere) and shown in a rate-limited
+  dialog.
 
 **Project Explorer**
 
@@ -268,13 +269,16 @@ panes, and pane sizes are saved per document:
 - **Grid cells use kind-aware editors:**
   - `QComboBox` for enum and boolean, with an empty entry so an empty cell
     stays empty
-  - spin boxes for integer and real
-  - `QDateEdit` for date
+  - a line edit for integer, real and date, which saves the text as typed
+    and refuses a value that doesn't fit the kind (validation's own check)
   - a multi-line editor for the description
   - a line edit for text
 
-  An unchanged value writes nothing.
-- Inspector fields commit on focus-out, or on change for combos.
+  An unchanged value writes nothing; a choice from a combo's list is saved at
+  once.
+- Inspector fields commit on focus-out, or on change for combos (enum and
+  boolean, each with an empty entry). A typed integer, real or date that
+  doesn't fit is refused with a status-bar message.
 - Before any action (New, Delete, Link, Commit, …), text that was typed but
   not committed is saved first (`flush_pending_edits`).
 - Description rows grow to fit (no ellipsis).
@@ -373,9 +377,14 @@ on this document.
 
 **External changes**
 
-- Each editor fingerprints its document folder and its declared parent
-  folders (`repo.folders_fingerprint`, mtime and size). On window activation,
-  a mismatch shows the amber **Changed on disk** banner.
+- Each editor keeps a content digest of every file in its document folder
+  and its declared parent folders (`controller.disk_contents`; a digest is
+  re-read when the file's mtime or size changes, or within 2 s of its mtime,
+  as git does). Editor side files (`.$*`, `~$*`) are left out. On window
+  activation, before each write the window's service makes (`_EditorService`
+  wraps every `writes_files` method) and before and after the Commit dialog,
+  a mismatch shows the amber **Changed on disk** banner and refuses the
+  write.
 - While the banner shows, edits are refused with "Changed on disk. Reload
   first (F5)."
 - **F5** (Menu → Reload from disk) drops the shared cache and reloads. If the
@@ -493,8 +502,9 @@ A table is structured content on one object: `<table>` inside
   - the validator reports `TABLE_GEOMETRY`, `TABLE_BAD_ALIGN`,
     `TABLE_BAD_SPAN` and `TABLE_NO_COLUMNS`
 - **Export** produces a `longtable` (booktabs, `\multicolumn`, `\multirow`).
-  Leading header rows end the longtable head (`\endhead`), so they repeat on
-  every page, unless a header rowspan reaches into the body.
+  Leading header rows (those before the first body row) end the longtable
+  head (`\endhead`), so they repeat on every page, even when a later header
+  row follows a body row, unless a header rowspan reaches into the body.
 - **GUI:** one rendering engine. The read-only preview and the editor are the
   same `InlineTableWidget` (`gui/widgets/inline_table.py`). The preview is a
   cached `grab()` of it, and double-click opens it live in the same place.
@@ -507,7 +517,9 @@ A table is structured content on one object: `<table>` inside
   - header row
   - column alignment
 
-  The editor commits on focus-out or `Ctrl+Enter`, and Esc cancels.
+  The editor commits on focus-out or `Ctrl+Enter`, and Esc cancels. In a
+  cell, Enter inserts a line break and `Ctrl+Enter` saves the cell's text and
+  the table, keeping the table editor open.
 - Cells are deliberately not objects (no DOORS "cells-as-objects").
 
 ### PDF export
@@ -527,8 +539,9 @@ A table is structured content on one object: `<table>` inside
     one-cell diagram) to cropped vector PDFs, placed next to the .tex and
     printed by `\syrsfigure` — scaled down to fit, numbered, captioned with the
     description on ordinary objects (replacing the `\shall` row) and with
-    "Figure N" alone on headings and tables. A figure that didn't render, or
-    every figure when draw.io is missing, prints a placeholder line and is
+    "Figure N" alone on headings and tables. A figure that didn't render
+    (draw.io wrote no whole PDF for it: none, empty or cut off), or every
+    figure when draw.io is missing, prints a placeholder line and is
     reported through the `unrendered` out-list. draw.io isn't started for a
     document without figures.
 - **Traceability section:** with `parents` (doc id → `Document`, from
@@ -546,12 +559,16 @@ A table is structured content on one object: `<table>` inside
   before the save dialog. MCP `export_document` exports anyway and returns
   them in `suspect_links`. Without git there is nothing to check.
 - **Cover, running header and PDF title/author** come from `doc.id`,
-  `metadata.title` / `author` / `date` and `rev`. Empty fields are left off,
-  and there are no hard-coded placeholders.
+  `metadata.title` / `author` / `date` and `rev`. Empty fields are left off
+  the cover and the running header, and there are no hard-coded placeholders
+  (an empty title isn't replaced by the document ID). Only the PDF Title
+  property falls back to the document ID.
 - **Surfaces:** MCP `export_document` and the GUI's Export (`Ctrl+E`, in a
   background thread).
 - **tectonic lookup:** `MELLON_TECTONIC`, then `<exe-dir>/tools` (frozen
-  build), then `PATH`, then `<project-root>/tools` (source checkout).
+  build), then the absolute `PATH` entries (`programs.which`). Nothing inside
+  the repository or directly in the start folder, other than
+  `MELLON_TECTONIC`'s program; draw.io is found the same way.
   - `<tectonic-dir>/tectonic-cache` is used as `TECTONIC_CACHE_DIR` when that
     variable is unset.
   - tectonic runs with no console window, a 300 s timeout and UTF-8 decoding.
@@ -609,7 +626,7 @@ A table is structured content on one object: `<table>` inside
 
 ### Compare
 
-Specified in `../MELLON-SRS` under "Compare dialog", the first feature
+Specified in `../MELLON-VER-SRS` under "Compare", the first feature
 specified in Mellon before it was built.
 
 - `diff.py`: `compare_document(repo_root, doc_id, ref_a, ref_b)` returns a
@@ -676,8 +693,8 @@ It exits 0 when clean, 1 for any load error, validation error, or suspect or
 broken link, and 2 for a root that `check_repo_root` refuses. It uses the same
 `DocumentService` calls as the GUI and MCP, and isn't in the installer.
 
-This repo's CI runs it in the `check` job, with `fetch-depth: 0`. This repo has
-no documents of its own yet, so the job passes trivially for now.
+This repo's CI runs it in the `check` job, with `fetch-depth: 0`, over
+Mellon's own specification (see [Mellon's own specification](#mellons-own-specification)).
 
 ### Tests
 
@@ -692,9 +709,38 @@ the draw.io integration (`test_drawio.py`, which fakes the draw.io process).
 - GUI tests run headless with `QT_QPA_PLATFORM=offscreen`.
 - `MELLON_REQUIRE_FIXTURE=1` makes a missing fixture an error instead of a
   skip. CI sets it.
-- `test_mellon_sts.py` checks this repo's own `MELLON-STS`: every pytest node
-  id a test case lists must name an existing test. It reads the test files'
-  syntax trees rather than importing them.
+- `test_mellon_spec.py` checks this repo's own specification: every pytest
+  node id a test case lists must name an existing test (read from the test
+  files' syntax trees, not imported), each requirement says exactly one of
+  shall, should or could, each Accepted or Implemented requirement has a test
+  case, and each document's rules file fails a bare requirement or test case.
+
+### Mellon's own specification
+
+Mellon's requirements and test cases are kept in Mellon, in this repository:
+one `MELLON-<AREA>-SRS` and one `MELLON-<AREA>-STS` per area (STORE, EDIT,
+CHECK, TRACE, VER, PDF, MCP, GUI). `../docs/specification.md` says how they
+are written and checked; `../docs/definitions.md` holds the terms.
+
+- Every area is specified: 1,676 requirements and 779 test cases. 892
+  requirements are built (780 Implemented, 112 Accepted), and each of them
+  has a test case, which `test_mellon_spec.py` checks. 776 are Proposed
+  (gaps and planned behaviour, including a changed version beside a built
+  requirement where the two differ) and 8 Deferred.
+- 472 requirements only restate what was built (rationale `as
+  implemented:`) and wait for a person's review. Decisions taken without
+  one are in `../docs/open-questions.md` (Q18), each marked "to confirm".
+- The code view ran for every area on 2026-11-13: each built requirement
+  is cited in the code (`# Requirements:` comments), the review ledger is
+  in `../.review/ledger.json`, and its findings are in
+  `../.review/code-view-findings.json`, to be fixed or decided as
+  `../.review/tasks/fix-code-view.md` says. Its 8 security findings were
+  fixed first, on 2026-11-14, with three hardening steps the person
+  accepted (`../docs/open-questions.md` Q20). Still to
+  do: the other fixes, and mutation testing (`../.review/tasks/mutation.md`).
+- Requirements are implementation-free, say exactly one of shall, should or
+  could, and are all `level: High`.
+- The documents are edited with a released Mellon build.
 
 ## Deferred / pending
 
@@ -797,6 +843,8 @@ src/mellon/
   export.py      LaTeX/PDF export: render_latex, build_pdf, pdf, unrendered_figures (tectonic)
   drawio.py      draw.io desktop: find_drawio, is_drawio_svg, BLANK_DRAWIO_SVG, open_in_drawio,
                  qt_svg (QtSvg-friendly rewrite), export_pdfs (batch CLI render)
+  programs.py    which, allowed: find the PDF program and draw.io in absolute PATH entries,
+                 never inside the repository or directly in the start folder
   templates/syrs/  main.tex.j2 (incl. the Traceability section) + syrs.cls
   mcp/
     server.py    FastMCP stdio server; 47 tools: read (14) / write (27) / git+review (6)
@@ -814,6 +862,8 @@ src/mellon/
     main_window.py                 DocumentEditorWindow: three-pane editor for one document, undo/redo
     controller.py                  RepoController (root guard, load, selection, Qt signals)
     theme.py                       ThemeManager singleton; tokens, QPalette+QSS, build_theme_menu
+    plain.py                       repository and git text as plain text: label, text, esc, make_plain,
+                                   warning/critical/information/question, get_text
     delegates.py                   per-column grid delegates (state gutter, id, multi-line text +
                                    table preview, attr-kind)
     settings.py                    QSettings factory (per-user INI file) + move out of the registry
@@ -833,7 +883,7 @@ packaging/       build.ps1, mellon.spec, mellon.iss, launch_gui.py, launch_mcp.p
                  THIRD-PARTY-NOTICES.txt
 benchmarks/      scale benchmarks: gen_repo, bench_core, bench_gui, bench_export, run_all
 tests/           one file per module; conftest.py holds the fixture + a test git identity
-tools/           (gitignored) optional vendored tectonic for source checkouts
+tools/           (gitignored) a place to keep a tectonic binary; point MELLON_TECTONIC at it
 CHANGELOG.md     per-release changes
 TEAM.md          team routine (also shipped in the installer)
 INSTALL.md       installer + MCP client config + dev env setup

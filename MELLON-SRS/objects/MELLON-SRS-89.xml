@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-89">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Interface</attr>
-  <attr name="verification-method">Test</attr>
-  <description>The MCP server's document list shall give each document's folder relative to the repository root.</description>
-</object>

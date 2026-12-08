@@ -19,9 +19,11 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QApplication,
     QHeaderView,
-    QMessageBox,
+    QPlainTextEdit,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -36,6 +38,7 @@ from ...schema import (
     table_geometry_errors,
 )
 from ..theme import ThemeManager
+from .. import plain
 
 _QT_ALIGN: dict[str, Qt.AlignmentFlag] = {
     "left": Qt.AlignmentFlag.AlignLeft,
@@ -168,6 +171,7 @@ class _GridModel:
         self.M.insert(i, new_row)
         self.headers.insert(i, False)
 
+    # Requirements: MELLON-EDIT-SRS-215
     def delete_row(self, i: int) -> None:
         if self.nrows <= 1:
             return
@@ -184,6 +188,7 @@ class _GridModel:
                 self.M[r].insert(j, cid)
         self.aligns.insert(j, "left")
 
+    # Requirements: MELLON-EDIT-SRS-218
     def delete_col(self, j: int) -> None:
         if self.ncols <= 1:
             return
@@ -223,6 +228,7 @@ class _GridModel:
             for c in range(c0, c1 + 1):
                 self.M[r][c] = new_id
 
+    # Requirements: MELLON-EDIT-SRS-224
     def split(self, r: int, c: int) -> None:
         cid = self.M[r][c]
         positions = [
@@ -238,17 +244,66 @@ class _GridModel:
             self.M[rr][cc] = nid
 
 
+# Requirements: MELLON-EDIT-SRS-212
+class _CellTextEdit(QPlainTextEdit):
+    """A cell's text editor. MELLON-EDIT-SRS-211: plain Enter inserts a line
+    break, as in the description editor. MELLON-GUI-SRS-165: Ctrl+Enter writes
+    the cell's text, saves the table and closes the cell's editor. Esc (caught
+    by the delegate) cancels the cell edit."""
+
+    finished = Signal()
+
+    # Requirements: MELLON-EDIT-SRS-211
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (
+            event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self.finished.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class _CellDelegate(QStyledItemDelegate):
+    """Gives each cell a `_CellTextEdit` instead of the one-line default."""
+
+    # Ctrl+Enter in a cell: the cell's text is in its item; save the table.
+    save_requested = Signal()
+
+    # Requirements: MELLON-EDIT-SRS-211
+    def createEditor(self, parent, option, index):  # noqa: N802 (Qt override)
+        ed = _CellTextEdit(parent)
+        ed.setTabChangesFocus(True)
+        ed.finished.connect(lambda: self._finish(ed))
+        return ed
+
+    # Requirements: MELLON-GUI-SRS-165
+    def _finish(self, editor) -> None:
+        self.commitData.emit(editor)
+        self.closeEditor.emit(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        self.save_requested.emit()
+
+    def setEditorData(self, editor, index) -> None:  # noqa: N802 (Qt override)
+        editor.setPlainText(str(index.data(Qt.ItemDataRole.EditRole) or ""))
+
+    # Requirements: MELLON-EDIT-SRS-210
+    def setModelData(self, editor, model, index) -> None:  # noqa: N802 (Qt override)
+        model.setData(index, editor.toPlainText(), Qt.ItemDataRole.EditRole)
+
+
 class InlineTableWidget(QWidget):
     """Editable grid editor for a `Table`.
 
     Just the editable grid — structural controls live in the window's toolbar
     "Table" menu, which calls the public methods below on the active editor.
-    Emits `commit_requested` (Ctrl+Enter, or focusing away to a non-popup) and
+    Emits `commit_requested` (Ctrl+Enter, or focusing away to a non-popup),
+    `save_requested` (Ctrl+Enter in a cell's editor: save, keep editing) and
     `cancel_requested` (Esc); the hosting delegate wires these to the view's
     commit/close machinery. `to_table()` yields the edited `Table`.
     """
 
     commit_requested = Signal()
+    save_requested = Signal()
     cancel_requested = Signal()
     geometry_changed = Signal()
 
@@ -312,6 +367,11 @@ class InlineTableWidget(QWidget):
             self.table.setSelectionMode(
                 QTableWidget.SelectionMode.ContiguousSelection
             )
+            cells = _CellDelegate(self.table)
+            cells.save_requested.connect(self._save)
+            self.table.setItemDelegate(cells)
+            # A cell that gained a line re-fits the rows, so the new line shows.
+            self.table.itemChanged.connect(lambda *_: self.geometry_changed.emit())
             app = QApplication.instance()
             if app is not None:
                 app.focusChanged.connect(self._on_focus_changed)
@@ -430,6 +490,7 @@ class InlineTableWidget(QWidget):
         tw.resizeRowsToContents()
         self.geometry_changed.emit()
 
+    # Requirements: MELLON-EDIT-SRS-210
     def _sync_texts(self) -> None:
         """Pull the live cell texts from the widget back into the model."""
         m = self.model
@@ -452,6 +513,7 @@ class InlineTableWidget(QWidget):
         self._rebuild()
         self.table.setFocus()
 
+    # Requirements: MELLON-EDIT-SRS-213
     def add_row(self, above: bool) -> None:
         r = self.current_row()
         self._apply(self.model.insert_row, r if above else r + 1)
@@ -459,6 +521,7 @@ class InlineTableWidget(QWidget):
     def delete_row(self) -> None:
         self._apply(self.model.delete_row, self.current_row())
 
+    # Requirements: MELLON-EDIT-SRS-216
     def add_column(self, left: bool) -> None:
         c = self.current_column()
         self._apply(self.model.insert_col, c if left else c + 1)
@@ -466,6 +529,7 @@ class InlineTableWidget(QWidget):
     def delete_column(self) -> None:
         self._apply(self.model.delete_col, self.current_column())
 
+    # Requirements: MELLON-EDIT-SRS-221
     def merge_selection(self) -> None:
         rect = self._selection_rect()
         if rect is None:
@@ -478,6 +542,7 @@ class InlineTableWidget(QWidget):
     def split_selection(self) -> None:
         self._apply(self.model.split, self.current_row(), self.current_column())
 
+    # Requirements: MELLON-EDIT-SRS-226
     def toggle_header_row(self) -> None:
         r = self.current_row()
         if not (0 <= r < self.model.nrows):
@@ -488,6 +553,7 @@ class InlineTableWidget(QWidget):
 
         self._apply(_toggle)
 
+    # Requirements: MELLON-EDIT-SRS-227
     def set_column_alignment(self, name: str) -> None:
         c = self.current_column()
         if not (0 <= c < self.model.ncols):
@@ -541,18 +607,26 @@ class InlineTableWidget(QWidget):
 
     # --- commit / cancel ------------------------------------------------
 
-    def _commit(self) -> None:
-        if self._committing:
-            return
-        table = self.to_table()
-        problems = table_geometry_errors(table)
+    def _table_is_valid(self) -> bool:
+        problems = table_geometry_errors(self.to_table())
         if problems:
-            QMessageBox.warning(
+            plain.warning(
                 self, "Invalid table", "Cannot save table:\n" + "\n".join(problems)
             )
+        return not problems
+
+    def _commit(self) -> None:
+        if self._committing or not self._table_is_valid():
             return
         self._committing = True
         self.commit_requested.emit()
+
+    def _save(self) -> None:
+        """MELLON-GUI-SRS-165: Ctrl+Enter in a cell's editor saves the table
+        with the cell's text; the table editor stays open for more edits."""
+        if self._committing or not self._table_is_valid():
+            return
+        self.save_requested.emit()
 
     def _on_focus_changed(self, _old, now) -> None:
         if not self._armed or now is None or self._committing:
@@ -576,6 +650,7 @@ class InlineTableWidget(QWidget):
             # Underlying C++ object already deleted (editor closed) — ignore.
             pass
 
+    # Requirements: MELLON-GUI-SRS-166
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
         key = event.key()
         if key == Qt.Key.Key_Escape:

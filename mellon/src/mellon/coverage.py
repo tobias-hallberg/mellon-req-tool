@@ -67,6 +67,9 @@ class CoverageReport:
     coverage_percent: float
 
 
+# Requirements: MELLON-CHECK-SRS-107, MELLON-CHECK-SRS-108, MELLON-TRACE-SRS-182,
+#   MELLON-TRACE-SRS-183, MELLON-TRACE-SRS-184, MELLON-TRACE-SRS-186, MELLON-TRACE-SRS-188,
+#   MELLON-TRACE-SRS-197
 def coverage_report(
     docs: dict[str, LoadedDoc],
     source_doc: str,
@@ -106,11 +109,17 @@ def coverage_report(
                     incoming_index.get(link.target_id, 0) + 1
                 )
 
+    # MELLON-CHECK-SRS-107, -108: count each object of the document once, in
+    # outline order, then the objects the outline leaves out. An outline that
+    # names an object twice, or misses one, doesn't change the counts.
+    ordered: dict[str, None] = dict.fromkeys(
+        obj_id for obj_id in source.iter_outline_ids() if obj_id in source.objects
+    )
+    ordered.update(dict.fromkeys(sorted(source.objects)))
+
     rows: list[CoverageRow] = []
-    for obj_id in source.iter_outline_ids():
-        obj = source.objects.get(obj_id)
-        if obj is None:
-            continue
+    for obj_id in ordered:
+        obj = source.objects[obj_id]
         if not include_headings and obj.attrs.get("type") == "Heading":
             continue
 
@@ -167,6 +176,7 @@ def coverage_report(
     )
 
 
+# Requirements: MELLON-TRACE-SRS-184
 def _reaches(
     edges: tuple[TraceEdge, ...], target_doc: str, link_type: str | None
 ) -> bool:

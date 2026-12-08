@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-42">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_settings.py::test_native_preferences_stay_when_the_ini_file_cannot_be_written</attr>
-  <description>Make the INI file unwritable and start the migration; the native store keeps its preferences.</description>
-</object>

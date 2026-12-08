@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-61">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_empty_repository_offers_to_create_a_document
-tests/test_docmap.py::test_empty_map_has_a_layout</attr>
-  <description>Open a repository without documents; the map says there are none and its New Document button opens the New Document dialog.</description>
-</object>

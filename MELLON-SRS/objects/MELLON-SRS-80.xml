@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-80">
-  <attr name="type">Information</attr>
-  <attr name="status">Draft</attr>
-  <description>A repository can keep its documents in folders, for example System, Software and Hardware, to any depth. A folder that is not itself a document is a grouping folder. A document is still named by its id alone, wherever its folder is.</description>
-</object>

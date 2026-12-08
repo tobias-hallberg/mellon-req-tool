@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-77">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_repo.py::test_load_all_reports_both_documents_with_a_duplicate_id</attr>
-  <description>Copy a document into a second folder; both copies fail to load, each naming the other's folder, and the other documents load.</description>
-</object>

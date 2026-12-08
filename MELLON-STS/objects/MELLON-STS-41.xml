@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-41">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_settings.py::test_earlier_native_preferences_move_to_the_ini_file
-tests/test_gui_settings.py::test_earlier_registry_preferences_move_and_the_key_is_deleted
-tests/test_gui_settings.py::test_no_native_preferences_leaves_no_ini_file</attr>
-  <description>Leave preferences in the native store, one of them also in the INI file, and start the migration; the INI file holds every key with its own value winning, the native store is empty (on Windows its registry key is deleted), and a second run moves nothing. With no native preferences, no INI file is created.</description>
-</object>

@@ -308,3 +308,120 @@ def test_object_at_commit_dialog_renders_snapshot(window, qtbot) -> None:
     assert dialog._description.isReadOnly()
     # Attribute rows reflect the historical attrs map.
     assert dialog._attrs_form.rowCount() == len(snapshot.object.attrs)
+
+
+# MELLON-VER-SRS blind tests
+from PySide6.QtWidgets import QAbstractItemView, QTabWidget  # noqa: E402
+
+from mellon.gui.panels.history_tab import HistoryTab  # noqa: E402
+from tests.ver_support import (  # noqa: E402
+    _button,
+    _grid_index,
+    _make_repo,
+    _open_editor,
+    _texts,
+    _two_status_commits,
+)
+
+
+def test_ver_srs_230_history_tab_view_at_this_commit_shows_values_from_that_commit(tmp_path, qtbot, ui):
+    """MELLON-VER-SRS-230: the History tab's View at this commit… shows the
+    object's attribute values and description from the selected commit."""
+    root = _make_repo(tmp_path / "repo")
+    first, _ = _two_status_commits(root)
+    w = _open_editor(qtbot, root, writable=False)
+    w.grid_pane.table.setCurrentIndex(_grid_index(w, "CHILD-0", "Description"))
+    tabs = w.right_pane.findChildren(QTabWidget)[0]
+    tabs.setCurrentIndex([tabs.tabText(i) for i in range(tabs.count())].index("History"))
+    hist = w.findChildren(HistoryTab)[0]
+    hist.refresh()
+    qtbot.wait(50)
+    view = [v for v in hist.findChildren(QAbstractItemView) if v.model() and v.model().rowCount() and v.model().columnCount() > 1][0]
+    m = view.model()
+    rows = [r for r in range(m.rowCount()) if first.startswith(str(m.data(m.index(r, 0))))]
+    assert rows, f"the History tab doesn't list {first[:7]}"
+    view.selectRow(rows[0])
+    qtbot.wait(20)
+
+    _button(hist, "View at this commit").click()
+    qtbot.wait(20)
+
+    assert ui.object_dialogs, "View at this commit… showed nothing"
+    shown = "\n".join(_texts(ui.object_dialogs[-1]))
+    assert "Draft" in shown and "Text of CHILD-0." in shown, shown
+    assert "Approved text." not in shown
+
+
+# --- code view findings (CV-STORE-*) ---
+
+_CV_TABLE = (
+    "  <table>\n    <columns><col/><col/></columns>\n"
+    "    <row><cell>a</cell><cell>b</cell></row>\n  </table>\n")
+
+
+@pytest.mark.parametrize("case", ["table", "duplicate-attr", "id-mismatch", "not-well-formed",
+                                  "link-without-type"])
+def test_store_srs_83_85_90_object_at_a_commit_is_read_by_the_format_rules(
+        window, case) -> None:
+    """CV-STORE-13, MELLON-STORE-SRS-83, -85 and -90: an object as stored at a commit is
+    read by the same rules as the working copy: its table is shown; two attr elements of
+    one name, an id that isn't the file's name, a file that isn't well-formed XML, or a
+    link without a type are load errors, not guesses."""
+    from mellon.service import ErrorCode, ServiceError
+
+    w, dst = window
+    obj_id = "VCU3-SyRS-47"
+    path = dst / "VCU3-SyRS" / "objects" / f"{obj_id}.xml"
+    text = path.read_text(encoding="utf-8")
+    if case == "table":
+        text = text.replace("</object>", _CV_TABLE + "</object>")
+    elif case == "duplicate-attr":
+        text = text.replace("<description>",
+                            '<attr name="type">Heading</attr>\n  <attr name="type">Note</attr>'
+                            "\n  <description>")
+    elif case == "id-mismatch":
+        text = text.replace(f'id="{obj_id}"', 'id="VCU3-SyRS-9"')
+    elif case == "not-well-formed":
+        text = text.replace("</object>", "")
+    else:
+        (dst / "VCU3-SyRS" / "links").mkdir(exist_ok=True)
+        (dst / "VCU3-SyRS" / "links" / f"{obj_id}.xml").write_text(
+            f'<?xml version="1.0" encoding="UTF-8"?>\n<links source="{obj_id}">\n'
+            '  <link target-doc="VCU3-StRS" target-id="VCU3-StRS-1"/>\n</links>\n',
+            encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
+    repo = pygit2.Repository(str(dst))
+    repo.index.add_all()
+    repo.index.write()
+    sig = pygit2.Signature("t", "t@x")
+    repo.create_commit("HEAD", sig, sig, case, repo.index.write_tree(), [repo.head.target])
+
+    if case == "table":
+        snapshot = w.controller.object_at_commit("VCU3-SyRS", obj_id, "HEAD")
+        assert snapshot.object.table is not None
+        return
+    with pytest.raises(ServiceError) as ei:
+        w.controller.object_at_commit("VCU3-SyRS", obj_id, "HEAD")
+    assert ei.value.code is ErrorCode.LOAD, ei.value
+
+
+def test_ver_srs_230_view_at_this_commit_shows_values_as_their_file_holds_them(window, qtbot) -> None:
+    """MELLON-VER-SRS-230 (CV-VER-15): a value holding markup shows in View at
+    this commit as its file holds it, not as formatted text."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+
+    from mellon import set_attribute
+    from mellon.gui.dialogs.object_at_commit import ObjectAtCommitDialog
+    from tests.gui_support import _git_commit_all
+
+    w, repo = window
+    value = "<b>Approved</b> <s>Draft</s>"
+    set_attribute(repo / "VCU3-SRS", "VCU3-SRS-1", "rationale", value)
+    _git_commit_all(repo, "Rationale with markup")
+    snapshot = w.controller.object_at_commit("VCU3-SRS", "VCU3-SRS-1", "HEAD")
+    dialog = ObjectAtCommitDialog(snapshot)
+    qtbot.addWidget(dialog)
+    shown = [lab for lab in dialog.findChildren(QLabel) if lab.text() == value]
+    assert shown, "View at this commit shows no label with the stored value"
+    assert all(lab.textFormat() == Qt.TextFormat.PlainText for lab in shown)

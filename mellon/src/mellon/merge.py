@@ -11,13 +11,15 @@ base, ours (HEAD) and theirs (MERGE_HEAD) — and works out, per document:
 
 - **Renumbered:** an id both branches created for different objects isn't a
   conflict. The object committed later yields: its branch is rewritten as if
-  it had used the next id free on both branches from the start — its object,
-  links and figure files, its outline ref, and every link that branch made to
-  it, in any document.
+  it had used the next id neither branch has given out from the start (at or
+  above both sides' next object number) — its object, links and figure
+  files, its outline ref, and every link that branch made to it, in any
+  document.
 - **Merged by itself:** a file or field changed on one side only takes that
   side. Objects merge field by field (each attribute, the text, the table),
   links files as sets of links, a manifest's outline by object position and
-  its properties field by field.
+  its properties field by field. The merged manifest's next object number is
+  the highest of both sides' and one more than its highest object number.
 - **Merged by hand:** a field both branches changed differently — an
   object's text or an attribute, a table, a figure, a metadata field, an
   attribute definition, a view, a filter, the rules — and an object deleted
@@ -46,6 +48,14 @@ from lxml import etree
 
 from .editor import EditorError, _sanitize_text
 from .git_ops import GitError, _replace_file, discover_repo
+from .loader import entry_problem
+from .schema import (
+    NEXT_OBJECT_NUMBER_ATTR,
+    is_document_id,
+    is_object_id,
+    object_number,
+    whole_number,
+)
 
 Side = Literal["ours", "theirs"]
 # text: merged text to type in; value / whole: "ours" or "theirs"
@@ -135,6 +145,7 @@ class _State:
     dirs: tuple[str, ...] = ()
 
 
+# Requirements: MELLON-VER-SRS-309, MELLON-VER-SRS-310
 def _open(root: Path) -> _State:
     try:
         repo, git_root = discover_repo(root)
@@ -166,6 +177,7 @@ def _open(root: Path) -> _State:
     return st
 
 
+# Requirements: MELLON-VER-SRS-325
 def _doc_files(repo: pygit2.Repository, tree: pygit2.Tree, prefix: str = "") -> Files:
     """Every file of every document folder (`X/` holding `X/X.xml`) in `tree`,
     at any depth: other folders, except dot-folders, are searched in turn."""
@@ -290,6 +302,7 @@ def _description(obj_data: bytes | None, limit: int | None = None) -> str:
 # --- renumbering -----------------------------------------------------------------
 
 
+# Requirements: MELLON-VER-SRS-331
 def _find_renumbered(st: _State) -> list[Renumbered]:
     out: list[Renumbered] = []
     for doc in st.dirs:
@@ -303,7 +316,13 @@ def _find_renumbered(st: _State) -> list[Renumbered]:
         both = [i for i in both if st.ours[ours_ids[i]] != st.theirs[theirs_ids[i]]]
         if not both:
             continue
-        next_n = _max_number(_name(doc), base_ids, ours_ids, theirs_ids) + 1
+        # MELLON-VER-SRS-65: no lower than either side's next object number,
+        # so a number one side used and deleted isn't given out again.
+        next_n = max(
+            _max_number(_name(doc), base_ids, ours_ids, theirs_ids) + 1,
+            _recorded_number(st.ours, doc),
+            _recorded_number(st.theirs, doc),
+        )
         for obj_id in both:
             path = ours_ids[obj_id]
             t_ours = _added_time(st, st.ours_commit, path)
@@ -321,22 +340,34 @@ def _find_renumbered(st: _State) -> list[Renumbered]:
     return out
 
 
-def _id_sort_key(obj_id: str) -> tuple[int, str]:
-    tail = obj_id.rsplit("-", 1)[-1]
-    return (int(tail), obj_id) if tail.isdigit() else (-1, obj_id)
+def _id_sort_key(obj_id: str) -> tuple[int, int, str]:
+    # MELLON-VER-SRS-65: any object ID sorts, so none stops the renumbering.
+    # A number is ASCII digits only, as in an object number; an ID without
+    # one comes after those with one, by its text.
+    number = whole_number(obj_id.rsplit("-", 1)[-1])
+    return (0, number, obj_id) if number is not None else (1, 0, obj_id)
+
+
+def _recorded_number(files: Files, doc: str) -> int:
+    """The next object number the manifest of the document folder `doc` in
+    `files` records; 0 when it records none, or none that's a whole number."""
+    data = files.get(f"{doc}/{_name(doc)}.xml")
+    if data is None:
+        return 0
+    try:
+        return whole_number(_parse(data).get(NEXT_OBJECT_NUMBER_ATTR)) or 0
+    except etree.XMLSyntaxError:
+        return 0
 
 
 def _max_number(doc: str, *id_maps: Mapping[str, str]) -> int:
-    prefix = f"{doc}-"
-    numbers = [
-        int(i[len(prefix):])
-        for ids in id_maps
-        for i in ids
-        if i.startswith(prefix) and i[len(prefix):].isdigit()
-    ]
-    return max(numbers, default=-1)
+    # MELLON-VER-SRS-65: the highest object number; an ID without one (not
+    # ASCII digits, or too long to read) has none and is passed over.
+    numbers = (object_number(i, doc) for ids in id_maps for i in ids)
+    return max((n for n in numbers if n is not None), default=-1)
 
 
+# Requirements: MELLON-VER-SRS-331
 def _added_time(st: _State, tip: pygit2.Commit, path: str) -> int:
     """Commit time of the first commit on `tip`'s side that has `path`."""
     walker = st.repo.walk(
@@ -353,6 +384,7 @@ def _added_time(st: _State, tip: pygit2.Commit, path: str) -> int:
     return tip.commit_time
 
 
+# Requirements: MELLON-VER-SRS-337, MELLON-VER-SRS-338, MELLON-VER-SRS-339
 def _renumber(files: Files, renames: Mapping[tuple[str, str], str]) -> Files:
     """`files` as if the renamed objects had their new ids from the start.
     `renames` is keyed by (document folder, old id).
@@ -414,6 +446,7 @@ class _Hand:
     deleted_on: Side | None = None
 
 
+# Requirements: MELLON-VER-SRS-314, MELLON-VER-SRS-345, MELLON-VER-SRS-353, MELLON-VER-SRS-354
 def _three_way(
     b: Mapping[str, str | None],
     o: Mapping[str, str | None],
@@ -485,6 +518,7 @@ def _object_label(key: str) -> str:
     return {"description": "Text", "table": "Table"}.get(key, key)
 
 
+# Requirements: MELLON-VER-SRS-314
 def _merge_object(
     b: bytes | None, o: bytes, t: bytes, edits: Mapping[str, str], hand: _Hand
 ) -> bytes:
@@ -515,6 +549,7 @@ def _merge_object(
     return _dump(root)
 
 
+# Requirements: MELLON-VER-SRS-315, MELLON-VER-SRS-316, MELLON-VER-SRS-317
 def _merge_links(b: bytes | None, o: bytes | None, t: bytes | None) -> bytes | None:
     """Links merge as a set keyed by target. A link changed on both sides
     (another type or ack) keeps ours; one deleted and changed on the other
@@ -555,6 +590,7 @@ def _links_of(data: bytes | None) -> tuple[str | None, dict[tuple, dict]]:
     return root.get("source"), links
 
 
+# Requirements: MELLON-VER-SRS-319
 def _merge_manifest(
     b: bytes | None,
     o: bytes,
@@ -581,6 +617,7 @@ def _merge_manifest(
     return _dump(root)
 
 
+# Requirements: MELLON-VER-SRS-321, MELLON-VER-SRS-346, MELLON-VER-SRS-349
 def _merge_properties(
     b: bytes | None, o: bytes, t: bytes, edits: Mapping[str, str], hand: _Hand
 ) -> etree._Element:
@@ -708,6 +745,7 @@ def _preorder(nodes: list[_Node]) -> Iterator[str]:
         yield from _preorder(sub)
 
 
+# Requirements: MELLON-VER-SRS-319, MELLON-VER-SRS-320
 def _merge_outline(
     base: list[_Node], ours: list[_Node], theirs: list[_Node]
 ) -> list[_Node]:
@@ -818,6 +856,8 @@ class _Outcome:
     outside: list[str]
 
 
+# Requirements: MELLON-VER-SRS-309, MELLON-VER-SRS-313, MELLON-VER-SRS-325, MELLON-VER-SRS-339,
+#   MELLON-VER-SRS-345, MELLON-VER-SRS-349, MELLON-VER-SRS-350
 def _compute(
     st: _State,
     edits: Mapping[str, Mapping[str, str]],
@@ -919,6 +959,7 @@ def _merged_file(st: _State, results: Mapping[str, bytes | None], path: str):
     return staged if staged is not None else st.ours.get(path)
 
 
+# Requirements: MELLON-VER-SRS-352
 def _traces(
     st: _State, results: Mapping[str, bytes | None], obj_path: str
 ) -> tuple[Linked, ...]:
@@ -948,6 +989,7 @@ def _git_merged(st: _State, path: str) -> bytes | None:
     return st.repo[entry.id].data
 
 
+# Requirements: MELLON-VER-SRS-296
 def pending(root: str | Path) -> tuple[str, ...] | None:
     """The conflicted paths of the merge in progress at `root`; None when
     no merge is in progress (or `root` isn't in a git repository)."""
@@ -960,6 +1002,7 @@ def pending(root: str | Path) -> tuple[str, ...] | None:
     return _conflicted_paths(repo)
 
 
+# Requirements: MELLON-VER-SRS-300
 def _conflicted_paths(repo: pygit2.Repository) -> tuple[str, ...]:
     conflicts = repo.index.conflicts
     if conflicts is None:
@@ -998,6 +1041,62 @@ def plan(root: str | Path) -> MergePlan:
     )
 
 
+# Requirements: MELLON-VER-SRS-360, MELLON-VER-SRS-366
+# A view's or filter's file name, as the editor makes it.
+_SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+
+
+# Requirements: MELLON-VER-SRS-329
+def _format_path(path: str, dirs: Iterable[str]) -> bool:
+    """Whether ``path`` (posix-style, from a merge's trees) names a file the
+    on-disk format defines, inside a document folder of `dirs`: the manifest,
+    the rules file, or an object's file, links file or figure, or a view or
+    filter. The grouping folders above the document folder are plain names
+    that don't start with a dot."""
+    owner = _owner(path, dirs)
+    if owner is None:
+        return False
+    groups = owner.split("/")[:-1]
+    if any(not g or g.startswith(".") or g in (".", "..") for g in groups):
+        return False
+    doc = _name(owner)
+    parts = [doc, *path[len(owner) + 1:].split("/")]
+    if not is_document_id(doc):
+        return False
+    if len(parts) == 2:
+        return parts[1] in (f"{doc}.xml", f"{doc}.rules.xml")
+    if len(parts) != 3:
+        return False
+    sub, name = parts[1], parts[2]
+    stem, _, ext = name.rpartition(".")
+    if sub in ("objects", "links"):
+        return ext == "xml" and is_object_id(doc, stem)
+    if sub == "figures":
+        return ext == "svg" and is_object_id(doc, stem)
+    if sub in ("views", "filters"):
+        return ext == "xml" and _SLUG.fullmatch(stem) is not None
+    return False
+
+
+def _check_writable(root: Path, paths: Iterable[str], dirs: Iterable[str]) -> None:
+    """Refuse the whole resolution, before anything is written, if a path
+    isn't a document file or reaches it through a link (MELLON-VER-SRS-329)."""
+    dirs = tuple(dirs)
+    for path in sorted(paths):
+        if not _format_path(path, dirs):
+            raise MergeError(
+                f"the merge holds {path!r}, which isn't a document file; "
+                "resolve it with git"
+            )
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            entry = root.joinpath(*parts[:depth])
+            why = entry_problem(entry)
+            if why is not None:
+                raise MergeError(f"{entry}: {why}; Mellon doesn't write through it")
+
+
+# Requirements: MELLON-VER-SRS-329
 def resolve(
     root: str | Path,
     *,
@@ -1015,8 +1114,12 @@ def resolve(
     root = Path(root).resolve()
     st = _open(root)
     results = _compute(st, edits or {}, delete).results
+    _check_writable(root, results, st.dirs)
     for doc in {_owner(p, st.dirs) for p in results} - {None}:
-        _reconcile_outline(root, doc, results)
+        _reconcile_outline(st, root, doc, results)
+        # MELLON-VER-SRS-64: each document the merge writes gets its next
+        # object number.
+        _record_next_number(st, root, doc, results)
 
     index = st.repo.index
     done: list[str] = []
@@ -1039,7 +1142,7 @@ def resolve(
 
 
 def _reconcile_outline(
-    root: Path, doc: str, results: dict[str, bytes | None]
+    st: _State, root: Path, doc: str, results: dict[str, bytes | None]
 ) -> None:
     """Make the outline list exactly the objects the merge keeps.
 
@@ -1051,10 +1154,11 @@ def _reconcile_outline(
     if data is None and manifest in results:
         return  # the document itself goes
     if data is None:
-        path = root / manifest
-        if not path.is_file():
+        # MELLON-VER-SRS-366: the manifest as the merge leaves it, not the
+        # work tree's, which a resolve that failed partway may have written.
+        data = _merged_file(st, results, manifest)
+        if data is None:
             return
-        data = path.read_bytes()
     try:
         doc_root = _parse(data)
     except etree.XMLSyntaxError:
@@ -1062,13 +1166,7 @@ def _reconcile_outline(
     outline = doc_root.find("outline")
     if outline is None:
         return
-    objects = {
-        p.stem for p in (root / doc / "objects").glob("*.xml")
-    } if (root / doc / "objects").is_dir() else set()
-    for path, content in results.items():
-        if path.startswith(f"{doc}/objects/") and path.endswith(".xml"):
-            stem = path.rsplit("/", 1)[-1][:-4]
-            (objects.add if content is not None else objects.discard)(stem)
+    objects = _merged_objects(root, doc, results)
     changed = False
     for ref in list(outline.iter("ref")):
         if ref.get("id") not in objects:
@@ -1083,4 +1181,52 @@ def _reconcile_outline(
         etree.SubElement(outline, "ref", id=obj_id)
         changed = True
     if changed:
+        results[manifest] = _dump(doc_root)
+
+
+def _merged_objects(
+    root: Path, doc: str, results: Mapping[str, bytes | None]
+) -> set[str]:
+    """The ids of the objects `doc` keeps: the work tree's, as the merge
+    leaves them."""
+    objects = {
+        p.stem for p in (root / doc / "objects").glob("*.xml")
+    } if (root / doc / "objects").is_dir() else set()
+    for path, content in results.items():
+        if path.startswith(f"{doc}/objects/") and path.endswith(".xml"):
+            stem = path.rsplit("/", 1)[-1][:-4]
+            (objects.add if content is not None else objects.discard)(stem)
+    return objects
+
+
+def _record_next_number(
+    st: _State, root: Path, doc: str, results: dict[str, bytes | None]
+) -> None:
+    """Set the merged manifest's next object number, so neither side's new
+    objects nor a renumbered one can have their ids given out again."""
+    manifest = f"{doc}/{_name(doc)}.xml"
+    data = results.get(manifest)
+    if data is None and manifest in results:
+        return  # the document itself goes
+    if data is None:
+        # MELLON-VER-SRS-366: the manifest as the merge leaves it, not the
+        # work tree's, which a resolve that failed partway may have written.
+        data = _merged_file(st, results, manifest)
+        if data is None:
+            return
+    try:
+        doc_root = _parse(data)
+    except etree.XMLSyntaxError:
+        return
+    numbers = (object_number(i, _name(doc)) for i in _merged_objects(root, doc, results))
+    highest = max((n for n in numbers if n is not None), default=-1)
+    # MELLON-VER-SRS-64: the highest of both sides' numbers and one more than
+    # the merged document's highest object number.
+    number = str(max(
+        _recorded_number(st.ours, doc),
+        _recorded_number(st.theirs, doc),
+        highest + 1,
+    ))
+    if doc_root.get(NEXT_OBJECT_NUMBER_ATTR) != number:
+        doc_root.set(NEXT_OBJECT_NUMBER_ATTR, number)
         results[manifest] = _dump(doc_root)

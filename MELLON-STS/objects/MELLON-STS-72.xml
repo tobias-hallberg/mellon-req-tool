@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-72">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_map_follows_the_theme</attr>
-  <description>Switch between the light and dark themes; the map's colours follow.</description>
-</object>

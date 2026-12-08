@@ -2,7 +2,9 @@
 
 Editable widgets are always shown when the window isn't read-only. Each field
 auto-commits as it loses focus (`editingFinished` for QLineEdit, focus-out
-event for the description QTextEdit) or when its value changes (QComboBox).
+event for the description QTextEdit) or when its value changes (QComboBox,
+for enum and boolean attributes). An integer, real or date that doesn't fit
+its kind is refused rather than saved.
 On read-only the same fields render as plain QLabels.
 
 The pane-header bar and collapsed rail live on the parent `RightPane` — this
@@ -36,13 +38,16 @@ from ...suspects import LinkState
 from ...validator import effective_directives
 from .. import icons
 from ..controller import RepoController
+from ..delegates import misfit_message
 from ..models.objects_grid import STALE_EDIT_MESSAGE
 from ..theme import ThemeManager
+from .. import plain
 
 
 class Inspector(QWidget):
     EMPTY_MESSAGE = "Select a requirement to view details."
 
+    # Requirements: MELLON-EDIT-SRS-126
     def __init__(self, controller: RepoController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
@@ -62,10 +67,11 @@ class Inspector(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.setMinimumWidth(0)
 
-        self._id_label = QLabel()
+        # Requirements: MELLON-GUI-SRS-122
+        self._id_label = plain.label()
         self._id_label.setStyleSheet("font-weight: bold; font-size: 10pt;")
         self._id_label.setWordWrap(False)
-        self._breadcrumb = QLabel()
+        self._breadcrumb = plain.label()
         self._breadcrumb.setStyleSheet("color: palette(mid);")
         self._breadcrumb.setWordWrap(True)
         self._empty = QLabel(self.EMPTY_MESSAGE)
@@ -164,6 +170,7 @@ class Inspector(QWidget):
         if doc_id == self._current_doc_id and obj_id == self._current_obj_id:
             self._repopulate()
 
+    # Requirements: MELLON-EDIT-SRS-124, MELLON-GUI-SRS-55
     def _repopulate(self) -> None:
         if self._current_doc_id is None or self._current_obj_id is None:
             return
@@ -206,6 +213,7 @@ class Inspector(QWidget):
             return  # doc no longer loads / object gone: the next reload says so
         self._populate_links(view)
 
+    # Requirements: MELLON-EDIT-SRS-131, MELLON-EDIT-SRS-135, MELLON-GUI-SRS-71, MELLON-GUI-SRS-73
     def _populate_attrs(self, doc_id: str, attrs: dict[str, str]) -> None:
         self._clear_form(self._attrs_form)
         self._attr_widgets = {}
@@ -231,35 +239,43 @@ class Inspector(QWidget):
             label_text = f"{label_text}:"
 
             if self._read_only:
-                self._attrs_form.addRow(label_text, QLabel(value))
+                # MELLON-GUI-SRS-122: a value or name holding markup shows as written.
+                value_label = plain.label(value)
+                self._attrs_form.addRow(plain.form_label(label_text, value_label), value_label)
                 continue
 
-            if schema is not None and schema.kind == "enum":
+            if schema is not None and schema.kind in ("enum", "boolean"):
                 cb = QComboBox()
-                cb.addItems(list(schema.options))
-                # An empty value (or one not among the options) shows as no
-                # selection, not as the first option it doesn't hold — which
-                # also couldn't be picked then, as picking it is no change.
+                # MELLON-EDIT-SRS-130, -131: an empty entry first, as in the
+                # grid, so a value can be cleared and an empty one shows empty.
+                if schema.kind == "enum":
+                    cb.addItems(["", *schema.options])
+                else:
+                    cb.addItems(["", "true", "false"])
+                # A value not among the entries shows as no selection, not as
+                # an entry it doesn't hold.
                 cb.setCurrentIndex(cb.findText(value))
                 # Connect after setCurrentIndex so the initial population
-                # doesn't trigger a spurious commit.
-                cb.currentTextChanged.connect(
-                    lambda _text, n=name, w=cb: self._commit_attr(n, w)
+                # doesn't trigger a spurious commit. The index, not the text:
+                # from no selection to the empty entry is a change too.
+                cb.currentIndexChanged.connect(
+                    lambda _i, n=name, w=cb: self._commit_attr(n, w)
                 )
-                self._attrs_form.addRow(label_text, cb)
+                self._attrs_form.addRow(plain.form_label(label_text, cb), cb)
                 self._attr_widgets[name] = cb
             else:
                 le = QLineEdit(value)
                 le.editingFinished.connect(
                     lambda n=name, w=le: self._commit_attr(n, w)
                 )
-                self._attrs_form.addRow(label_text, le)
+                self._attrs_form.addRow(plain.form_label(label_text, le), le)
                 self._attr_widgets[name] = le
 
     def _populate_description(self, text: str) -> None:
         self._description.setPlainText(text)
         self._description.setReadOnly(self._read_only)
 
+    # Requirements: MELLON-TRACE-SRS-34
     def _populate_links(self, view) -> None:
         self._outgoing.clear()
         if view.outgoing:
@@ -278,6 +294,7 @@ class Inspector(QWidget):
         else:
             self._incoming.addItem(QListWidgetItem("(none)"))
 
+    # Requirements: MELLON-GUI-SRS-122, MELLON-TRACE-SRS-90, MELLON-TRACE-SRS-135
     def _add_outgoing_row(self, status) -> None:
         """Build a compound row widget for one outgoing link.
 
@@ -302,14 +319,14 @@ class Inspector(QWidget):
         else:
             tag_color = tokens["err"]
         label = QLabel(
-            f'{link.type}  →  {link.target_doc}/{link.target_id}  '
+            f'{plain.esc(link.type)}  →  {plain.esc(link.target_doc)}/{plain.esc(link.target_id)}  '
             f'<span style="color:{tag_color}; font-weight:600;">[{tag}]</span>'
         )
         label.setTextFormat(Qt.TextFormat.RichText)
         label.setWordWrap(True)
         label.setMinimumWidth(0)
         if status.reason and state != "ok":
-            label.setToolTip(status.reason)
+            label.setToolTip(plain.text(status.reason))
         layout.addWidget(label, 1)
 
         if (
@@ -333,6 +350,7 @@ class Inspector(QWidget):
         self._outgoing.addItem(item)
         self._outgoing.setItemWidget(item, row)
 
+    # Requirements: MELLON-TRACE-SRS-135
     def _acknowledge_link(self, status) -> None:
         """Write @ack=<current_hash> on the single suspect link."""
         doc_id = self._current_doc_id
@@ -353,6 +371,7 @@ class Inspector(QWidget):
         self._controller.edit_succeeded.emit(doc_id, obj_id, "ack")
         self._controller.reload_document(doc_id)
 
+    # Requirements: MELLON-TRACE-SRS-100
     def _on_link_activated(self, item: QListWidgetItem) -> None:
         payload = item.data(Qt.ItemDataRole.UserRole + 1)
         if not isinstance(payload, tuple) or len(payload) != 2:
@@ -360,6 +379,7 @@ class Inspector(QWidget):
         target_doc, target_id = payload
         self._controller.select_object(target_doc, target_id)
 
+    # Requirements: MELLON-TRACE-SRS-26, MELLON-TRACE-SRS-101
     def _on_outgoing_menu(self, pos: QPoint) -> None:
         item = self._outgoing.itemAt(pos)
         if item is None:
@@ -448,6 +468,7 @@ class Inspector(QWidget):
 
     # --- auto-commit ---------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-71
     def eventFilter(self, obj, event):  # type: ignore[override]
         if obj is self._description and event.type() == QEvent.Type.FocusOut:
             self._commit_description()
@@ -462,6 +483,7 @@ class Inspector(QWidget):
                 self._commit_attr(name, widget)
         self._commit_description()
 
+    # Requirements: MELLON-EDIT-SRS-5, MELLON-EDIT-SRS-125
     def _commit_attr(self, name: str, widget: QWidget) -> None:
         if (
             self._read_only
@@ -493,6 +515,15 @@ class Inspector(QWidget):
             return
         doc_id = self._current_doc_id
         obj_id = self._current_obj_id
+        # MELLON-EDIT-SRS-132 to -134: a typed value that doesn't fit the
+        # attribute's kind is refused; the field shows the saved value again.
+        schema = self._controller.document(doc_id).attribute(name)
+        problem = misfit_message(schema, new_value) if schema is not None else None
+        if problem:
+            if isinstance(widget, QLineEdit):
+                widget.setText(self._original_attrs.get(name, ""))
+            self._controller.edit_failed.emit(doc_id, obj_id, name, problem)
+            return
         try:
             self._controller.require_service().set_attribute(
                 doc_id, obj_id, name, new_value
@@ -507,6 +538,7 @@ class Inspector(QWidget):
         # signal that got us here (a use-after-free crash).
         QTimer.singleShot(0, self, lambda: self._controller.refresh_object(doc_id, obj_id))
 
+    # Requirements: MELLON-EDIT-SRS-5, MELLON-EDIT-SRS-125, MELLON-GUI-SRS-49
     def _commit_description(self) -> None:
         if (
             self._read_only

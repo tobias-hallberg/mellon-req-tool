@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-106">
-  <attr name="type">Information</attr>
-  <attr name="status">Draft</attr>
-  <description>The document map shows every document in the repository as a tree that hangs downward: documents with no parent at the top, each other document below its parents. It is the first thing the user sees after opening a repository. It shows how the documents trace to each other and how complete that tracing is, and it is a way to open a document.</description>
-</object>

@@ -1,6 +1,6 @@
 # Usage
 
-This page covers Mellon 0.3.0. Mellon works on **documents**, which are folders inside a git repository. You can work with them in three ways, and all three use the on-disk format described below:
+This page covers Mellon 0.5.0. Mellon works on **documents**, which are folders inside a git repository. You can work with them in three ways, and all three use the on-disk format described below:
 
 - **GUI:** `mellon.exe` from the Windows installer, or `mellon-gui` in a dev environment.
 - **MCP stdio server:** `mellon-mcp`.
@@ -73,7 +73,7 @@ Naming rules (the loader enforces these):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="VCU3-SRS">
+<document id="VCU3-SRS" next-object-number="4">
   <metadata>
     <title>VCU3 Software Requirements Specification</title>
     <author>A. Engineer</author>
@@ -113,6 +113,7 @@ Naming rules (the loader enforces these):
 | Element | Content |
 |---|---|
 | `<document id>` | Root element. `id` must equal the folder name. |
+| `<document next-object-number>` | The next object number, the `n` of the next object id `<document id>-<n>`. A new object gets the higher of it and one more than the highest object number present, and sets it to one more than its own; deleting leaves it, so a deleted object's id isn't given out again. Missing counts as 0, so older manifests, and an older Mellon that doesn't write it, keep working. It must be a whole number of 0 or more in ASCII digits; anything else is `DOC_BAD_NEXT_NUMBER`, and creating then goes by the highest object number present. |
 | `<metadata>` | `<title>`, `<author>`, and `<date>`, all optional. `date` is ISO `YYYY-MM-DD`; anything else is `META_BAD_DATE`. The PDF cover and running header use these fields. The document's issue is **not** stored here (see [Issue tags](#issue-tags)), and a leftover `<issue>` element is ignored. |
 | `<parents>` | One `<parent doc="..."/>` per upstream document. Links may target only this document or a declared parent. The tools refuse anything else, and the validator reports it as `LINK_NOT_ALLOWED`. |
 | `<attributes>` | The attribute schema. Each `<attribute>` has a required `name` and `kind`, an optional `required` (`true`/`false`, default `false`), and an optional `label` (display name, which falls back to `name`; `type` defaults to "Type"). `kind` is one of `enum`, `text`, `integer`, `real`, `boolean`, `date`. An `enum` must list at least one `<option>`, and other kinds must list none. Tools accept attribute names of letters, digits, `-`, and `_`. |
@@ -167,7 +168,7 @@ An object can carry a `<table>` after its `<description>`. By convention its `ty
 - **Spans:** cells are plain text. A covered slot has no `<cell>` of its own, because the spanning cell owns it.
 - **Tiling:** the rows must tile the grid exactly. Every position is covered once, nothing overflows, and no rowspan runs past the last row. The loader rejects a table that breaks this.
 - **Not linkable:** cells can't be linked one by one. This is deliberately not the DOORS cells-as-objects model.
-- **Export:** a table renders as a `longtable`. Header rows at the top of the table repeat on every page it spans, unless a header cell's row span reaches into the body.
+- **Export:** a table renders as a `longtable`. The header rows before the first body row repeat on every page it spans, even when a later header row follows a body row, unless a header cell's row span reaches into the body.
 
 ### Links: `links/<id>.xml`
 
@@ -183,6 +184,7 @@ An object can carry a `<table>` after its `<description>`. By convention its `ty
 - **Required attributes:** `target-doc`, `target-id`, and `type`.
   - `type` is free text. The GUI offers `satisfies`, `verifies`, `refines`, and `implements`.
   - `target-doc` is this document or a declared parent, named by id. Its folder can be anywhere in the repo.
+  - `target-id` must name an object in the working copy when the link is created; Mellon refuses a link to a missing object or document. Copying an object with its links is refused when one of them is broken.
 - **`ack`:** optional. It is the short (7-character) hash of the target's commit that was last reviewed for this link.
   - A new link gets the target's current hash when the target is committed.
   - Otherwise `ack` is left out and the link reads SUSPECT ("never reviewed").
@@ -405,7 +407,7 @@ Acknowledging suspect links has no shortcut; see [the suspect-link workflow](#th
 | Banner | Shown when | Controls |
 |---|---|---|
 | Suspect (amber) | The document has suspect or broken outgoing links. | **Suspects only** narrows the grid to the affected rows. **Ack selected** acknowledges every suspect link on the selected object. |
-| Changed on disk (amber) | When the window is activated, Mellon finds that this document or one of its parents was changed on disk by another window, the MCP server, or a git pull. A figure of this document saved in place (by draw.io) is the exception: its thumbnail just refreshes. | **Reload** (F5). Until you reload, every edit is refused with "Reload first (F5)" so that cached text can't overwrite the change. Text you typed but didn't save is not written. |
+| Changed on disk (amber) | When the window is activated, and again before each edit and each commit, Mellon finds that a file of this document or of one of its parents holds other content than the window last read or wrote: changed by another window, the MCP server, a git client or another program. A file saved again with the same content isn't a change, and neither is an editor's lock or backup file (a name starting with `~$` or `.$`). A figure of this document saved in place (by draw.io) is the exception: its thumbnail just refreshes. | **Reload** (F5). Until you reload, every edit and commit is refused with "Reload first (F5)" so that cached text can't overwrite the change. Text you typed but didn't save is not written; it stays in its field, for you to copy. |
 | Read-only (blue) | Read-only mode is on (hamburger menu → View → Read-only). | **Enable editing**. |
 
 **Delete.** Del always asks for confirmation. Delete is refused in these cases:
@@ -434,21 +436,22 @@ The History tab's **Compare with latest…** compares the whole document at the 
   - On an ordinary object, the figure replaces the requirement text inside the card and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
   - On a heading or a table object, the figure follows the heading or the table, captioned **Figure N** only, since the description already prints there.
   - A plain SVG (not made with draw.io) renders too.
-  - A figure draw.io can't render (an empty diagram) or every figure when draw.io isn't installed prints a placeholder line instead, and a dialog lists the affected objects.
+  - A figure draw.io can't render (an empty diagram, or one it writes no whole PDF for) or every figure when draw.io isn't installed prints a placeholder line instead, and a dialog lists the affected objects.
 - **Traceability:** a document that declares parent documents (Properties, Parents tab) ends with a numbered **Traceability** section on a new page. MCP `export_document` produces the same PDF.
   - A summary: how many objects link to a parent, the count of links in each state, and per parent how many of its objects are covered.
   - **Links to** *parents*: a link table with one row per object in outline order, headings excluded: the object id and each parent object it links to. An object without such a link shows *none*. The column heads repeat on every page.
 - **Suspect links are checked first.** The PDF shows no link states, so before the save dialog Export checks the document's outgoing links. If any are suspect or broken, a warning lists them (the first 10) with **Export anyway** and **Cancel** (the default). MCP `export_document` exports regardless and returns them in `suspect_links`.
   - **Uncovered objects in** *parent*, per parent: the ids of its objects (headings excluded) that no object in this document links to. A parent that fails to load is named instead.
 
-Figures need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`).
+Figures need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
 
 Export needs the `tectonic` binary. Mellon looks for it in this order:
 
 1. `MELLON_TECTONIC`.
 2. `<exe-dir>\tools\` in the installed build, which ships tectonic and a pre-filled TeX cache so that export works offline.
 3. `PATH`.
-4. `<project-root>/tools/` in a source checkout.
+
+Apart from `MELLON_TECTONIC`, a program inside the repository being exported, or directly in the folder Mellon was started in, is never used, and a relative `PATH` entry is skipped: a program committed to a repository must not run on the machine of whoever exports it.
 
 **Preferences.** The GUI remembers the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. They live in one INI file per user, never in the registry:
 
@@ -459,7 +462,7 @@ Deleting the file resets every preference; the documents, views and filters in t
 
 Versions up to 0.3 kept these preferences in Qt's native store (on Windows, the registry under `HKCU\Software\mellon\mellon`). On start, the GUI moves anything it finds there into the INI file, keeping values the file already has, and removes it from the native store.
 
-**Error log.** Unexpected errors are shown in a dialog and appended to `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`. That is Qt's per-user app-data folder; on other operating systems the log is under the equivalent folder. If that folder can't be determined, the log goes to `<temp>\logs\mellon-gui.log`.
+**Error log.** Unexpected errors are shown in a dialog and appended to `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`, in the folder the `LOCALAPPDATA` variable names. If it is unset or isn't a folder, the log goes to `%TEMP%\logs\mellon-gui.log`. On other operating systems the log is under Qt's per-user app-data folder, or `<temp>/logs/` if that can't be determined.
 
 ### MCP: `mellon-mcp [--repo-root <path>] [--read-only]`
 
@@ -594,9 +597,9 @@ Commit (Ctrl+S or Ctrl+K) works on the current document only.
 |---|---|
 | GUI commit dialog | Only the dirty files inside the current document's folder. |
 | MCP `commit_changes()` with no `paths` | Every uncommitted change inside the document folders, including folders deleted or renamed since the last commit. Nothing else in the work tree is included. |
-| MCP `commit_changes(paths=[…])` or `commit_message=` on a write tool | Exactly those paths. |
+| MCP `commit_changes(paths=[…])` or `commit_message=` on a write tool | Exactly those paths. A folder selects each changed file under it, deleted files included. |
 
-In every case the commit is HEAD plus the selected paths, each with its work-tree content. A file someone staged in another git client counts as an uncommitted change of its folder; staged files outside the selection stay out of the commit, and they stay staged.
+In every case the commit is HEAD plus the selected paths, each with its work-tree content. An editor side file (`.$*`, `~$*`) is never committed, even when a path names it. A file someone staged in another git client counts as an uncommitted change of its folder; staged files outside the selection stay out of the commit, and they stay staged.
 
 ### When a commit is refused
 
@@ -694,7 +697,7 @@ This is the core quality gate. Assume `VCU3-SRS-1` satisfies `VCU3-SyRS-42`, and
    The GUI has no keyboard shortcut and no whole-document ack. Commit the links file after acking.
 6. **Re-scan.** The suspects are clean.
 
-Broken links can't be acked. A link is BROKEN when its target file is missing, or when the target is not in git history.
+A link is BROKEN when its target file is missing from the working copy, and broken links can't be acked. A link whose target exists but was never committed is SUSPECT ("never reviewed"), and can't be acked until the target is committed: there's no commit to record.
 
 The two-commit structure is enforced by git: a commit can't contain its own hash. If you revise a parent and update its ack in the same commit, the `ack` still points at the old hash, and the scan flags it. That forces a second, explicit commit that records the review.
 
@@ -728,7 +731,7 @@ Work can happen on several branches at once. New objects get the next free numbe
 
 While a merge is in progress, the Project Explorer shows **Merge in progress** (checked on F5 and when the window is activated). **Resolve merge…** reads the three commits involved (the common ancestor, yours and theirs), not git's conflict markers, and works like git does, per object:
 
-- **Same id created on both branches: renumbered, no question.** It isn't a conflict. The requirement committed later yields and becomes the next id free on both branches. Its object, links and figure files, its place in the outline, and every link its branch made to it (in any document) follow it. The dialog shows one line per renumbered requirement.
+- **Same id created on both branches: renumbered, no question.** It isn't a conflict. The requirement committed later yields and becomes the next id neither branch has given out: one more than the highest present, and at least both branches' `next-object-number`. Its object, links and figure files, its place in the outline, and every link its branch made to it (in any document) follow it. The dialog shows one line per renumbered requirement.
 - **Changed on one branch only: taken.** Not shown.
 - **Same requirement changed on both branches: merged per field.** Different fields (say the status on one branch and the text on the other) merge by themselves, like git merges separate lines.
 - **Same field changed on both branches: merged by hand.** The block for the requirement starts with **Traces to**: the requirements it links to, with their text, so you can judge the merge against what it traces to. Then, per field:
@@ -739,7 +742,7 @@ While a merge is in progress, the Project Explorer shows **Merge in progress** (
 - **Deleted on one branch, changed on the other:** **Keep** the requirement (ticked by default) or untick to delete it.
 - **Document properties:** merged per field too. Metadata fields both changed are merged by hand like text; parents are united; an attribute definition changed on both sides is kept from one side (yours by default).
 - **Views, filters and rules changed on both branches:** keep yours (the default) or theirs.
-- **Merged automatically.** Link files merge as sets: both sides' new links are kept, and a link changed on both sides keeps yours. The outline merges by object position: their additions, moves and deletions are applied to yours, and an object moved on both sides stays where you put it.
+- **Merged automatically.** Link files merge as sets: both sides' new links are kept, and a link changed on both sides keeps yours. The outline merges by object position: their additions, moves and deletions are applied to yours, and an object moved on both sides stays where you put it. Each merged document's `next-object-number` becomes the highest of both branches' and one more than its highest object number.
 - **Outside documents.** Conflicts in other files are left for your git client.
 
 Every choice has a default, so **Resolve** works straight away. It writes the result and marks the files resolved in the index. Make the merge commit in your git client, then F5 and **Validate**. It can be run again: it starts from the commits each time.

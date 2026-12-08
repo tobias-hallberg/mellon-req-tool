@@ -23,13 +23,14 @@ from pathlib import Path, PurePosixPath
 
 import jinja2
 
-from . import drawio
+from . import drawio, programs
 from .schema import Document, OutlineNode, RequirementObject, Table
 
 _BLOCK_START, _BLOCK_END = "((* ", " *))"
 _VAR_START, _VAR_END = "(((", ")))"
 _COMMENT_START, _COMMENT_END = "((# ", " #))"
 
+# Requirements: MELLON-PDF-SRS-125
 _DEFAULT_ATTRS: tuple[str, ...] = (
     "type",
     "status",
@@ -37,6 +38,7 @@ _DEFAULT_ATTRS: tuple[str, ...] = (
     "verification-method",
 )
 
+# Requirements: MELLON-PDF-SRS-135
 _LATEX_ESCAPE: dict[str, str] = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -55,6 +57,7 @@ _LATEX_ESCAPE: dict[str, str] = {
 # re-escaped on a later pass.
 _LATEX_TRANSLATE = str.maketrans(_LATEX_ESCAPE)
 
+# Requirements: MELLON-PDF-SRS-114
 _HEADING_BY_DEPTH: dict[int, str] = {
     1: r"\syrssection",
     2: r"\syrssubsection",
@@ -63,6 +66,7 @@ _HEADING_BY_DEPTH: dict[int, str] = {
 }
 
 
+# Requirements: MELLON-PDF-SRS-135
 def escape_latex(s: str) -> str:
     """Escape LaTeX-significant characters in arbitrary text."""
     return s.translate(_LATEX_TRANSLATE)
@@ -84,17 +88,20 @@ def _heading_macro(depth: int) -> str:
     return _HEADING_BY_DEPTH.get(depth, r"\subparagraph")
 
 
+# Requirements: MELLON-PDF-SRS-146
 _COL_ALIGN: dict[str, str] = {"left": "l", "center": "c", "right": "r"}
 
 
+# Requirements: MELLON-PDF-SRS-141, MELLON-PDF-SRS-145, MELLON-PDF-SRS-146
 def render_table_latex(table: Table) -> str:
     """Render a ``Table`` to a LaTeX ``longtable`` with booktabs rules.
 
     Page-breaks across "very big" tables via ``longtable``; merged cells become
     ``\\multicolumn`` (colspan) and ``\\multirow`` (rowspan). Header rows are
-    bolded and separated from the body by a single ``\\midrule``. When they
-    are the table's leading rows and no rowspan reaches past them into the
-    body, they repeat at the top of every page (``\\endhead``).
+    bolded, and a ``\\midrule`` follows the last of them. The leading header
+    rows (those before the first body row) end with a ``\\midrule`` too and
+    repeat at the top of every page (``\\endhead``), unless a rowspan reaches
+    from them into the rows below.
 
     Cell text is escaped here, so the returned string is inserted into the
     template verbatim (NOT through ``escape_latex`` again). A geometrically
@@ -110,12 +117,13 @@ def render_table_latex(table: Table) -> str:
     for i, row in enumerate(table.rows):
         if row.header:
             last_header = i
-    # Header rows that open the table, with at least one body row after them.
+    # MELLON-PDF-SRS-147: the leading header rows (rows[:lead]) repeat,
+    # whatever header rows come later, when a body row follows them.
     lead = next(
         (i for i, row in enumerate(table.rows) if not row.header),
         len(table.rows),
     )
-    repeat_header = 0 < lead < len(table.rows) and last_header == lead - 1
+    repeat_header = 0 < lead < len(table.rows)
 
     body: list[str] = []
     # Rowspans still covering rows below: each {col, width, remaining}.
@@ -166,11 +174,12 @@ def render_table_latex(table: Table) -> str:
         for s in active:
             s["remaining"] -= 1
         active = [s for s in active if s["remaining"] > 0] + new_spans
-        if r == last_header:
+        # A \multirow still open would be cut off from its rows below.
+        head_end = repeat_header and r == lead - 1 and not active
+        if r == last_header or head_end:
             body.append(r"\midrule")
-            # A \multirow still open would be cut off from its rows below.
-            if repeat_header and not active:
-                body.append(r"\endhead")
+        if head_end:
+            body.append(r"\endhead")
 
     lines = [rf"\begin{{longtable}}{{{''.join(aligns)}}}", r"\toprule"]
     lines.extend(body)
@@ -179,6 +188,7 @@ def render_table_latex(table: Table) -> str:
     return "\n".join(lines)
 
 
+# Requirements: MELLON-PDF-SRS-109
 def _flatten_outline(
     nodes: tuple[OutlineNode, ...], depth: int = 1
 ) -> list[tuple[int, str]]:
@@ -190,6 +200,7 @@ def _flatten_outline(
     return out
 
 
+# Requirements: MELLON-PDF-SRS-75
 def _figure_note(obj: RequirementObject) -> str:
     """Placeholder line printed where an attached figure couldn't be rendered.
 
@@ -202,6 +213,7 @@ def _figure_note(obj: RequirementObject) -> str:
     return f"[Figure {name} not rendered in PDF export]"
 
 
+# Requirements: MELLON-PDF-SRS-58
 def unrendered_figures(
     doc: Document, figures: Mapping[str, str] | None = None
 ) -> list[str]:
@@ -224,6 +236,7 @@ def unrendered_figures(
     return list(dict.fromkeys(ids))
 
 
+# Requirements: MELLON-PDF-SRS-73, MELLON-PDF-SRS-109, MELLON-PDF-SRS-122
 def _build_items(
     doc: Document,
     attrs: tuple[str, ...],
@@ -274,6 +287,8 @@ def _is_heading(obj: RequirementObject) -> bool:
     return obj.attrs.get("type") == "Heading"
 
 
+# Requirements: MELLON-PDF-SRS-163, MELLON-PDF-SRS-164, MELLON-PDF-SRS-167, MELLON-PDF-SRS-170,
+#   MELLON-PDF-SRS-172
 def _build_trace(
     doc: Document, parents: Mapping[str, Document]
 ) -> dict[str, object]:
@@ -373,6 +388,7 @@ def _make_env() -> jinja2.Environment:
     return env
 
 
+# Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-161, MELLON-PDF-SRS-162
 def render_latex(
     doc: Document,
     *,
@@ -412,7 +428,9 @@ def render_latex(
     template = env.from_string(_read_bundled(_TEMPLATE_FILE))
     return template.render(
         doc_id=doc.id,
-        subject=doc.metadata.title or doc.id,
+        # MELLON-PDF-SRS-82: no title, no title on the cover or in the
+        # header (the class still names the PDF after the document ID).
+        subject=doc.metadata.title,
         owner=doc.metadata.author,
         date=doc.metadata.date,
         rev=rev,
@@ -435,7 +453,8 @@ def _tectonic_in(folder: Path) -> str | None:
     return None
 
 
-def _find_tectonic() -> str | None:
+# Requirements: MELLON-GUI-SRS-184, MELLON-PDF-SRS-67, MELLON-PDF-SRS-69
+def _find_tectonic(repo_root: Path | None = None) -> str | None:
     """Locate the tectonic binary.
 
     Search order:
@@ -443,28 +462,27 @@ def _find_tectonic() -> str | None:
            (a bad path fails loudly at run time rather than being skipped).
         2. Frozen build: ``<exe-dir>/tools/tectonic[.exe]``, the copy the
            installer ships, so it wins over whatever is on PATH.
-        3. ``PATH`` (the normal install case)
-        4. ``<project-root>/tools/tectonic[.exe]`` — a vendored binary sitting
-           alongside the source tree, for contributors who don't want a
-           system-wide install. Only meaningful when running from a source
-           checkout; in an installed wheel the relative path points inside
-           site-packages, so installed users need tectonic on PATH.
+        3. ``PATH``, absolute entries only (``programs.which``).
+
+    Apart from ``MELLON_TECTONIC``, a program inside the repository at
+    ``repo_root`` or directly in the current folder is never returned: the
+    MCP server usually starts in the repository, and Windows would find a
+    program committed there first. A source checkout sets ``MELLON_TECTONIC``
+    or puts tectonic on PATH.
     """
     override = os.environ.get("MELLON_TECTONIC")
     if override:
         return override
     if getattr(sys, "frozen", False):
         frozen = _tectonic_in(Path(sys.executable).parent / "tools")
-        if frozen is not None:
+        if frozen is not None and programs.allowed(frozen, repo_root):
             return frozen
-    on_path = shutil.which("tectonic")
-    if on_path is not None:
-        return on_path
-    return _tectonic_in(Path(__file__).resolve().parents[2] / "tools")
+    return programs.which("tectonic", repo_root)
 
 
 # Wall clock limit. A first-ever export on a cold cache downloads the TeX
 # support files it needs, so this is generous.
+# Requirements: MELLON-PDF-SRS-70
 _TECTONIC_TIMEOUT_S = 300
 
 # A pre-seeded TeX cache shipped next to the binary (the installer's
@@ -472,6 +490,7 @@ _TECTONIC_TIMEOUT_S = 300
 _CACHE_DIR_NAME = "tectonic-cache"
 
 
+# Requirements: MELLON-GUI-SRS-184, MELLON-MCP-SRS-117, MELLON-PDF-SRS-69, MELLON-PDF-SRS-70
 def _run_tectonic(
     tectonic: str, args: list[str]
 ) -> subprocess.CompletedProcess[str]:
@@ -509,21 +528,28 @@ def _run_tectonic(
         raise TectonicError(f"could not run tectonic at {tectonic}: {e}") from e
 
 
-def build_pdf(tex: str, assets: Mapping[str, Path] | None = None) -> bytes:
+# Requirements: MELLON-PDF-SRS-66, MELLON-PDF-SRS-67, MELLON-PDF-SRS-177
+def build_pdf(
+    tex: str,
+    assets: Mapping[str, Path] | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> bytes:
     """Compile a LaTeX source string to PDF bytes via tectonic.
 
     ``assets`` maps a file name the source refers to (a figure's
     ``\\includegraphics``) to the file copied next to the .tex first.
+    ``repo_root`` is the repository being exported, which the program lookup
+    leaves out (see ``_find_tectonic``).
 
     Raises ``TectonicError`` if the binary is missing or compilation fails.
     """
-    tectonic = _find_tectonic()
+    tectonic = _find_tectonic(repo_root)
     if tectonic is None:
         raise TectonicError(
             "tectonic binary not found on PATH — install from "
             "https://github.com/tectonic-typesetting/tectonic/releases "
-            "(source checkouts may also drop it in <project-root>/tools/, "
-            "or set MELLON_TECTONIC to its path)"
+            "or set MELLON_TECTONIC to its path"
         )
     with tempfile.TemporaryDirectory(prefix="mellon-export-") as tmp:
         tmp_path = Path(tmp)
@@ -562,6 +588,7 @@ def build_pdf(tex: str, assets: Mapping[str, Path] | None = None) -> bytes:
         return pdf_path.read_bytes()
 
 
+# Requirements: MELLON-PDF-SRS-73, MELLON-PDF-SRS-149
 def _render_figures(
     doc: Document, folder: Path, out_dir: Path
 ) -> tuple[dict[str, str], dict[str, Path]]:
@@ -580,7 +607,7 @@ def _render_figures(
     ))
     if not ids:
         return {}, {}
-    exe = drawio.find_drawio()
+    exe = drawio.find_drawio(folder.parent)
     if exe is None:
         return {}, {}
     svgs = [folder / doc.objects[obj_id].figure_path for obj_id in ids]
@@ -597,6 +624,7 @@ def _render_figures(
     return figures, assets
 
 
+# Requirements: MELLON-PDF-SRS-5, MELLON-PDF-SRS-177, MELLON-PDF-SRS-179
 def pdf(
     doc: Document,
     *,
@@ -625,4 +653,6 @@ def pdf(
         tex = render_latex(
             doc, attrs=attrs, rev=rev, figures=figures, parents=parents
         )
-        return build_pdf(tex, assets)
+        return build_pdf(
+            tex, assets, repo_root=Path(folder).parent if folder is not None else None
+        )

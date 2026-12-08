@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-51">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Must</attr>
-  <attr name="req-type">Functional</attr>
-  <attr name="verification-method">Test</attr>
-  <description>Clicking a box shall select that document in the documents list, and selecting a document in the list shall select its box.</description>
-</object>

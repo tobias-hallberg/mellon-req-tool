@@ -19,19 +19,24 @@ Classic's Module Comparison Wizard, which creates a link module.
 Files are compared by content first (git blob ids, or the same hash of the
 bytes on disk), so only objects whose files differ are parsed. A file that
 can't be parsed doesn't stop the comparison: the object is reported with an
-``error`` at that version instead of being read as empty.
+``error`` at that version instead of being read as empty. Files whose bytes
+differ but whose canonical forms are the same are no change: object, links
+and manifest files are compared by what they parse to, figures by their
+canonical XML (`_figure_key`).
 """
 
 from __future__ import annotations
 
+import bisect
 import difflib
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 
 import pygit2
+from lxml import etree
 
 from .git_ops import (
     SHORT_HASH_LEN,
@@ -44,6 +49,7 @@ from .git_ops import (
 from .loader import (
     LoaderError,
     _has_suffix,  # the loader's own rule, so a compare sees the files it loads
+    entry_problem,
     parse_links_bytes,
     parse_manifest_bytes,
     parse_object_bytes,
@@ -55,6 +61,7 @@ from .schema import (
     RequirementObject,
     Table,
     attribute_display_name,
+    whole_number,
 )
 
 # The version that stands for the files on disk. Not a valid git ref name
@@ -193,6 +200,7 @@ class ObjectDelta:
             and self.figure is None
         )
 
+    # Requirements: MELLON-VER-SRS-24
     @property
     def only_link_reviews(self) -> bool:
         """True when the only change is to link acknowledgements."""
@@ -261,6 +269,8 @@ class ObjectChange:
     @property
     def text(self) -> str:
         """The first line of the object's text: at B, or at A when deleted."""
+        # MELLON-VER-SRS-32: the description at To, or at From for a deleted
+        # object (also used when the object can't be read at To).
         for state in (self.after, self.before):
             if state is not None and state.obj is not None:
                 lines = state.obj.description.strip().splitlines()
@@ -287,6 +297,10 @@ class DocumentDiff:
     the older id-sorted views: ``modified_objects`` holds every object at
     both versions with field changes, link reviews included.
 
+    ``commit_a`` / ``commit_b`` is the full hash of the commit each version
+    resolved to, None for the working copy; ``short_a`` / ``short_b`` its
+    first 7 digits, or ``WORKING_COPY``.
+
     ``labels`` maps attribute names to the labels declared at B (or A).
     ``present_a`` / ``present_b`` say whether the document exists at each
     version. ``outline_error_a`` / ``outline_error_b`` say why a version's
@@ -308,6 +322,8 @@ class DocumentDiff:
     present_b: bool = True
     outline_error_a: str | None = None
     outline_error_b: str | None = None
+    commit_a: str | None = None
+    commit_b: str | None = None
 
     @property
     def is_empty(self) -> bool:
@@ -321,6 +337,7 @@ class DocumentDiff:
     def counts(self) -> dict[Change, int]:
         """How many objects have each kind of change (an object that was
         modified and moved counts in both)."""
+        # MELLON-VER-SRS-33: counted over every change, whatever a view hides.
         out = {kind: 0 for kind in Change}
         for change in self.changes:
             for kind in change.kinds:
@@ -355,6 +372,8 @@ def word_diff(a: str, b: str) -> tuple[tuple[str, str], ...]:
         else:
             out.append((op, text))
 
+    # MELLON-VER-SRS-47: equal segments are the same tokens at both, so every
+    # word that differs lands in a delete (From) or insert (To) segment.
     matcher = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
@@ -381,6 +400,7 @@ class Version:
     kind: str
 
 
+# Requirements: MELLON-VER-SRS-62
 def document_versions(
     repo_root: str | Path, doc_id: str, *, max_commits: int = 200
 ) -> list[Version]:
@@ -391,19 +411,27 @@ def document_versions(
     Raises ``GitError`` when `repo_root` isn't in a git repo.
     """
     repo, git_root = discover_repo(repo_root)
+    # MELLON-VER-SRS-8: the working copy is offered, with or without commits.
     out = [Version(WORKING_COPY, "Working copy (uncommitted edits)", "working-copy")]
     if repo.head_is_unborn:
         return out
+    # MELLON-VER-SRS-7: the latest commit, each issue of the document, and
+    # each local and remote-tracking branch.
     head = repo.head.peel(pygit2.Commit)
     out.append(Version(LATEST, f"Latest commit ({_short_oid(head.id)})", "latest"))
     for issue, tag, oid in issue_tags(repo, doc_id):
         out.append(Version(tag, f"Issue {issue} ({_short_oid(oid)})", "issue"))
+    # MELLON-VER-SRS-7: each branch by its full ref name, which names the
+    # branch even when a tag or another ref has its short name.
     for name in sorted(repo.branches.local):
-        out.append(Version(name, f"Branch {name}", "branch"))
+        out.append(Version(f"refs/heads/{name}", f"Branch {name}", "branch"))
     for name in sorted(repo.branches.remote):
         if name.endswith("/HEAD"):
             continue
-        out.append(Version(name, f"Branch {name}", "branch"))
+        out.append(Version(f"refs/remotes/{name}", f"Branch {name}", "branch"))
+    # MELLON-VER-SRS-7, -62: the commits on HEAD's history whose document
+    # folder differs from each parent's, and no others; only the newest
+    # `max_commits` of them.
     for entry in log_for_path(repo, _head_rel(repo, git_root, doc_id), max_entries=max_commits):
         message = entry["message"]
         if len(message) > 60:
@@ -426,15 +454,24 @@ def default_versions(repo_root: str | Path, doc_id: str) -> tuple[str | None, st
     Raises ``GitError`` when `repo_root` isn't in a git repo.
     """
     repo, _ = discover_repo(repo_root)
+    # MELLON-VER-SRS-15: no commit yet: From unset, To the working copy.
     if repo.head_is_unborn:
         return None, WORKING_COPY
+    # Highest issue first, only those whose commit is HEAD or an ancestor:
+    # issues[0] is the current issue, issues[1] the issue before it.
     issues = issue_tags(repo, doc_id, reachable_only=True)
+    # MELLON-VER-SRS-14: no issue: From unset, To the latest commit.
     if not issues:
         return None, LATEST
+    # The document is unchanged since an issue when its folder's tree is the
+    # same at the issue's commit and at HEAD.
     head_tree = _doc_tree_id(repo, repo.head.peel(pygit2.Commit), doc_id)
     _issue, tag, oid = issues[0]
     if _doc_tree_id(repo, repo[oid].peel(pygit2.Commit), doc_id) == head_tree:
+        # MELLON-VER-SRS-13: unchanged since the current issue: From is the
+        # issue before; MELLON-VER-SRS-14: unset when there is none.
         return (issues[1][1] if len(issues) > 1 else None), LATEST
+    # MELLON-VER-SRS-12: changed since the current issue: From is that issue.
     return tag, LATEST
 
 
@@ -488,6 +525,8 @@ class _Side:
     short: str
     # the document's folder relative to the repo root, at this version
     rel: str
+    # The full hash of the commit the version resolved to; None on disk.
+    commit: str | None
     # stem -> content key (a blob id), for objects/*.xml, links/*.xml, figures/*.svg
     objects: dict[str, object]
     links: dict[str, object]
@@ -506,13 +545,85 @@ class _Side:
 _SUBFOLDERS = (("objects", ".xml"), ("links", ".xml"), ("figures", ".svg"))
 
 
-class _GitSide(_Side):
-    def __init__(self, repo: pygit2.Repository, doc_id: str, ref: str) -> None:
+# MELLON-VER-SRS-9: git reads an @ that stands alone as HEAD, as in @~2,
+# @^{commit} or @@{1}. libgit2 knows only @ by itself and @{...}. A ref can't
+# be named @, so nothing else is meant.
+_LONE_AT = re.compile(r"@(?=[~^:]|@\{)")
+
+# Where git looks for a name, in its order (git's ref_rev_parse_rules).
+_REF_RULES = (
+    "{}", "refs/{}", "refs/tags/{}", "refs/heads/{}", "refs/remotes/{}", "refs/remotes/{}/HEAD"
+)
+# The name a revision expression starts with ends at its first ~, ^, : or
+# @{, none of which a ref name may hold.
+_NAME_END = re.compile(r"[~^:]|@\{")
+_HEX = re.compile(r"[0-9a-fA-F]{4,40}")
+
+
+def _commit_hash(obj: pygit2.Object | pygit2.Reference) -> str | None:
+    try:
+        return str(obj.peel(pygit2.Commit).id)
+    except (pygit2.GitError, KeyError, ValueError):
+        return None
+
+
+def _clashing_names(repo: pygit2.Repository, spec: str) -> list[str]:
+    """What the name `spec` starts with names, when that is more than one
+    commit, as git warns "ambiguous": each ref the name matches by git's
+    rules, and the commit it is a hash or hash prefix of. Empty when the
+    name names one commit, however many refs point there."""
+    end = _NAME_END.search(spec)
+    name = spec[: end.start()] if end else spec
+    if not name:
+        return []
+    found: dict[str, str | None] = {}  # what names a commit -> its hash
+    for rule in _REF_RULES:
         try:
-            commit = repo.revparse_single(ref).peel(pygit2.Commit)
-        except (pygit2.GitError, KeyError, ValueError) as e:
-            raise GitError(f"cannot resolve {ref!r}: {e}") from e
+            reference = repo.references.get(rule.format(name))
+        except (ValueError, pygit2.GitError):
+            continue  # not a valid ref name
+        if reference is not None:
+            commit = _commit_hash(reference)
+            found[f"{reference.name} at {(commit or 'no commit')[:SHORT_HASH_LEN]}"] = commit
+    if found and _HEX.fullmatch(name):
+        try:
+            obj = repo.get(name)
+        except (ValueError, KeyError, pygit2.GitError):
+            obj = None  # objects share the prefix: git takes the ref
+        commit = _commit_hash(obj) if obj is not None else None
+        if commit is not None:
+            found[f"commit {commit[:SHORT_HASH_LEN]}"] = commit
+    return list(found) if len(set(found.values())) > 1 else []
+
+
+def _resolve_commit(repo: pygit2.Repository, ref: str) -> pygit2.Commit:
+    """The commit git's revision syntax resolves `ref` to. Raises
+    ``GitError`` naming `ref` when it resolves to nothing, to something
+    other than a commit (a tree or a file), or to more than one commit."""
+    spec = "HEAD" + ref[1:] if _LONE_AT.match(ref) else ref
+    # MELLON-VER-SRS-10: a name that resolves to more than one commit is an
+    # error naming the version as given, not one of the commits.
+    clash = _clashing_names(repo, spec)
+    if clash:
+        raise GitError(
+            f"cannot resolve {ref!r}: it names more than one commit ({', '.join(clash)})"
+        )
+    try:
+        # MELLON-VER-SRS-9: git's revision syntax, peeled to the commit it names.
+        return repo.revparse_single(spec).peel(pygit2.Commit)
+    except (pygit2.GitError, KeyError, ValueError) as e:
+        # MELLON-VER-SRS-10, -60: a version that resolves to no commit is an
+        # error naming the version as given.
+        raise GitError(f"cannot resolve {ref!r}: {e}") from e
+
+
+class _GitSide(_Side):
+    # Requirements: MELLON-VER-SRS-87
+    def __init__(self, repo: pygit2.Repository, doc_id: str, ref: str) -> None:
+        commit = _resolve_commit(repo, ref)
         self._repo = repo
+        # MELLON-VER-SRS-67, -87: the commit this version resolved to.
+        self.commit = str(commit.id)
         self.short = _short_oid(commit.id)
         self.objects, self.links, self.figures = {}, {}, {}
         self.names = {}
@@ -561,16 +672,23 @@ class _DiskSide(_Side):
     def __init__(self, folder: Path, doc_id: str, rel: str) -> None:
         self.short = WORKING_COPY
         self.rel = rel
+        self.commit = None
         self.objects, self.links, self.figures = {}, {}, {}
         self.names = {}
         self.manifest = None
         self._data: dict[tuple[str, str], bytes | OSError] = {}
+        # MELLON-STORE-SRS-229: a linked folder isn't followed.
+        for path in (folder, *(folder / sub for sub, _ in _SUBFOLDERS)):
+            why = entry_problem(path)
+            if why is not None:
+                raise GitError(f"{path}: {why}; Mellon doesn't open it")
         # As in git: the document is there when its folder is, manifest or not.
         self.present = folder.is_dir()
         if not self.present:
             return
+        manifest = folder / f"{doc_id}.xml"
         try:
-            self.manifest = (folder / f"{doc_id}.xml").read_bytes()
+            self.manifest = None if entry_problem(manifest) else manifest.read_bytes()
         except OSError:
             self.manifest = None
         targets = {"objects": self.objects, "links": self.links, "figures": self.figures}
@@ -584,7 +702,9 @@ class _DiskSide(_Side):
                     continue
                 stem = entry.name[: -len(suffix)]
                 try:
-                    if not entry.is_file():
+                    if entry.is_symlink() or entry.is_junction():
+                        raise OSError(f"{entry.path}: is a link; Mellon doesn't open it")
+                    if not entry.is_file(follow_symlinks=False):
                         continue
                     with open(entry.path, "rb") as f:
                         data: bytes | OSError = f.read()
@@ -605,6 +725,7 @@ class _DiskSide(_Side):
 def _open_side(
     repo: pygit2.Repository, root: Path, doc_id: str, ref: str
 ) -> _Side:
+    # MELLON-VER-SRS-8: the working copy is the files on disk.
     if ref == WORKING_COPY:
         folder = find_document(root, doc_id) or root / doc_id
         try:
@@ -624,10 +745,13 @@ class _Reader:
         self._objects: dict[str, tuple[RequirementObject | None, str | None]] = {}
         self._links: dict[str, tuple[tuple[Link, ...], str | None]] = {}
 
+    # Requirements: MELLON-VER-SRS-27
     def obj(self, obj_id: str) -> tuple[RequirementObject | None, str | None]:
         hit = self._objects.get(obj_id)
         if hit is None:
             path = self.side.path(self.doc_id, "objects", obj_id)
+            # MELLON-VER-SRS-28: a file that can't be read is this object's
+            # error, kept with its state; the other objects are compared on.
             try:
                 hit = (parse_object_bytes(self.side.read("objects", obj_id), path), None)
             except LoaderError as e:
@@ -720,10 +844,14 @@ def _read_manifest(
     if not side.present:
         return None, {}, None
     path = f"{side.rel}/{doc_id}.xml"
+    # MELLON-VER-SRS-29: a manifest that is missing or doesn't parse is
+    # reported, and leaves no outline to find moves in.
     if side.manifest is None:
         return None, {}, f"{path} is missing"
     try:
-        _meta, _parents, attributes, outline = parse_manifest_bytes(side.manifest, path)
+        _meta, _parents, attributes, outline, _next = parse_manifest_bytes(
+            side.manifest, path
+        )
     except LoaderError as e:
         return None, {}, str(e)
     labels = {a.name: attribute_display_name(a.name, a) for a in attributes}
@@ -735,6 +863,9 @@ def _moved(common: set[str], a: _Outline, b: _Outline) -> set[str]:
     the siblings they kept changed. Added and deleted siblings don't count:
     inserting an object before others doesn't move them."""
     moved: set[str] = set()
+    # MELLON-VER-SRS-23: Moved when the parent changed (or the object is in
+    # only one of the outlines), or when it isn't among the largest set of
+    # same-parent siblings kept in order (`_in_place`).
     for obj_id in common:
         if (obj_id in a.parent) != (obj_id in b.parent):
             moved.add(obj_id)
@@ -746,19 +877,64 @@ def _moved(common: set[str], a: _Outline, b: _Outline) -> set[str]:
             continue
         kept = set(kept_b)
         kept_a = [k for k in a.children.get(parent, []) if k in kept]
-        matcher = difflib.SequenceMatcher(None, kept_a, kept_b, autojunk=False)
-        in_place = {
-            kept_b[j]
-            for block in matcher.get_matching_blocks()
-            for j in range(block.b, block.b + block.size)
-        }
-        moved |= kept - in_place
+        if kept_a == kept_b:
+            continue
+        moved |= kept - _in_place(kept_a, kept_b)
     return moved
 
 
-def _id_sort_key(obj_id: str) -> tuple[int, str]:
-    tail = obj_id.rsplit("-", 1)[-1]
-    return (int(tail), obj_id) if tail.isdigit() else (-1, obj_id)
+def _in_place(kept_a: list[str], kept_b: list[str]) -> set[str]:
+    """The siblings that didn't move: the same ids in From order (`kept_a`)
+    and To order (`kept_b`).
+
+    MELLON-VER-SRS-23: the largest set of siblings whose order is the same at
+    From and at To. Of equally large sets, the one whose siblings come
+    earliest at From, so the sibling that comes later at From is Moved.
+
+    Siblings in the same order at both versions are an increasing run of
+    their From positions read in To order, so this is the longest
+    increasing subsequence, taken smallest first: O(n log n).
+    """
+    at_a = {k: i for i, k in enumerate(kept_a)}
+    pos = [at_a[k] for k in kept_b]  # From positions, in To order
+    n = len(pos)
+    # longest[i]: the longest increasing run that starts at i. Read
+    # backwards, a run that starts at i is an increasing run of -pos that
+    # ends there.
+    longest = [0] * n
+    tails: list[int] = []
+    for i in range(n - 1, -1, -1):
+        at = bisect.bisect_left(tails, -pos[i])
+        if at == len(tails):
+            tails.append(-pos[i])
+        else:
+            tails[at] = -pos[i]
+        longest[i] = at + 1
+    # Starts of runs of each length, left to right. Their From positions
+    # fall: a later start with a higher position would make a longer run.
+    starts: dict[int, list[int]] = {}
+    for i in range(n):
+        starts.setdefault(longest[i], []).append(i)
+    # The k-th sibling of the smallest longest run starts a run of exactly
+    # the remaining length, and is the one with the lowest From position
+    # above the previous sibling's: the last start with a higher position.
+    keep: set[str] = set()
+    last = -1
+    for length in range(len(tails), 0, -1):
+        group = starts[length]
+        neg = [-pos[i] for i in group]  # rising
+        chosen = group[bisect.bisect_left(neg, -last) - 1]
+        keep.add(kept_b[chosen])
+        last = pos[chosen]
+    return keep
+
+
+def _id_sort_key(obj_id: str) -> tuple[int, int, str]:
+    # MELLON-VER-SRS-19, -20: any object ID sorts, so none stops the
+    # comparison. A number is ASCII digits only, as in an object number; an
+    # ID without one comes after those with one, by its text.
+    number = whole_number(obj_id.rsplit("-", 1)[-1])
+    return (0, number, obj_id) if number is not None else (1, 0, obj_id)
 
 
 def _display_order(
@@ -770,11 +946,13 @@ def _display_order(
     """Changed ids in the outline order at B, each deleted object placed
     after the object that preceded it at A. Objects neither outline places
     come last, by id."""
+    # MELLON-VER-SRS-35: rows follow the outline at To, each object before
+    # its sub-objects (pre-order).
     order: list[str] = list(outline_b.preorder) if outline_b is not None else []
     placed = set(order)
     if outline_a is not None:
-        # Insert deleted objects (in A order) after their nearest preceding
-        # object at A that is already placed.
+        # MELLON-VER-SRS-36: insert deleted objects (in A order) after their
+        # nearest preceding object at A that is already placed, or first.
         after: dict[str | None, list[str]] = {}
         anchor: str | None = None
         for obj_id in outline_a.preorder:
@@ -795,6 +973,7 @@ def _display_order(
 # --- public entry point ---------------------------------------------------
 
 
+# Requirements: MELLON-VER-SRS-20, MELLON-VER-SRS-22
 def compare_document(
     repo_root: str | Path,
     doc_id: str,
@@ -811,22 +990,31 @@ def compare_document(
     Raises ``GitError`` if either ref can't be resolved, or if the document
     folder is absent at both refs.
     """
+    # MELLON-VER-SRS-56: only reads: git objects by id and files on disk;
+    # nothing in the working copy, the index or a reference is written.
     repo, root = discover_repo(repo_root)
     side_a = _open_side(repo, root, doc_id, ref_a)
     side_b = _open_side(repo, root, doc_id, ref_b)
+    # MELLON-VER-SRS-26: absent at both versions is an error naming the
+    # document and both versions, not an empty result.
     if not side_a.present and not side_b.present:
         raise GitError(f"document {doc_id!r} not present at {ref_a} or {ref_b}")
 
     read_a, read_b = _Reader(side_a, doc_id), _Reader(side_b, doc_id)
     outline_a, labels_a, outline_error_a = _read_manifest(side_a, doc_id)
     outline_b, labels_b, outline_error_b = _read_manifest(side_b, doc_id)
+    # MELLON-VER-SRS-45: each attribute's label at To, or at From when only
+    # From defines it.
     labels = {**labels_a, **labels_b}
 
     def pos(outline: _Outline | None, obj_id: str) -> Position | None:
         return outline.position(obj_id) if outline is not None else None
 
+    # MELLON-VER-SRS-19, -20: an object exists at a version when its object
+    # file does: Added at To only, Deleted at From only.
     ids_a, ids_b = set(side_a.objects), set(side_b.objects)
     added, deleted, common = ids_b - ids_a, ids_a - ids_b, ids_a & ids_b
+    # MELLON-VER-SRS-29: without both outlines no object is Moved.
     moved = (
         _moved(common, outline_a, outline_b)
         if outline_a is not None and outline_b is not None
@@ -844,31 +1032,51 @@ def compare_document(
             obj_id, (Change.DELETED,), read_a.state(obj_id, pos(outline_a, obj_id)), None
         )
     for obj_id in common:
+        # MELLON-VER-SRS-57: files with the same content key (blob id) are
+        # skipped unparsed; only objects whose files differ are read.
+        same_object = side_a.objects[obj_id] == side_b.objects[obj_id]
+        same_links = side_a.links.get(obj_id) == side_b.links.get(obj_id)
         same_files = (
-            side_a.objects[obj_id] == side_b.objects[obj_id]
-            and side_a.links.get(obj_id) == side_b.links.get(obj_id)
+            same_object
+            and same_links
             and side_a.figures.get(obj_id) == side_b.figures.get(obj_id)
         )
         if same_files and obj_id not in moved:
             continue
         before = read_a.state(obj_id, pos(outline_a, obj_id))
         after = read_b.state(obj_id, pos(outline_b, obj_id))
+        # MELLON-VER-SRS-27: a file with the same content at both versions is
+        # no change, so it isn't reported unreadable, even when it can't be
+        # read; that leaves an ack-only change Link reviewed (-24).
+        cleared: dict[str, None] = {}
+        if same_object:
+            cleared["error"] = None
+        if same_links:
+            cleared["links_error"] = None
+        if cleared:
+            before, after = replace(before, **cleared), replace(after, **cleared)
         kinds: list[Change] = []
         delta = None
         if not same_files:
-            # The files differ, so an object that can't be read on one side
-            # is reported as modified rather than silently passed over.
+            # MELLON-VER-SRS-27: the files differ, so an object that can't be
+            # read on one side is reported (Modified, with the reason at that
+            # version) rather than silently passed over.
             if before.problem or after.problem:
                 kinds.append(Change.MODIFIED)
+            # MELLON-VER-SRS-21, -22: Modified only when a parsed field
+            # differs, so a difference gone in the canonical form is none.
             delta = _delta(obj_id, before, after)
             if delta.is_empty:
                 delta = None
             else:
                 modified.append(delta)
                 if Change.MODIFIED not in kinds:
+                    # MELLON-VER-SRS-24: only acknowledged commits changed:
+                    # Link reviewed, not Modified.
                     kinds.append(
                         Change.LINK_REVIEWED if delta.only_link_reviews else Change.MODIFIED
                     )
+        # MELLON-VER-SRS-23: Moved together with the object's other changes.
         if obj_id in moved:
             kinds.append(Change.MOVED)
         if kinds:
@@ -890,10 +1098,46 @@ def compare_document(
         present_b=side_b.present,
         outline_error_a=outline_error_a,
         outline_error_b=outline_error_b,
+        commit_a=side_a.commit,
+        commit_b=side_b.commit,
     )
 
 
 # --- internals ------------------------------------------------------------
+
+
+def _figure_key(svg: bytes | None) -> object:
+    """What two figures are compared by.
+
+    MELLON-VER-SRS-22: a figure is an SVG file, so XML, and differences gone
+    in its canonical form are no change: the figure as Canonical XML writes
+    it, with whitespace-only text between elements removed. (For a whole
+    document, Canonical XML 1.0, which lxml writes, and 1.1 write the same.
+    Comments are left out, as in the 1.1 method without comments, and as
+    parsing leaves them out of the other files.) A figure that can't be
+    parsed is compared by its bytes, as before.
+    """
+    if svg is None:
+        return None
+    # Never fetch the DTD a draw.io file names; internal entities are part
+    # of the content, so they are expanded.
+    parser = etree.XMLParser(resolve_entities="internal", no_network=True, load_dtd=False)
+    try:
+        root = etree.fromstring(svg, parser)
+        for node in root.iter():
+            if isinstance(node.tag, str) and len(node) and _blank(node.text):
+                node.text = None
+            if _blank(node.tail):
+                node.tail = None
+        canonical = etree.tostring(root.getroottree(), method="c14n", with_comments=False)
+        return ("canonical", canonical)
+    except (etree.LxmlError, ValueError):
+        return ("bytes", svg)
+
+
+def _blank(text: str | None) -> bool:
+    """Whitespace-only text, by XML's whitespace characters."""
+    return text is not None and not text.strip(" \t\r\n")
 
 
 def _delta(obj_id: str, before: ObjectState, after: ObjectState) -> ObjectDelta:
@@ -902,6 +1146,8 @@ def _delta(obj_id: str, before: ObjectState, after: ObjectState) -> ObjectDelta:
     attrs: tuple[AttributeChange, ...] = ()
     description = None
     table = None
+    # MELLON-VER-SRS-21: each field: attribute values, description, table,
+    # figure and outgoing links.
     if before.obj is not None and after.obj is not None:
         attrs = _diff_attrs(before.obj.attrs, after.obj.attrs)
         if before.obj.description != after.obj.description:
@@ -911,6 +1157,7 @@ def _delta(obj_id: str, before: ObjectState, after: ObjectState) -> ObjectDelta:
     figure = (
         FigureChange(before.figure, after.figure)
         if before.figure != after.figure
+        and _figure_key(before.figure) != _figure_key(after.figure)
         else None
     )
     # A links file that can't be read isn't "no links": comparing it would
@@ -959,12 +1206,16 @@ def _diff_links(
     added: list[LinkChange] = []
     removed: list[LinkChange] = []
     ack_changed: list[LinkAckChange] = []
+    # MELLON-VER-SRS-46: each link added and each removed, by target and
+    # link type.
     for key in sorted(by_key_b.keys() - by_key_a.keys()):
         link = by_key_b[key]
         added.append(LinkChange(*key, ack=link.ack))
     for key in sorted(by_key_a.keys() - by_key_b.keys()):
         link = by_key_a[key]
         removed.append(LinkChange(*key, ack=link.ack))
+    # MELLON-VER-SRS-24, -53: the same link with another acknowledged commit,
+    # kept apart from added and removed links, with the commit at both.
     for key in sorted(by_key_a.keys() & by_key_b.keys()):
         la, lb = by_key_a[key], by_key_b[key]
         if la.ack != lb.ack:

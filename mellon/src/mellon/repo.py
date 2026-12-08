@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .git_ops import GitError, discover_repo
-from .loader import LoaderError, load_document
+from .loader import LoaderError, entry_problem, has_manifest, load_document
 from .schema import Document, Link
 
 
@@ -28,6 +28,7 @@ class LoadedDoc:
     document: Document
 
 
+# Requirements: MELLON-STORE-SRS-29
 @dataclass(frozen=True, slots=True)
 class DocLoadError:
     """A document folder that failed to load.
@@ -44,39 +45,106 @@ class DocLoadError:
     message: str
 
 
-_CONFLICT_MARKER = re.compile(rb"^<{7}", re.MULTILINE)
+# Requirements: MELLON-STORE-SRS-30
+# Conflict markers (docs/definitions.md): a line starting with <<<<<<<, a
+# later line starting with =======, and a later line starting with >>>>>>>.
+_CONFLICT_MARKER = re.compile(rb"^<{7}.*?^={7}.*?^>{7}", re.MULTILINE | re.DOTALL)
 
 
-def _doc_load_error(folder: Path, err: LoaderError) -> DocLoadError:
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:  # can't be examined: no file to name
+        return False
+
+
+# Requirements: MELLON-STORE-SRS-30, MELLON-STORE-SRS-229, MELLON-STORE-SRS-241
+def _error_file(err: LoaderError) -> Path | None:
+    # The loader names the file in `err.file`; other messages start with
+    # "<path>: ", or with other text ("Not a directory", or an attribute name
+    # from the file, which can hold ": ", "..", an absolute path or a share).
+    # Either way the file counts only when, as text, it names something inside
+    # the document folder the load error comes from, with no ".." part, and no
+    # folder or file on the way is a link: the message can't make Mellon look
+    # at a path outside the document (MELLON-STORE-SRS-241). Callers also pass
+    # lxml's XMLSyntaxError, which names neither.
+    folder = getattr(err, "folder", None)
+    if folder is None:
+        return None
+    named = getattr(err, "file", None)
+    if named is not None:
+        candidate = Path(named)
+    else:
+        head, sep, _rest = str(err).partition(": ")
+        if not sep:
+            return None
+        candidate = Path(head)
+    try:
+        rel = candidate.relative_to(folder)
+    except ValueError:
+        return None
+    if not rel.parts or ".." in rel.parts:
+        return None
+    path = folder
+    for part in rel.parts:
+        path = path / part
+        if entry_problem(path) is not None:
+            return None
+    return path if _is_file(path) else None
+
+
+# Requirements: MELLON-STORE-SRS-30
+def _with_conflict_note(err: LoaderError, file: Path | None) -> str:
     message = str(err)
-    # Most loader messages start with "<path>: ".
-    head, sep, _rest = message.partition(": ")
-    file = Path(head) if sep and Path(head).is_file() else None
-    # lxml's XMLSyntaxError (the cause of a parse failure) carries the line.
-    line = getattr(err.__cause__, "lineno", None)
     if file is not None:
         try:
             if _CONFLICT_MARKER.search(file.read_bytes()):
                 message += " (unresolved merge conflict?)"
         except OSError:
             pass
+    return message
+
+
+def load_error_message(err: LoaderError) -> str:
+    """The loader's message as a `DocLoadError` gives it: with "(unresolved
+    merge conflict?)" appended when the file it names holds git conflict
+    markers (MELLON-STORE-SRS-30)."""
+    return _with_conflict_note(err, _error_file(err))
+
+
+# Requirements: MELLON-CHECK-SRS-90, MELLON-STORE-SRS-29
+def _doc_load_error(folder: Path, err: LoaderError) -> DocLoadError:
+    file = _error_file(err)
+    # The loader names the line of the element the reason concerns, or the
+    # line lxml's XMLSyntaxError (the cause of a parse failure) gives.
+    line = getattr(err, "line", None)
+    if line is None:
+        line = getattr(err.__cause__, "lineno", None)
     return DocLoadError(
-        doc_id=folder.name, folder=folder, file=file, line=line, message=message
+        doc_id=folder.name,
+        folder=folder,
+        file=file,
+        line=line,
+        message=_with_conflict_note(err, file),
     )
 
 
 def _is_document_folder(path: Path) -> bool:
-    return (path / f"{path.name}.xml").is_file()
+    # MELLON-STORE-SRS-18: <folder name>.xml, letter case included.
+    return has_manifest(path)
 
 
 def _walk_documents(repo_root: Path, *, strict: bool) -> list[Path]:
     """Document folders anywhere under `repo_root`, in path order.
 
-    A folder `X` holding `X/X.xml` is a document, and is not searched further.
-    Any other folder is a grouping folder and is searched, except folders
+    A folder `X` holding `X/X.xml`, letter case included (see
+    `loader.has_manifest`), is a document, and is not searched further. Any
+    other folder is a grouping folder and is searched, except folders
     starting with `.`, folders git ignores, nested git repositories and
-    symlinked folders (which could loop). With `strict`, an unreadable
-    `repo_root` raises `LoaderError`; unreadable grouping folders are skipped.
+    links or junctions (which could loop, and aren't followed). A folder
+    Mellon may not examine is listed as a document, so loading it reports the
+    load error. With `strict`, an unreadable `repo_root` raises `LoaderError`;
+    unreadable grouping folders are skipped.
     """
     try:
         repo, git_root = discover_repo(repo_root)
@@ -104,15 +172,27 @@ def _walk_documents(repo_root: Path, *, strict: bool) -> list[Path]:
             return
         for child in children:
             name = child.name
-            if name.startswith("."):
+            # MELLON-STORE-SRS-229: a link or junction isn't followed, so it
+            # isn't found to be a document.
+            if name.startswith(".") or entry_problem(child):
                 continue
             try:
                 if not child.is_dir():
                     continue
-                if _is_document_folder(child):
-                    out.append(child)
-                    continue
-                if child.is_symlink() or (child / ".git").exists():
+            except OSError:
+                continue
+            try:
+                is_document = _is_document_folder(child)
+            except OSError:
+                # MELLON-STORE-SRS-27, -28: a folder Mellon may not examine is
+                # listed, so loading it reports the load error, and it can't
+                # hide the other documents.
+                is_document = True
+            if is_document:
+                out.append(child)
+                continue
+            try:
+                if (child / ".git").exists():
                     continue
             except OSError:
                 continue
@@ -145,6 +225,7 @@ def _remember(repo_root: Path, folders: list[Path]) -> None:
         _folders[key] = found
 
 
+# Requirements: MELLON-MCP-SRS-9, MELLON-STORE-SRS-13, MELLON-STORE-SRS-19
 def discover_documents(repo_root: str | Path) -> list[Path]:
     """Return the paths of every document folder under `repo_root`.
 
@@ -232,10 +313,14 @@ def folders_fingerprint(
                     for entry in entries:
                         key = f"{prefix}{entry.name}"
                         try:
-                            if entry.is_dir(follow_symlinks=False):
+                            # Links aren't followed (MELLON-STORE-SRS-229).
+                            if entry.is_symlink() or entry.is_junction():
+                                st = entry.stat(follow_symlinks=False)
+                                out.add((key, st.st_mtime_ns, st.st_size))
+                            elif entry.is_dir(follow_symlinks=False):
                                 stack.append((entry.path, f"{key}/"))
-                            elif entry.is_file():
-                                st = entry.stat()
+                            elif entry.is_file(follow_symlinks=False):
+                                st = entry.stat(follow_symlinks=False)
                                 out.add((key, st.st_mtime_ns, st.st_size))
                         except OSError:
                             continue
@@ -244,6 +329,7 @@ def folders_fingerprint(
     return frozenset(out)
 
 
+# Requirements: MELLON-STORE-SRS-27, MELLON-STORE-SRS-28
 def load_all(
     repo_root: str | Path, *, load_errors: list[DocLoadError] | None = None
 ) -> dict[str, LoadedDoc]:
@@ -365,6 +451,7 @@ def parent_doc_ids(docs: dict[str, LoadedDoc], doc_id: str) -> set[str]:
     return out
 
 
+# Requirements: MELLON-TRACE-SRS-33
 def incoming_links(
     docs: dict[str, LoadedDoc], target_doc: str, target_id: str
 ) -> list[tuple[str, str, Link]]:

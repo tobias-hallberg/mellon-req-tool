@@ -27,6 +27,20 @@ from tests.test_suspects import (  # noqa: E402
     _commit_all,
     _link_xml,
 )
+from mellon.loader import load_document  # noqa: E402
+from tests.store_support import (  # noqa: E402 -- MELLON-STORE-SRS blind tests
+    CONFLICT_HINT,
+    CONFLICT_LINE,
+    _break_doc_1,
+    _shows_load_error,
+    _svg_file,
+    changed,
+    git_commit_all,
+    git_init,
+    make_doc,
+    snapshot,
+    write,
+)
 
 
 @pytest.fixture
@@ -632,3 +646,449 @@ def test_refused_folder_keeps_the_open_repo(qtbot, repo_root, monkeypatch) -> No
     assert explorer.controller.root == repo_root.resolve()
     assert explorer._project_model.rowCount() == 2
     assert explorer._act_new_document.isEnabled()
+
+
+# MELLON-STORE-SRS blind tests
+
+
+@pytest.fixture
+def editor_repo(tmp_path, git_env):
+    root = git_init(git_env, tmp_path / "ed")
+    make_doc(root, "DOC", n=3)
+    git_commit_all(git_env, root, "seed")
+    return root
+
+
+def _edit_refused_then_f5(gui, ed, root):
+    """Another program puts conflict markers in DOC-1.xml; an edit of DOC-2 is
+    then refused under the Changed on disk banner (MELLON-GUI-SRS-109), and F5
+    reads the document again. Returns what the window showed."""
+    _break_doc_1(root)
+    gui.grid_edit(ed, "DOC-2", "rationale", "edited after the break")
+    assert ed.grid_pane.is_stale(), "precondition: the edit is refused under the banner"
+    doc_2 = (root / "DOC" / "objects" / "DOC-2.xml").read_text(encoding="utf-8")
+    assert "edited after the break" not in doc_2, "precondition: the edit is refused"
+    gui.messages.clear()
+    gui.press_f5(ed)
+    return _shows_load_error(gui, ed)
+
+
+def test_store_srs_37_reread_after_edit_names_file_and_line(gui, editor_repo):
+    """MELLON-STORE-SRS-37: when a Document Editor reads its document again and a
+    data file can't be read, it shall show the load error. An edit to DOC-2
+    after DOC-1.xml got conflict markers is refused first (MELLON-GUI-SRS-109);
+    the re-read that follows, on F5, shows the file and the line of the load
+    error, not a general failure."""
+    ed = gui.editor(editor_repo, "DOC")
+    gui.set_read_only(ed, False)
+    shown = _edit_refused_then_f5(gui, ed, editor_repo)
+    assert "DOC-1.xml" in shown, f"load error file not shown: {shown!r}"
+    assert f"line {CONFLICT_LINE}" in shown or f":{CONFLICT_LINE}" in shown, shown
+
+
+def test_store_srs_37_reread_after_edit_says_merge_conflict(gui, editor_repo):
+    """MELLON-STORE-SRS-37 with -30: the load error the Document Editor shows
+    when it reads the document again after a refused edit is the load error, so
+    for a file holding conflict markers it says the file looks like an
+    unresolved merge conflict."""
+    ed = gui.editor(editor_repo, "DOC")
+    gui.set_read_only(ed, False)
+    shown = _edit_refused_then_f5(gui, ed, editor_repo)
+    assert "DOC-1.xml" in shown, f"precondition: the load error was shown: {shown!r}"
+    assert CONFLICT_HINT.search(shown), shown
+
+
+def _attempt(gui, ed, kind: str, tmp_path: Path):
+    from PySide6.QtWidgets import QFileDialog
+
+    if kind == "grid-cell":
+        gui.grid_edit(ed, "DOC-1", "rationale", "stale grid edit")
+        gui.grid_edit(ed, "DOC-2", "rationale", "stale grid edit")
+    elif kind == "inspector-description":
+        gui.inspector_description(ed, "DOC-1", "stale inspector text")
+    elif kind == "new-sibling":
+        gui.select(ed, "DOC-2")
+        gui.trigger(ed, "New")
+    elif kind == "attach-figure":
+        svg = _svg_file(tmp_path)
+        gui.monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                                staticmethod(lambda *a, **k: (str(svg), "SVG (*.svg)")))
+        gui.select(ed, "DOC-2")
+        ed.grid_pane.attach_figure("DOC", "DOC-2")
+        gui.process()
+    elif kind == "table":
+        gui.select(ed, "DOC-2")
+        ed.grid_pane.insert_table("DOC", "DOC-2")
+        gui.process()
+    else:  # pragma: no cover
+        raise AssertionError(kind)
+
+
+EDIT_KINDS = ["grid-cell", "inspector-description", "new-sibling", "attach-figure", "table"]
+
+
+@pytest.mark.parametrize("kind", EDIT_KINDS)
+def test_store_srs_39_edits_refused_while_document_cant_be_read(gui, editor_repo, tmp_path, kind):
+    """MELLON-STORE-SRS-39: while a Document Editor shows a copy of a document
+    that can't be read now, it shall refuse each edit, also after the user
+    leaves read-only mode. After F5 with DOC-1.xml broken, the edit is refused;
+    after read-only mode is switched on and off it is refused again; every file
+    in DOC's folder keeps its bytes."""
+    ed = gui.editor(editor_repo, "DOC")
+    gui.set_read_only(ed, False)
+    _break_doc_1(editor_repo)
+    gui.trigger(ed, "Reload from disk")
+    assert any("DOC-1.xml" in t for _, _, t in gui.messages), "precondition: F5 showed the load error"
+    folder = editor_repo / "DOC"
+    before = snapshot(folder)
+    _attempt(gui, ed, kind, tmp_path)
+    assert changed(before, snapshot(folder)) == [], "an edit was written while DOC can't be read"
+    gui.set_read_only(ed, True)
+    gui.set_read_only(ed, False)
+    _attempt(gui, ed, kind, tmp_path)
+    assert changed(before, snapshot(folder)) == [], "an edit was written after leaving read-only mode"
+
+
+@pytest.mark.parametrize("kind", EDIT_KINDS)
+def test_store_srs_39_same_edit_is_written_while_document_reads(gui, editor_repo, tmp_path, kind):
+    """MELLON-STORE-SRS-39 (other side of the condition): while the document can
+    be read and read-only mode is off, the same edit is written to DOC's folder.
+    This also shows that the refusal test above makes real edits."""
+    ed = gui.editor(editor_repo, "DOC")
+    gui.set_read_only(ed, False)
+    folder = editor_repo / "DOC"
+    before = snapshot(folder)
+    _attempt(gui, ed, kind, tmp_path)
+    assert changed(before, snapshot(folder)) != [], f"the {kind} edit wrote nothing"
+
+
+@pytest.fixture
+def recovered_editor(gui, editor_repo, tmp_path):
+    ed = gui.editor(editor_repo, "DOC")
+    gui.set_read_only(ed, False)
+    good = _break_doc_1(editor_repo)
+    gui.trigger(ed, "Reload from disk")
+    _attempt(gui, ed, "grid-cell", tmp_path)
+    write(editor_repo / "DOC" / "objects" / "DOC-1.xml", good)
+    gui.messages.clear()
+    gui.trigger(ed, "Reload from disk")
+    return ed
+
+
+def test_store_srs_40_reload_without_load_error_allows_edits(gui, recovered_editor, editor_repo):
+    """MELLON-STORE-SRS-40: when a Document Editor reads its document again
+    without a load error, it shall stop refusing edits for the load error. After
+    DOC-1.xml is restored and F5 pressed, the Changed on disk banner is gone, no
+    load error is shown, and with read-only mode off a grid edit is written."""
+    ed = recovered_editor
+    assert not gui.stale_banner_shown(ed), "Changed on disk banner still shown"
+    assert not any("DOC-1.xml" in t for _, _, t in gui.messages), gui.messages
+    gui.set_read_only(ed, False)
+    gui.grid_edit(ed, "DOC-2", "rationale", "after recovery")
+    obj = load_document(editor_repo / "DOC").objects["DOC-2"]
+    assert obj.attrs.get("rationale") == "after recovery", obj
+
+
+def test_store_srs_40_read_only_mode_still_applies_after_reload(gui, recovered_editor, editor_repo):
+    """MELLON-STORE-SRS-40: after the reload, read-only mode applies as before:
+    with read-only mode on, a grid edit stays refused."""
+    ed = recovered_editor
+    gui.set_read_only(ed, True)
+    folder = editor_repo / "DOC"
+    before = snapshot(folder)
+    gui.grid_edit(ed, "DOC-2", "rationale", "read-only edit")
+    assert changed(before, snapshot(folder)) == []
+
+
+def test_store_srs_210_gui_open_and_reload_change_no_file(gui, read_only_repo):
+    """MELLON-STORE-SRS-210: when Mellon opens or reloads a document, it shall
+    leave each data file and figure file unchanged. Opening the repository in
+    the Project Explorer and both documents in Document Editors, and pressing F5
+    in each, changes no file outside .git."""
+    root, _ = read_only_repo
+    before = snapshot(root, include_git=False)
+    pe, ok = gui.explorer(root)
+    assert ok
+    eds = [gui.editor(root, d) for d in ("PARENT", "CHILD")]
+    gui.press_f5(pe)
+    for ed in eds:
+        gui.press_f5(ed)
+    assert changed(before, snapshot(root, include_git=False)) == []
+
+
+# MELLON-GUI-SRS blind tests
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+from PySide6.QtCore import Qt  # noqa: E402
+
+from tests.gui_support import (  # noqa: E402
+    SRS,
+    _add_link_by_key,
+    _answer_yes,
+    _attach_figure_and_commit,
+    _attach_figure_by_key,
+    _change_elsewhere,
+    _choose_view,
+    _commit_from,
+    _description,
+    _drag_column,
+    _edit_attribute,
+    _edit_description,
+    _edit_properties,
+    _external_edit,
+    _git_commit_all,
+    _grid_text,
+    _mcp_script,
+    _obj_file,
+    _offscreen_env,
+    _paste_in_cell_editor,
+    _press_in_grid,
+    _rationale,
+    _reactivated,
+    _refs,
+    _snapshot,
+    _snapshot_diff,
+    _stale_shown,
+    _svg_file as gui_svg_file,
+    _uncommitted_change,
+    _write,
+)
+
+
+def test_gui_srs_109_refused_edit_shows_changed_on_disk_banner(gui_gui, repo):
+    """MELLON-GUI-SRS-109: when the Document Editor refuses an edit because a file changed on disk, it shows the
+    Changed on disk banner. The edit is a description edit of an object whose file another program changed after
+    the window read it, which MELLON-STORE-SRS-182 refuses."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS, editing=True)
+    gui_gui.select(ed, "VCU3-SRS-1")
+    _change_elsewhere(_obj_file(repo, SRS, "VCU3-SRS-1"))  # the window isn't activated
+    _edit_description(gui_gui, ed, "VCU3-SRS-1", " Typed-109.")
+    text = _obj_file(repo, SRS, "VCU3-SRS-1").read_text(encoding="utf-8")
+    assert "Changed elsewhere." in text and "Typed-109." not in text, (
+        "the edit wasn't refused: " + _description(repo, SRS, "VCU3-SRS-1"))
+    assert _stale_shown(ed), "no Changed on disk banner after the refused edit"
+
+
+def test_gui_srs_109_accepted_edit_shows_no_banner(gui_gui, repo):
+    """MELLON-GUI-SRS-109 (control): an edit that isn't refused shows no Changed on disk banner."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS, editing=True)
+    _edit_attribute(gui_gui, ed, "VCU3-SRS-2", "accepted-109")
+    assert "accepted-109" in _obj_file(repo, SRS, "VCU3-SRS-2").read_text(encoding="utf-8"), "precondition: written"
+    assert not _stale_shown(ed)
+
+
+def test_gui_srs_109_refused_commit_shows_changed_on_disk_banner(gui_gui, repo):
+    """MELLON-GUI-SRS-109: when the Document Editor refuses a commit because a file changed on disk
+    (MELLON-GUI-SRS-111), it shows the Changed on disk banner."""
+    _uncommitted_change(repo)
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS, editing=True)
+    refs = _refs(repo)
+    _commit_from(gui_gui, ed, lambda: _change_elsewhere(_obj_file(repo, SRS, "VCU3-SRS-2")))
+    assert _refs(repo) == refs, "precondition: the commit is refused (MELLON-GUI-SRS-111)"
+    assert _stale_shown(ed), "no Changed on disk banner after the refused commit"
+
+
+_SIDE_FILES_99 = {
+    "figures_side_files": ("figures/~$VCU3-SRS-2.svg", "figures/.$VCU3-SRS-2.svg.bkp"),
+    "objects_side_files": ("objects/.$VCU3-SRS-2.xml.bkp", "objects/~$VCU3-SRS-2.xml"),
+    "folder_side_file": ("~$notes.xml",),
+}
+
+
+@pytest.mark.parametrize("case", [
+    "figures_side_files",
+    "objects_side_files",
+    "folder_side_file",
+])
+def test_gui_srs_99_side_file_change_is_no_change_on_disk(gui_gui, repo, case):
+    """MELLON-GUI-SRS-99: the Document Editor doesn't count a change to an editor side file (a name starting with
+    `.$` or `~$`) as a change on disk, so activation after one shows no Changed on disk banner."""
+    _attach_figure_and_commit(repo, "VCU3-SRS-2")
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    for rel in _SIDE_FILES_99[case]:
+        _write(repo / SRS / rel, "side file")
+    _reactivated(gui_gui, ed, pe)
+    assert not _stale_shown(ed), f"side files {_SIDE_FILES_99[case]} count as a change on disk"
+
+
+@pytest.mark.parametrize("case", ["no_change", "object_file_changed"])
+def test_gui_srs_99_controls(gui_gui, repo, case):
+    """MELLON-GUI-SRS-99 (controls): activation with nothing changed shows no Changed on disk banner, and after a
+    change to an object file it shows one."""
+    _attach_figure_and_commit(repo, "VCU3-SRS-2")
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    if case == "object_file_changed":
+        _change_elsewhere(_obj_file(repo, SRS, "VCU3-SRS-2"))
+    _reactivated(gui_gui, ed, pe)
+    assert _stale_shown(ed) == (case == "object_file_changed")
+
+
+def _outline_text(gui_gui, ed, oid) -> str:
+    hits = [text for text, _, _ in gui_gui.outline_items(ed) if text.startswith(f"{oid}:")]
+    assert len(hits) == 1, f"{oid} isn't one outline-pane item"
+    return hits[0]
+
+
+def test_gui_srs_108_old_copy_shown_until_reload(gui_gui, repo):
+    """MELLON-GUI-SRS-108: after a change on disk the Document Editor keeps showing the copy it read before, in the
+    grid, the Inspector and the outline pane, until the user reloads; then it shows the new text."""
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS)
+    gui_gui.select(ed, "VCU3-SRS-2")
+    _external_edit(_obj_file(repo, SRS, "VCU3-SRS-2"), "The VCU shall sample", "Elsewhere the VCU shall sample")
+    _reactivated(gui_gui, ed, pe)
+    assert _stale_shown(ed), "precondition: the Changed on disk banner shows"
+
+    def shown():
+        if ed.controller.current_obj_id() != "VCU3-SRS-2":
+            gui_gui.select(ed, "VCU3-SRS-2")
+        return {"grid": _grid_text(gui_gui, ed, "VCU3-SRS-2"), "Inspector": gui_gui.insp_description(ed).toPlainText(),
+                "outline pane": _outline_text(gui_gui, ed, "VCU3-SRS-2")}
+
+    for where, text in shown().items():
+        assert "The VCU shall sample" in text and "Elsewhere" not in text, f"the {where} shows {text!r} before reload"
+    gui_gui.table(ed).setFocus()
+    gui_gui.key(ed, Qt.Key.Key_F5)
+    assert not _stale_shown(ed), "precondition: the document reloaded"
+    for where, text in shown().items():
+        assert "Elsewhere the VCU shall sample" in text, f"the {where} shows {text!r} after reload"
+
+
+def _setup_104(gui_gui, repo, banner: bool):
+    from mellon.service.document import DocumentService
+
+    DocumentService(repo).create_view(SRS, "Pair", ["priority", "status"])
+    _git_commit_all(repo, "Add a view")
+    svg = gui_svg_file(repo)
+    pe = gui_gui.explorer(repo)
+    ed = gui_gui.open_doc(pe, SRS, editing=True)
+    _edit_attribute(gui_gui, ed, "VCU3-SRS-1", "undo-me")  # something for Undo to take back
+    assert _rationale(repo, "VCU3-SRS-1") == "undo-me", "precondition: the edit is written"
+    _choose_view(gui_gui, ed, "Pair")  # a column drag changes the active view's file
+    if banner:
+        _change_elsewhere(_obj_file(repo, SRS, "VCU3-SRS-11"))
+        _reactivated(gui_gui, ed, pe)
+        assert _stale_shown(ed), "precondition: the Changed on disk banner shows"
+    _answer_yes(gui_gui)
+    return ed, svg
+
+
+_INPUTS_104 = {
+    "paste": lambda gui_gui, ed, svg: _paste_in_cell_editor(gui_gui, ed),
+    "column_drag": lambda gui_gui, ed, svg: _drag_column(gui_gui, ed),
+    "attach_figure": lambda gui_gui, ed, svg: _attach_figure_by_key(gui_gui, ed, svg),
+    "add_link": lambda gui_gui, ed, svg: _add_link_by_key(gui_gui, ed),
+    "delete_key": lambda gui_gui, ed, svg: _press_in_grid(gui_gui, ed, "VCU3-SRS-13", Qt.Key.Key_Delete),
+    "properties": lambda gui_gui, ed, svg: _edit_properties(gui_gui, ed),
+}
+
+
+# Undo is left out: the definitions say Undo and Redo aren't edits, so MELLON-GUI-SRS-104 doesn't decide it.
+
+
+@pytest.mark.parametrize("what", list(_INPUTS_104))
+def test_gui_srs_104_edit_refused_while_banner_shown(gui_gui, repo, what):
+    """MELLON-GUI-SRS-104: while the Changed on disk banner is shown, the Document Editor refuses each edit with a
+    message that says to reload: no file changes."""
+    ed, svg = _setup_104(gui_gui, repo, banner=True)
+    before = _snapshot(repo)
+    since = len(gui_gui.log)
+    ed.statusBar().clearMessage()
+    _INPUTS_104[what](gui_gui, ed, svg)
+    gui_gui.app.processEvents()
+    assert _snapshot_diff(before, _snapshot(repo)) == [], "the edit wasn't refused"
+    said = [e[2] + "\n" + e[3] for e in gui_gui.log[since:]] + [ed.statusBar().currentMessage()]
+    assert any("reload" in s.lower() for s in said), f"no message that says to reload: {said}"
+
+
+@pytest.mark.parametrize("what", [w for w in _INPUTS_104 if w != "add_link"])
+def test_gui_srs_104_control_edit_written_without_banner(gui_gui, repo, what):
+    """MELLON-GUI-SRS-104 (control): without the Changed on disk banner the same input is an edit that changes a
+    file, so the refusal above is the banner's doing. (Add link is left out: the test can't complete the link
+    picker.)"""
+    ed, svg = _setup_104(gui_gui, repo, banner=False)
+    before = _snapshot(repo)
+    _INPUTS_104[what](gui_gui, ed, svg)
+    gui_gui.app.processEvents()
+    assert _snapshot_diff(before, _snapshot(repo)) != [], "the input changed no file"
+
+
+# --------------------------------------------------------------------------- the MCP server alongside
+
+
+class _McpSession:
+    """A client of the MCP server over standard input and output (newline-delimited JSON-RPC)."""
+
+    def __init__(self, root: Path, stderr_path: Path):
+        import queue
+        import threading
+
+        self._err = open(stderr_path, "wb")
+        self.proc = subprocess.Popen(_mcp_script() + ["--repo-root", str(root)], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=self._err, env=_offscreen_env())
+        self._lines: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        self._id = 0
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "blind-test", "version": "0"}})
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self._lines.put(line)
+
+    def _send(self, msg):
+        self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def request(self, method, params):
+        self._id += 1
+        self._send({"jsonrpc": "2.0", "id": self._id, "method": method, "params": params})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            msg = json.loads(self._lines.get(timeout=max(0.1, deadline - time.monotonic())))
+            if msg.get("id") == self._id:
+                assert "error" not in msg, msg["error"]
+                return msg["result"]
+        raise TimeoutError(method)
+
+    def call(self, tool, **arguments) -> dict:
+        return self.request("tools/call", {"name": tool, "arguments": arguments})
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=20)
+        except Exception:
+            self.proc.kill()
+        self._err.close()
+
+
+def test_gui_srs_95_gui_and_mcp_server_edit_one_repository(gui_gui, repo, tmp_path):
+    """MELLON-GUI-SRS-95: the GUI opens and edits a repository while the MCP server has the same repository open;
+    edits alternate between them and each is written, with neither side refusing because of the other."""
+    mcp = _McpSession(repo, tmp_path / "mcp-stderr.txt")
+    try:
+        pe = gui_gui.explorer(repo)
+        ed = gui_gui.open_doc(pe, SRS, editing=True)
+        first = mcp.call("update_object", doc_id=SRS, obj_id="VCU3-SRS-2", attrs={"rationale": "mcp-first"})
+        assert not first.get("isError"), first
+        assert _rationale(repo, "VCU3-SRS-2") == "mcp-first"
+        _reactivated(gui_gui, ed, pe)
+        _press_in_grid(gui_gui, ed, None, Qt.Key.Key_F5)
+        assert not _stale_shown(ed), "precondition: the window reloaded"
+        _edit_attribute(gui_gui, ed, "VCU3-SRS-11", "gui-second")
+        assert _rationale(repo, "VCU3-SRS-11") == "gui-second", "the GUI's edit wasn't written"
+        third = mcp.call("update_object", doc_id=SRS, obj_id="VCU3-SRS-12", attrs={"rationale": "mcp-third"})
+        assert not third.get("isError"), third
+        assert _rationale(repo, "VCU3-SRS-12") == "mcp-third"
+        assert _rationale(repo, "VCU3-SRS-2") == "mcp-first" and _rationale(repo, "VCU3-SRS-11") == "gui-second"
+    finally:
+        mcp.close()

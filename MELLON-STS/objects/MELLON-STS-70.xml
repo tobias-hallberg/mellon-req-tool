@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-70">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_gui_document_map.py::test_showing_the_map_changes_nothing
-tests/test_service.py::test_document_map_changes_nothing_on_disk</attr>
-  <description>Open a repository, select and hover documents and press F5; no file in the working tree, the git index or any ref changes.</description>
-</object>

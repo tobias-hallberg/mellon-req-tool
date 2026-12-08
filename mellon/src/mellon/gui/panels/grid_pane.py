@@ -19,7 +19,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QFileDialog,
@@ -51,12 +51,16 @@ from ..delegates import (
 from ..models.objects_grid import (
     OBJ_FIGURE_PATH_ROLE,
     OBJ_STATE_ROLE,
+    STALE_EDIT_MESSAGE,
     ObjectsGridModel,
 )
+from ..widgets.inline_table import InlineTableWidget
 from ..theme import ThemeManager
 from ...schema import Table, TableCell, TableColumn, TableRow
+from .. import plain
 
 
+# Requirements: MELLON-EDIT-SRS-242, MELLON-EDIT-SRS-244, MELLON-EDIT-SRS-245
 def drawio_action_text(figure_path: str | None) -> tuple[str, str | None]:
     """Label for the draw.io figure action, and why it's unavailable.
 
@@ -122,6 +126,8 @@ class _ObjectsProxy(QSortFilterProxyModel):
     def matchSet(self) -> frozenset[str] | None:
         return self._match_set
 
+    # Requirements: MELLON-EDIT-SRS-271, MELLON-EDIT-SRS-274, MELLON-TRACE-SRS-93,
+    #   MELLON-TRACE-SRS-94
     def filterAcceptsRow(self, src_row: int, parent: QModelIndex) -> bool:
         model: ObjectsGridModel = self.sourceModel()  # type: ignore[assignment]
 
@@ -161,9 +167,54 @@ class _OutlineTableView(QTableView):
 
     indent_requested = Signal()
     outdent_requested = Signal()
+    # An edit started on a cell (double-click, F2, typing, paste) that isn't
+    # editable: GridPane says why when the Changed on disk banner is up.
+    edit_attempt_refused = Signal(QModelIndex)
 
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        # Set (by GridPane) when the model refuses the text being committed
+        # because a file changed on disk; `_kept_editor` is that editor,
+        # which the close that follows the commit leaves open.
+        self.commit_refused = False
+        self._kept_editor: QWidget | None = None
+
+    def edit(self, index, trigger=None, event=None):  # type: ignore[override]
+        if trigger is None:  # the public edit(index) slot
+            return super().edit(index)
+        opened = super().edit(index, trigger, event)
+        # A mouse press asks with NoEditTriggers, which every flag set holds.
+        none = QTableView.EditTrigger.NoEditTriggers
+        if not opened and trigger != none and trigger in self.editTriggers():
+            self.edit_attempt_refused.emit(index)
+        return opened
+
+    def commitData(self, editor) -> None:  # type: ignore[override]
+        self.commit_refused = False
+        super().commitData(editor)
+        # MELLON-GUI-SRS-109: text refused because a file changed on disk
+        # stays in its editor, for the user to copy before reloading. (Not a
+        # table editor: it has its own save and close.)
+        if self.commit_refused and not isinstance(editor, InlineTableWidget):
+            self._kept_editor = editor
+            QTimer.singleShot(0, self._forget_kept_editor)
+        self.commit_refused = False
+
+    def closeEditor(self, editor, hint) -> None:  # type: ignore[override]
+        kept = editor is self._kept_editor
+        self._kept_editor = None
+        if kept and hint != QAbstractItemDelegate.EndEditHint.RevertModelCache:
+            return
+        super().closeEditor(editor, hint)
+
+    def _forget_kept_editor(self) -> None:
+        self._kept_editor = None
+
+    # Requirements: MELLON-GUI-SRS-151, MELLON-GUI-SRS-152
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
         if self.state() != QTableView.State.EditingState:
+            if event.matches(QKeySequence.StandardKey.Paste):
+                self.edit_attempt_refused.emit(self.currentIndex())
             key = event.key()
             mods = event.modifiers()
             if key == Qt.Key.Key_Backtab or (
@@ -255,6 +306,7 @@ class SuspectBanner(QWidget):
         self._suspect_only_btn.setIcon(icons.icon("suspect_filter"))
         self._ack_selected_btn.setIcon(icons.icon("ack"))
 
+    # Requirements: MELLON-TRACE-SRS-91
     def set_count(self, n: int) -> None:
         if n <= 0:
             self.setVisible(False)
@@ -278,6 +330,7 @@ class FilterPill(QWidget):
     edit_clicked = Signal()
     clear_clicked = Signal()
 
+    # Requirements: MELLON-EDIT-SRS-315
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FilterPill")
@@ -285,6 +338,8 @@ class FilterPill(QWidget):
 
         self._label = QLabel()
         self._label.setObjectName("FilterPillLabel")
+        # Rich on purpose (the name is bold); MELLON-GUI-SRS-122: the name is escaped.
+        self._label.setTextFormat(Qt.TextFormat.RichText)
         self._edit_btn = QPushButton("Edit")
         self._edit_btn.setToolTip("Edit the active filter (Ctrl+Shift+F)")
         self._edit_btn.clicked.connect(self.edit_clicked.emit)
@@ -313,13 +368,14 @@ class FilterPill(QWidget):
             f"border: none; color: {tokens['fg_0']}; font-size: 12px; }}"
         )
 
+    # Requirements: MELLON-GUI-SRS-122
     def show_filter(self, name: str, rule_count: int, combinator: str,
                     keep_ancestors: bool, match_count: int) -> None:
         combinator_label = "All" if combinator == "all" else "Any"
         plural = "s" if rule_count != 1 else ""
         anc = " · keep ancestors" if keep_ancestors else ""
         self._label.setText(
-            f"<b>Filter: {name}</b>  ·  {rule_count} rule{plural} ({combinator_label})"
+            f"<b>Filter: {plain.esc(name)}</b>  ·  {rule_count} rule{plural} ({combinator_label})"
             f"{anc}  ·  {match_count} matching"
         )
         self.setVisible(True)
@@ -490,7 +546,10 @@ class GridPane(QWidget):
     # or closes (carries None). MainWindow tracks it so the toolbar "Table" menu
     # can drive the live editor.
     table_editor_changed = Signal(object)
+    # A message for the window's status bar about an edit the pane refused.
+    edit_refused = Signal(str)
 
+    # Requirements: MELLON-EDIT-SRS-136, MELLON-GUI-SRS-52, MELLON-GUI-SRS-67
     def __init__(self, controller: RepoController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
@@ -618,6 +677,8 @@ class GridPane(QWidget):
         layout.addWidget(self.filter_box)
         layout.addWidget(self._stack)
 
+        self.table.edit_attempt_refused.connect(self._on_edit_attempt_refused)
+        controller.edit_failed.connect(self._on_edit_failed)
         controller.object_selected.connect(self._on_external_selection)
         controller.document_selected.connect(self._refresh_banner)
         controller.object_changed.connect(self._on_object_changed)
@@ -653,6 +714,7 @@ class GridPane(QWidget):
         self._empty_add_btn.setIcon(icons.icon("new_sibling"))
         self._filter_clear_btn.setIcon(icons.icon("filter_clear"))
 
+    # Requirements: MELLON-GUI-SRS-159
     def focus_filter(self) -> None:
         self.filter_box.setFocus()
         self.filter_box.selectAll()
@@ -665,6 +727,29 @@ class GridPane(QWidget):
 
     def is_stale(self) -> bool:
         return not self.stale_banner.isHidden()
+
+    def _on_edit_failed(self, _doc_id: str, _obj_id: str, _field: str, message: str) -> None:
+        if message == STALE_EDIT_MESSAGE:
+            self.table.commit_refused = True
+
+    def _on_edit_attempt_refused(self, index: QModelIndex) -> None:
+        """MELLON-GUI-SRS-104: an edit started under the Changed on disk
+        banner is refused with a message that says to reload (the cell's
+        editor doesn't open, and a paste isn't taken)."""
+        if self._read_only or not self.is_stale():
+            return
+        doc_id = self._controller.current_doc_id()
+        obj_id = self._controller.current_obj_id()
+        if not doc_id or not obj_id:
+            return
+        name = None
+        if index.isValid():
+            name = self._model.column_name(self._proxy.mapToSource(index).column())
+        if name in ("state", "id"):
+            return  # never editable, banner or not
+        self._controller.edit_failed.emit(
+            doc_id, obj_id, name or "description", STALE_EDIT_MESSAGE
+        )
 
     def commit_open_editor(self) -> None:
         """Commit and close the open cell editor, if any.
@@ -696,6 +781,7 @@ class GridPane(QWidget):
                 )
                 return
 
+    # Requirements: MELLON-GUI-SRS-84
     def set_read_only(self, on: bool) -> None:
         """Enter/leave read-only mode for the grid + its banner.
 
@@ -711,6 +797,7 @@ class GridPane(QWidget):
         self.read_only_banner.setVisible(bool(on))
         self._empty_add_btn.setEnabled(not on)
 
+    # Requirements: MELLON-EDIT-SRS-116, MELLON-GUI-SRS-68
     def _build_empty_state(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
@@ -728,6 +815,7 @@ class GridPane(QWidget):
         layout.addStretch(2)
         return widget
 
+    # Requirements: MELLON-EDIT-SRS-321, MELLON-GUI-SRS-69
     def _build_filter_empty_state(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
@@ -744,6 +832,7 @@ class GridPane(QWidget):
         layout.addStretch(2)
         return widget
 
+    # Requirements: MELLON-EDIT-SRS-321, MELLON-GUI-SRS-68
     def _update_empty_state(self) -> None:
         doc_id = self._controller.current_doc_id()
         has_doc = doc_id is not None
@@ -759,6 +848,7 @@ class GridPane(QWidget):
             return
         self._stack.setCurrentWidget(self.table)
 
+    # Requirements: MELLON-GUI-SRS-69
     def clear_all_filters(self) -> None:
         """Clear the text filter, the suspect-only toggle, and the saved filter."""
         self.filter_box.clear()
@@ -767,6 +857,7 @@ class GridPane(QWidget):
 
     # --- saved filter (DOORS-style multi-rule) -------------------------
 
+    # Requirements: MELLON-EDIT-SRS-314, MELLON-EDIT-SRS-315, MELLON-EDIT-SRS-323
     def apply_filter(self, filt) -> None:
         """Activate a saved Filter on the grid.
 
@@ -812,6 +903,7 @@ class GridPane(QWidget):
         self._update_empty_state()
         self.active_filter_changed.emit(filt)
 
+    # Requirements: MELLON-EDIT-SRS-316
     def clear_active_filter(self) -> None:
         """Deactivate the saved filter for the session (file is preserved)."""
         self.apply_filter(None)
@@ -865,6 +957,7 @@ class GridPane(QWidget):
             f"{self._SETTINGS_KEY}/{doc_id}", sorted(hidden)
         )
 
+    # Requirements: MELLON-GUI-SRS-65
     def _apply_hidden_columns(self, hidden: set[str]) -> None:
         for col_index in range(self._model.columnCount()):
             if not self._model.is_user_attribute_column(col_index):
@@ -911,6 +1004,7 @@ class GridPane(QWidget):
         bucket = self._read_active_bucket(doc_id)
         return None if bucket == _DEFAULT_BUCKET else bucket
 
+    # Requirements: MELLON-EDIT-SRS-322, MELLON-EDIT-SRS-326
     def apply_view(
         self, slug: str | None, visible: tuple[str, ...] | list[str] | set[str]
     ) -> None:
@@ -1045,21 +1139,32 @@ class GridPane(QWidget):
                 out.append(name)
         return out
 
+    # Requirements: MELLON-EDIT-SRS-335
     def _on_section_moved(self, _logical: int, old_visual: int, new_visual: int) -> None:
         """Persist the new column order, or revert moves that cross the
         system/user-attribute boundary (system columns must stay leftmost)."""
         if self._suspend_order_save:
             return
         n_system = self._system_column_count()
-        if old_visual < n_system or new_visual < n_system:
+        refused = (
+            # MELLON-GUI-SRS-104: under the Changed on disk banner the active
+            # view's file isn't written, so the move is undone.
+            self.is_stale()
+            and not self._read_only
+            and self.current_active_view_slug() is not None
+        )
+        if old_visual < n_system or new_visual < n_system or refused:
             self._suspend_order_save = True
             try:
                 self.table.horizontalHeader().moveSection(new_visual, old_visual)
             finally:
                 self._suspend_order_save = False
+            if refused:
+                self.edit_refused.emit(f"Column order not saved. {STALE_EDIT_MESSAGE}")
             return
         self._persist_current_order()
 
+    # Requirements: MELLON-EDIT-SRS-335, MELLON-GUI-SRS-91
     def _persist_current_order(self) -> None:
         doc_id = self._controller.current_doc_id()
         if not doc_id:
@@ -1075,9 +1180,10 @@ class GridPane(QWidget):
             # unchanged because we pass exactly the currently-visible attrs.
             try:
                 self._controller.set_view_visible(doc_id, slug, tuple(order))
-            except ServiceError:
-                # Transient service error — leave the visual reorder in
-                # place but don't persist.
+            except ServiceError as e:
+                # Leave the visual reorder in place but don't persist; say
+                # why (the write's disk check may have refused it).
+                self.edit_refused.emit(f"Column order not saved: {e}")
                 return
         else:
             _settings_mod.make_settings().setValue(
@@ -1191,6 +1297,7 @@ class GridPane(QWidget):
     def is_suspect_only(self) -> bool:
         return self._proxy.suspectOnly()
 
+    # Requirements: MELLON-EDIT-SRS-319, MELLON-GUI-SRS-58
     def _on_object_changed(self, doc_id: str, obj_id: str) -> None:
         """Re-fit the edited row, and re-run the saved filter: the edit may
         have changed what it matches."""
@@ -1210,6 +1317,7 @@ class GridPane(QWidget):
         self._model.refresh_link_states()
         self._refresh_banner()
 
+    # Requirements: MELLON-EDIT-SRS-251
     def refresh_figures(self) -> None:
         """Repaint after figure files were rewritten in place on disk.
 
@@ -1222,6 +1330,7 @@ class GridPane(QWidget):
         self.table.viewport().update()
         self.table.resizeRowsToContents()
 
+    # Requirements: MELLON-TRACE-SRS-91
     def _refresh_banner(self, *_args) -> None:
         doc_id = self._controller.current_doc_id()
         if doc_id is None:
@@ -1229,6 +1338,7 @@ class GridPane(QWidget):
             return
         self.banner.set_count(self._controller.suspect_count(doc_id))
 
+    # Requirements: MELLON-GUI-SRS-54
     def _on_row_changed(self, current, _previous) -> None:
         if not current.isValid():
             return
@@ -1240,6 +1350,7 @@ class GridPane(QWidget):
             if self._controller.current_obj_id() != obj_id:
                 self._controller.select_object(doc_id, obj_id)
 
+    # Requirements: MELLON-GUI-SRS-53
     def _on_external_selection(self, doc_id: str, obj_id: str) -> None:
         if self._controller.current_doc_id() != doc_id:
             return
@@ -1312,6 +1423,7 @@ class GridPane(QWidget):
 
     # --- figure operations (shared by context menu, toolbar, double-click) --
 
+    # Requirements: MELLON-EDIT-SRS-230
     def attach_figure(self, doc_id: str, obj_id: str) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
             self,
@@ -1327,10 +1439,11 @@ class GridPane(QWidget):
         try:
             svc.set_figure(doc_id, obj_id, Path(path_str))
         except ServiceError as e:
-            QMessageBox.warning(self, "Attach figure failed", str(e))
+            plain.warning(self, "Attach figure failed", str(e))
             return
         self._controller.reload_document(doc_id)
 
+    # Requirements: MELLON-EDIT-SRS-242, MELLON-EDIT-SRS-244, MELLON-EDIT-SRS-247, MELLON-GUI-SRS-217
     def edit_figure_in_drawio(self, doc_id: str, obj_id: str) -> None:
         """Open `obj_id`'s figure in draw.io desktop.
 
@@ -1338,9 +1451,9 @@ class GridPane(QWidget):
         saves back into the same file, and the window picks the change up when
         it is next activated (`RepoController.changed_figures`).
         """
-        exe = drawio.find_drawio()
+        exe = drawio.find_drawio(self._controller.root)
         if exe is None:
-            QMessageBox.information(self, "draw.io not found", DRAWIO_NOT_FOUND_TEXT)
+            plain.information(self, "draw.io not found", DRAWIO_NOT_FOUND_TEXT)
             return
         path = self.figure_abs_path(obj_id)
         if path is None:
@@ -1353,7 +1466,7 @@ class GridPane(QWidget):
                 try:
                     svc.set_figure(doc_id, obj_id, blank)
                 except ServiceError as e:
-                    QMessageBox.warning(self, "New draw.io figure failed", str(e))
+                    plain.warning(self, "New draw.io figure failed", str(e))
                     return
             self._controller.reload_document(doc_id)
             path = self.figure_abs_path(obj_id)
@@ -1362,10 +1475,11 @@ class GridPane(QWidget):
         try:
             drawio.open_in_drawio(exe, Path(path))
         except drawio.DrawioError as e:
-            QMessageBox.warning(self, "Could not start draw.io", str(e))
+            plain.warning(self, "Could not start draw.io", str(e))
 
+    # Requirements: MELLON-EDIT-SRS-238
     def clear_figure(self, doc_id: str, obj_id: str) -> None:
-        choice = QMessageBox.question(
+        choice = plain.question(
             self,
             "Clear figure",
             f"Remove the figure attached to {obj_id}?",
@@ -1380,7 +1494,7 @@ class GridPane(QWidget):
         try:
             svc.clear_figure(doc_id, obj_id)
         except ServiceError as e:
-            QMessageBox.warning(self, "Clear figure failed", str(e))
+            plain.warning(self, "Clear figure failed", str(e))
             return
         self._controller.reload_document(doc_id)
 
@@ -1408,6 +1522,7 @@ class GridPane(QWidget):
             self.table.setCurrentIndex(proxy_idx)
             self.table.edit(proxy_idx)
 
+    # Requirements: MELLON-EDIT-SRS-200
     def insert_table(self, doc_id: str, obj_id: str) -> None:
         """Attach a default 2x2 table (one header row) to `obj_id`."""
         svc = self._controller.service
@@ -1423,12 +1538,13 @@ class GridPane(QWidget):
         try:
             svc.set_table(doc_id, obj_id, default)
         except ServiceError as e:
-            QMessageBox.warning(self, "Insert table failed", str(e))
+            plain.warning(self, "Insert table failed", str(e))
             return
         self._controller.reload_document(doc_id)
 
+    # Requirements: MELLON-EDIT-SRS-201
     def remove_table(self, doc_id: str, obj_id: str) -> None:
-        choice = QMessageBox.question(
+        choice = plain.question(
             self,
             "Remove table",
             f"Remove the table attached to {obj_id}?",
@@ -1443,10 +1559,11 @@ class GridPane(QWidget):
         try:
             svc.clear_table(doc_id, obj_id)
         except ServiceError as e:
-            QMessageBox.warning(self, "Remove table failed", str(e))
+            plain.warning(self, "Remove table failed", str(e))
             return
         self._controller.reload_document(doc_id)
 
+    # Requirements: MELLON-EDIT-SRS-255
     def view_figure(self, doc_id: str, obj_id: str) -> None:
         """Open the object's figure full-size. No-op if none is attached."""
         path = self.figure_abs_path(obj_id)

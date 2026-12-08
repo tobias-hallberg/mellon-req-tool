@@ -142,6 +142,13 @@ def link_status_to_dict(status: LinkStatus) -> dict:
     }
 
 
+def suspect_to_dict(status: LinkStatus, doc_id: str) -> dict:
+    """One item of the `suspects` tool: the link status plus the id of the
+    document holding the link. MELLON-PDF-SRS-54: the export tool's
+    `suspect_links` uses this form too."""
+    return {**link_status_to_dict(status), "doc_id": doc_id}
+
+
 def trace_edge_to_dict(edge: TraceEdge) -> dict:
     return {
         "link_type": edge.link_type,
@@ -151,6 +158,7 @@ def trace_edge_to_dict(edge: TraceEdge) -> dict:
     }
 
 
+# Requirements: MELLON-TRACE-SRS-197, MELLON-TRACE-SRS-198
 def coverage_report_to_dict(
     report: CoverageReport, *, include_lists: bool = False
 ) -> dict:
@@ -185,6 +193,7 @@ def coverage_report_to_dict(
     return out
 
 
+# Requirements: MELLON-EDIT-SRS-55, MELLON-EDIT-SRS-56
 def document_summary_to_dict(
     doc: Document,
     folder: str,
@@ -235,6 +244,7 @@ def document_summary_to_dict(
     return out
 
 
+# Requirements: MELLON-CHECK-SRS-90, MELLON-CHECK-SRS-102, MELLON-STORE-SRS-41
 def load_error_to_dict(err: DocLoadError, root: Path) -> dict:
     """A document that failed to load; `file` is relative to `root`."""
     return {
@@ -280,13 +290,20 @@ def object_change_to_dict(change, labels) -> dict:
         "text": change.text,
     }
     err_a, err_b = change.errors
+    # MELLON-VER-SRS-27: the object or links file that can't be read, at its
+    # version; for an added or deleted object too, whose links would
+    # otherwise read as none.
+    if err_a or err_b:
+        out["unreadable"] = {"from": err_a, "to": err_b}
+    # MELLON-VER-SRS-50: an added or deleted object whole, at the version
+    # where it exists.
     if change.before is None or change.after is None:
         state = change.after if change.before is None else change.before
         out["object"] = _state_to_dict(state)
         return out
-    if err_a or err_b:
-        out["unreadable"] = {"from": err_a, "to": err_b}
     delta = change.delta
+    # MELLON-VER-SRS-59: each changed field with its value at From and To
+    # (a figure only as whether it is there).
     if delta is not None:
         if delta.attrs:
             out["attrs"] = [
@@ -326,6 +343,7 @@ def object_change_to_dict(change, labels) -> dict:
                 "from": delta.figure.svg_a is not None,
                 "to": delta.figure.svg_b is not None,
             }
+    # MELLON-VER-SRS-52: a moved object's parent and position at both.
     if "Moved" in out["changes"]:
         out["moved"] = {
             "from": _position_to_dict(change.before.position),
@@ -343,8 +361,14 @@ def _link_change(link) -> dict:
     }
 
 
-def _version_to_dict(ref: str, short: str, present: bool, outline_error: str | None) -> dict:
+def _version_to_dict(
+    ref: str, short: str, commit: str | None, present: bool, outline_error: str | None
+) -> dict:
     out: dict = {"ref": ref, "short": short, "present": present}
+    # MELLON-VER-SRS-87: the full hash of the commit the version resolved to
+    # (`short` is its first 7 digits, or "working copy", which has none).
+    if commit is not None:
+        out["commit"] = commit
     if outline_error:
         out["outline_error"] = outline_error
     return out
@@ -360,8 +384,12 @@ def document_diff_to_dict(diff, *, max_changes: int | None = None) -> dict:
     shown = changes if max_changes is None else changes[:max_changes]
     return {
         "doc_id": diff.doc_id,
-        "from": _version_to_dict(diff.ref_a, diff.short_a, diff.present_a, diff.outline_error_a),
-        "to": _version_to_dict(diff.ref_b, diff.short_b, diff.present_b, diff.outline_error_b),
+        "from": _version_to_dict(
+            diff.ref_a, diff.short_a, diff.commit_a, diff.present_a, diff.outline_error_a
+        ),
+        "to": _version_to_dict(
+            diff.ref_b, diff.short_b, diff.commit_b, diff.present_b, diff.outline_error_b
+        ),
         "counts": {str(kind): n for kind, n in diff.counts().items()},
         "total_changes": len(changes),
         "changes": [object_change_to_dict(c, diff.label) for c in shown],

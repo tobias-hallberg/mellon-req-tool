@@ -2,6 +2,9 @@
 %% Modernized formal aesthetic, A4, automotive flavor (ISO 26262)
 %% Compile with XeLaTeX or LuaLaTeX (for Inter / IBM Plex Mono)
 %% Falls back to lmodern if those fonts aren't installed.
+%% Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-82, MELLON-PDF-SRS-98, MELLON-PDF-SRS-99,
+%%   MELLON-PDF-SRS-100, MELLON-PDF-SRS-101, MELLON-PDF-SRS-104, MELLON-PDF-SRS-105,
+%%   MELLON-PDF-SRS-114, MELLON-PDF-SRS-150, MELLON-PDF-SRS-154
 
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesClass{syrs}[2026/04/27 System Requirements Specification class]
@@ -123,7 +126,13 @@
 %% Specification"); hidden when unset.
 \newcommand{\setDocType}[1]{\renewcommand{\@docType}{#1}}
 
-\AtBeginDocument{\hypersetup{pdftitle={\@docSubject},pdfauthor={\@docOwner}}}
+%% A document without a title is named after its id in the PDF's properties
+%% only; the cover and header leave the title out.
+\AtBeginDocument{%
+  \ifdefempty{\@docSubject}%
+    {\hypersetup{pdftitle={\@docID}}}%
+    {\hypersetup{pdftitle={\@docSubject}}}%
+  \hypersetup{pdfauthor={\@docOwner}}}
 
 %% "Rev. A.00 • 2026-01-01", leaving out whichever half is unset.
 \newcommand{\syrs@revdate}{%
@@ -302,14 +311,15 @@
       \vspace{4mm}}
 
     %% Title — the document subject, big SemiBold sans
-    \begingroup
-      \sffamily\bfseries\color{ink}%
-      \fontsize{34pt}{38pt}\selectfont%
-      \setlength{\parskip}{0pt}%
-      \raggedright
-      \@docSubject\par
-    \endgroup
-    \vspace{6mm}
+    \ifdefempty{\@docSubject}{}{%
+      \begingroup
+        \sffamily\bfseries\color{ink}%
+        \fontsize{34pt}{38pt}\selectfont%
+        \setlength{\parskip}{0pt}%
+        \raggedright
+        \@docSubject\par
+      \endgroup
+      \vspace{6mm}}
 
     %% Subtitle (issue / standard line)
     \ifdefempty{\@docStandard}{}{%
@@ -354,6 +364,9 @@
         \syrsmono{\syrs@idrev}}
     \end{tabularx}
   \end{titlepage}%
+  %% A one-sided titlepage resets the page counter to 1 when it ends; the
+  %% cover is page 1, so the page after it is page 2.
+  \setcounter{page}{2}%
   \pagecolor{paper}%
 }
 

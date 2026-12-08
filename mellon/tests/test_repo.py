@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pygit2
 import pytest
 
+import mellon.mcp.server as mcp_server
 from mellon import (
     LinkState,
     discover_documents,
@@ -13,6 +15,7 @@ from mellon import (
     repo_incoming_links,
     scan_repo,
 )
+from mellon.loader import LoaderError, load_document
 from mellon.repo import (
     DocLoadError,
     doc_folder_names,
@@ -26,6 +29,17 @@ from tests.test_suspects import (
     PARENT_OBJ_V1,
     _commit_all,
     _link_xml,
+)
+from tests.store_support import (  # MELLON-STORE-SRS blind tests
+    CONFLICTED_DOC_1,
+    CONFLICT_HINT,
+    DECL,
+    links_xml,
+    load_with_errors,
+    make_doc,
+    manifest_xml,
+    object_xml,
+    write,
 )
 
 
@@ -225,7 +239,8 @@ def test_load_all_records_semantic_load_error_without_hint(two_doc_repo):
     errors: list[DocLoadError] = []
     load_all(root, load_errors=errors)
     (err,) = errors
-    assert (err.doc_id, err.file, err.line) == ("DOC", bad, None)
+    # MELLON-STORE-SRS-29: the line of the <object> element (CV-STORE-02).
+    assert (err.doc_id, err.file, err.line) == ("DOC", bad, 1)
     assert "does not match @id='DOC-2'" in err.message
     assert "merge conflict" not in err.message
 
@@ -387,3 +402,452 @@ def test_find_document_and_doc_folders_reach_any_depth(nested_repo):
 def test_doc_folder_names_gives_paths_relative_to_the_root(nested_repo):
     root, _parent, _doc = nested_repo
     assert doc_folder_names(root) == frozenset({"System/PARENT", "Software/Code/DOC"})
+
+
+# MELLON-STORE-SRS blind tests
+
+
+@pytest.fixture
+def discovery_repo(tmp_path):
+    root = tmp_path / "disc"
+    make_doc(root, "DOC")
+    write(root / ".archive" / ".archive.xml", manifest_xml(".archive"))
+    write(root / "DOC2" / "doc2.xml", manifest_xml("DOC2"))
+    write(root / "build" / "build.xml", DECL + '<project name="build">\n  <target name="all"/>\n</project>\n')
+    return root
+
+
+def test_store_srs_18_dot_folder_isnt_a_document(discovery_repo):
+    """MELLON-STORE-SRS-18: a folder whose name starts with a dot isn't a
+    document, even holding a valid manifest .archive/.archive.xml: it is neither
+    loaded nor listed with a load error."""
+    docs, errors = load_with_errors(discovery_repo)
+    assert ".archive" not in docs and ".archive" not in errors, (list(docs), list(errors))
+
+
+def test_store_srs_18_manifest_name_letter_case_counts(discovery_repo):
+    """MELLON-STORE-SRS-18: a document's folder holds a file named <folder
+    name>.xml, letter case included. DOC2/doc2.xml doesn't make DOC2 a document
+    that loads, on a case-insensitive file system as on Linux."""
+    docs, _ = load_with_errors(discovery_repo)
+    assert "DOC2" not in docs, "DOC2 loaded from doc2.xml"
+
+
+def test_store_srs_18_matching_non_document_is_listed_with_load_error(discovery_repo, mcp_at):
+    """MELLON-STORE-SRS-18: a folder that matches but isn't a valid document,
+    build/build.xml with another root element, is listed with a load error (by
+    the library and by list_documents)."""
+    docs, errors = load_with_errors(discovery_repo)
+    assert "build" in errors and "build" not in docs, (list(docs), list(errors))
+    mcp_at(discovery_repo)
+    listed = {d["doc_id"]: d for d in mcp_server.list_documents()}
+    assert "load_error" in listed.get("build", {}), listed
+    assert ".archive" not in listed, listed
+
+
+def test_store_srs_18_valid_document_beside_them_loads(discovery_repo):
+    """MELLON-STORE-SRS-18: the valid document DOC beside these folders is a
+    document and loads without a load error."""
+    docs, errors = load_with_errors(discovery_repo)
+    assert "DOC" in docs and "DOC" not in errors
+    assert set(docs["DOC"].document.objects) == {"DOC-1", "DOC-2"}
+
+
+def test_store_srs_25_document_with_manifest_only(tmp_path):
+    """MELLON-STORE-SRS-25: Mellon shall read a document whose folder holds only
+    the manifest: no objects, links, figures, views or filters folder and no
+    rules file."""
+    root = tmp_path / "r"
+    write(root / "DOC" / "DOC.xml", manifest_xml("DOC"))
+    assert [p.name for p in (root / "DOC").iterdir()] == ["DOC.xml"], "precondition"
+    docs, errors = load_with_errors(root)
+    assert errors == {}, errors
+    doc = docs["DOC"].document
+    assert doc.objects == {} and doc.links == {}
+    assert doc.rules == () and doc.views == () and doc.filters == ()
+    assert doc.outline == ()
+
+
+@pytest.fixture
+def conflict_repo(tmp_path):
+    root = tmp_path / "c"
+    for d in ("CTRL", "NOEND"):
+        make_doc(root, d, n=1)
+    write(root / "CTRL" / "objects" / "CTRL-1.xml",
+          CONFLICTED_DOC_1.replace("DOC-1", "CTRL-1"))
+    write(root / "NOEND" / "objects" / "NOEND-1.xml",
+          DECL + '<object id="NOEND-1">\n  <attr name="type">Requirement</attr>\n'
+          "  <description>No end tag</description>\n")
+    docs, errors = load_with_errors(root)
+    assert CONFLICT_HINT.search(errors["CTRL"].message), (
+        "precondition: a file with all three markers is called a merge conflict"
+    )
+    return errors
+
+
+def test_store_srs_30_missing_end_tag_isnt_called_a_merge_conflict(conflict_repo):
+    """MELLON-STORE-SRS-30: the conflict note is for files holding conflict
+    markers (definitions: all three lines). An object file without its end tag
+    and no marker is a load error that doesn't say merge conflict."""
+    err = conflict_repo["NOEND"]
+    assert err.file is not None and err.file.name == "NOEND-1.xml", err
+    assert not CONFLICT_HINT.search(err.message), err.message
+
+
+def _assert_whole_document_refused(root: Path, doc_id: str, bad_name: str):
+    docs, errors = load_with_errors(root)
+    assert doc_id in errors, f"{doc_id} has no load error"
+    assert errors[doc_id].file is not None and errors[doc_id].file.name == bad_name, errors[doc_id]
+    assert doc_id not in docs, "the document was read in part"
+    with pytest.raises(LoaderError):
+        load_document(root / doc_id)
+
+
+def test_store_srs_31_truncated_object_file_is_load_error(tmp_path):
+    """MELLON-STORE-SRS-31: a data file that isn't well-formed XML is a load error
+    for its document, and the parser doesn't recover: an object file cut in half
+    inside an element fails, and no object of the document is read."""
+    root = tmp_path / "t"
+    folder = make_doc(root, n=2)
+    full = object_xml("DOC-1", description="The system shall keep each requirement whole on disk. " * 6)
+    cut = len(full) // 2
+    start = full.index("<description>") + len("<description>")
+    assert start < cut < full.index("</description>"), "precondition: cut inside an element"
+    write(folder / "objects" / "DOC-1.xml", full[:cut])
+    _assert_whole_document_refused(root, "DOC", "DOC-1.xml")
+
+
+def test_store_srs_31_zero_filled_object_file_is_load_error(tmp_path):
+    """MELLON-STORE-SRS-31: an object file of 512 zero bytes is a load error for
+    its document, and no object of the document is read."""
+    root = tmp_path / "z"
+    folder = make_doc(root, n=2)
+    write(folder / "objects" / "DOC-2.xml", b"\x00" * 512)
+    _assert_whole_document_refused(root, "DOC", "DOC-2.xml")
+
+
+def test_store_srs_85_duplicate_attr_name_is_load_error(tmp_path):
+    """MELLON-STORE-SRS-85: if an object file holds two attr elements with the
+    same name (status Draft and Approved), Mellon shall report a load error,
+    naming the object file."""
+    root = tmp_path / "r"
+    folder = make_doc(root)
+    write(folder / "objects" / "DOC-1.xml",
+          object_xml("DOC-1", attrs=(("type", "Requirement"), ("status", "Draft"), ("status", "Approved"))))
+    docs, errors = load_with_errors(root)
+    assert "DOC" in errors and "DOC" not in docs
+    assert errors["DOC"].file is not None and errors["DOC"].file.name == "DOC-1.xml", errors["DOC"]
+
+
+@pytest.mark.parametrize(
+    "table_xml",
+    [
+        '<columns><col/><col/></columns><row><cell colspan="3">wide</cell></row>',
+        '<columns><col/><col/></columns><row><cell>a</cell><cell>b</cell><cell>c</cell></row>',
+        '<columns><col/></columns><row><cell rowspan="3">tall</cell></row>',
+        '<columns><col/><col/></columns><row><cell rowspan="2">a</cell><cell>b</cell></row>'
+        '<row><cell>c</cell><cell>d</cell></row>',
+    ],
+    ids=["colspan-past-last-column", "too-many-cells", "rowspan-past-last-row", "covered-twice"],
+)
+def test_store_srs_113_table_that_doesnt_tile_is_load_error(tmp_path, table_xml):
+    """MELLON-STORE-SRS-113: if a table's cells don't cover each grid position
+    exactly once, or a cell spans past the last column or row, Mellon shall
+    report a load error."""
+    root = tmp_path / "r"
+    folder = make_doc(root)
+    write(folder / "objects" / "DOC-1.xml", object_xml("DOC-1", table=table_xml))
+    docs, errors = load_with_errors(root)
+    assert "DOC" in errors and "DOC" not in docs, "table that doesn't tile was read"
+
+
+def test_store_srs_119_links_source_must_match_file_name(tmp_path):
+    """MELLON-STORE-SRS-119: if a links file's name without .xml differs from its
+    source attribute, Mellon shall report a load error. links/DOC-1.xml with
+    source DOC-2 (both objects exist) is a load error naming the links file, so
+    no link is read from either object."""
+    root = tmp_path / "r"
+    folder = make_doc(root, n=3)
+    write(folder / "links" / "DOC-1.xml", links_xml("DOC-2", [("DOC", "DOC-3", "refines")]))
+    docs, errors = load_with_errors(root)
+    assert "DOC" in errors and "DOC" not in docs
+    err = errors["DOC"]
+    assert err.file is not None and err.file.parent.name == "links" and err.file.name == "DOC-1.xml", err
+
+
+# MELLON-TRACE-SRS blind tests
+import random  # noqa: E402
+
+from mellon.service.document import DocumentService  # noqa: E402
+from tests.trace_support import EXPECTED_INCOMING_PARENT_1, Repo, _three_document_repo  # noqa: E402
+
+
+@pytest.mark.parametrize("layer", ["library", "service"])
+def test_trace_srs_33_incoming_links_found_in_each_document(tmp_path, mcp, layer):
+    """MELLON-TRACE-SRS-33: Mellon shall find an object's incoming links in each document of the
+    repository. Condition: PARENT-1 is the target of PARENT-2 (same document), CHILD-1 and SIB-1
+    (two other documents); other links go to PARENT-3. Expected: exactly those three, with source
+    documents and link types."""
+    r = _three_document_repo(tmp_path)
+    if layer == "library":
+        got = [(d, s, lk.type) for d, s, lk in repo_incoming_links(load_all(r.root), "PARENT", "PARENT-1")]
+    elif layer == "service":
+        got = [(d, s, lk.type) for d, s, lk in DocumentService(r.root).incoming_links("PARENT", "PARENT-1")]
+    else:
+        got = [(e["source_doc"], e["source_id"], e["link_type"])
+               for e in mcp.serve(r.root).incoming_links("PARENT", "PARENT-1")]
+    assert sorted(got) == EXPECTED_INCOMING_PARENT_1
+
+
+def test_trace_srs_33_incoming_links_match_generated_link_sets(tmp_path):
+    """MELLON-TRACE-SRS-33: Mellon shall find an object's incoming links in each document of the
+    repository. Condition (T11): 25 generated repositories of three documents with random links.
+    Expected: each object's incoming links are exactly the links that name it, from any document."""
+    rng = random.Random(33)
+    for n in range(25):
+        root = tmp_path / f"r{n}"
+        r = Repo(root, git=False)
+        docs = {"TOP": [], "MID": ["TOP"], "LOW": ["MID", "TOP"]}
+        ids = {d: [f"{d}-{i}" for i in range(1, rng.randint(2, 6))] for d in docs}
+        for d, parents in docs.items():
+            r.add_doc(d, {o: o.lower() for o in ids[d]}, parents=parents)
+        expected = {}
+        for d, parents in docs.items():
+            for src in ids[d]:
+                pool = [(t, o) for t in [d, *parents] for o in ids[t] if o != src]
+                chosen = rng.sample(pool, rng.randint(0, min(4, len(pool))))
+                items = [(t, o, rng.choice(["satisfies", "verifies", "refines"]), None) for t, o in chosen]
+                r.set_links(d, src, items)
+                for t, o, typ, _ in items:
+                    expected.setdefault((t, o), []).append((d, src, typ))
+        loaded = load_all(root)
+        for d in docs:
+            for o in ids[d]:
+                got = sorted((sd, ss, lk.type) for sd, ss, lk in repo_incoming_links(loaded, d, o))
+                assert got == sorted(expected.get((d, o), [])), f"repository {n}, object {o}"
+
+
+# --- code view findings (CV-STORE-*) ---
+
+_CV_STORE_LOAD_ERRORS = {
+    # name: (path in the document folder, content, line the reason concerns)
+    "enum-without-option": ("DOC.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC">\n  <attributes>\n'
+        '    <attribute name="type" kind="enum"/>\n  </attributes>\n</document>\n'), 4),
+    "parent-without-doc": ("DOC.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC">\n  <parents>\n'
+        "    <parent/>\n  </parents>\n</document>\n"), 4),
+    "attribute-without-kind": ("DOC.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC">\n  <attributes>\n'
+        '    <attribute name="type"/>\n  </attributes>\n</document>\n'), 4),
+    "ref-without-id": ("DOC.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC">\n  <outline>\n'
+        '    <ref id="DOC-1">\n      <ref/>\n    </ref>\n  </outline>\n</document>\n'), 5),
+    "duplicate-attr": ("objects/DOC-1.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-1">\n'
+        '  <attr name="type">A</attr>\n  <attr name="type">B</attr>\n</object>\n'), 4),
+    "id-mismatch": ("objects/DOC-1.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-9">\n</object>\n'), 2),
+    "bad-span": ("objects/DOC-1.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-1">\n  <table>\n'
+        '    <row>\n      <cell colspan="0">a</cell>\n    </row>\n  </table>\n'
+        "</object>\n"), 5),
+    "link-without-type": ("links/DOC-1.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<links source="DOC-1">\n'
+        '  <link target-doc="PARENT" target-id="PARENT-42"/>\n</links>\n'), 3),
+    "syntax-error": ("objects/DOC-1.xml", (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-1">\n  <attr\n'), 4),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_CV_STORE_LOAD_ERRORS))
+def test_store_srs_29_load_error_names_file_and_line(two_doc_repo, case):
+    """CV-STORE-02, MELLON-STORE-SRS-29: each load error names the document, the file
+    and the line where the reason concerns one line, whatever the loader rejected."""
+    root, _parent, doc, _c1 = two_doc_repo
+    rel, content, line = _CV_STORE_LOAD_ERRORS[case]
+    (doc / rel).write_text(content, encoding="utf-8")
+    errors: list[DocLoadError] = []
+    load_all(root, load_errors=errors)
+    (err,) = errors
+    assert (err.doc_id, err.file, err.line) == ("DOC", doc / rel, line), err.message
+
+
+@pytest.mark.parametrize("markers", [
+    pytest.param("<<<<<<< HEAD\n", id="opening-line-only"),
+    pytest.param(">>>>>>> other\n=======\n<<<<<<< HEAD\n", id="out-of-order"),
+])
+def test_store_srs_30_only_three_markers_in_order_are_a_merge_conflict(two_doc_repo,
+                                                                        markers):
+    """CV-STORE-20, MELLON-STORE-SRS-30 with the definition of conflict markers (a
+    <<<<<<< line, a later ======= line and a later >>>>>>> line): a load error for a
+    file holding only some of them, or in another order, doesn't say merge conflict."""
+    root, _parent, doc, _c1 = two_doc_repo
+    bad = doc / "objects" / "DOC-1.xml"
+    bad.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-1">\n'
+                   + markers, encoding="utf-8")
+    errors: list[DocLoadError] = []
+    load_all(root, load_errors=errors)
+    (err,) = errors
+    assert err.file == bad
+    assert "merge conflict" not in err.message, err.message
+
+
+def test_store_srs_28_folder_that_cant_be_examined_doesnt_hide_the_others(two_doc_repo,
+                                                                           monkeypatch):
+    """CV-STORE-14, MELLON-STORE-SRS-27 and -28: a folder at the root whose manifest
+    Mellon may not examine (another account's build folder, an ACL; simulated, since the
+    tests may run as root) is listed with a load error, and the other documents load."""
+    import errno
+
+    root, _parent, _doc, _c1 = two_doc_repo
+    build = root / "build"
+    build.mkdir()
+    (build / "build.xml").write_text("<x/>", encoding="utf-8")
+    real_is_file = Path.is_file
+    real_listdir = os.listdir
+
+    def is_file(self, *a, **k):
+        if self.parent.name == "build":
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_is_file(self, *a, **k)
+
+    def listdir(path="."):
+        if Path(path).name == "build":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_listdir(path)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(os, "listdir", listdir)
+    errors: list[DocLoadError] = []
+    docs = load_all(root, load_errors=errors)
+    assert set(docs) == {"PARENT", "DOC"}
+    assert [e.doc_id for e in errors] == ["build"], errors
+
+
+# MELLON-STORE-SRS-229, MELLON-TRACE-SRS-79 (CV-TRACE-07): a link at the
+# repository root isn't followed, so another project's document behind it
+# shows nowhere.
+from tests.trace_support import dir_link, linked_document_repo  # noqa: E402
+from tests.trace_support import manifest_xml as trace_manifest_xml  # noqa: E402
+
+
+def test_store_srs_229_linked_folder_at_the_root_is_not_a_document(tmp_path: Path) -> None:
+    r = linked_document_repo(tmp_path)
+    assert [p.name for p in discover_documents(r.root)] == ["A", "CHILD"]
+    assert doc_folder_names(r.root) == {"A", "CHILD"}
+    errors: list = []
+    assert set(load_all(r.root, load_errors=errors)) == {"A", "CHILD"}
+    assert errors == []
+
+
+def test_trace_srs_79_incoming_links_leave_out_a_linked_folder(tmp_path: Path) -> None:
+    r = linked_document_repo(tmp_path)
+    docs = load_all(r.root)
+    assert repo_incoming_links(docs, "A", "A-0") == []
+
+
+def test_store_srs_229_change_detection_doesnt_walk_into_a_link(tmp_path: Path) -> None:
+    r = linked_document_repo(tmp_path)
+    dir_link(r.root / "A" / "extra", tmp_path / "other-project" / "EVIL")
+    keys = {key for key, _mtime, _size in folders_fingerprint([r.root / "A"])}
+    assert "A/extra" in keys
+    assert not any(k.startswith("A/extra/") for k in keys), sorted(keys)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folds '..' out of a path it can't find")
+def test_store_srs_30_conflict_note_reads_no_file_outside_the_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MELLON-STORE-SRS-30: the conflict note looks only at the file the load
+    error names; an attribute name in the message can't make it name and read
+    a file outside the repository."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> b\n", encoding="utf-8")
+    (tmp_path / "cwd").mkdir()
+    monkeypatch.chdir(tmp_path / "cwd")
+    root = tmp_path / "repo"
+    (root / "D" / "objects").mkdir(parents=True)
+    (root / "D" / "D.xml").write_text(
+        trace_manifest_xml("D", []).replace(
+            "<attributes>",
+            '<attributes><attribute name="a/../../outside.txt: x" kind="nonsense"/>',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    errors: list = []
+    load_all(root, load_errors=errors)
+    assert len(errors) == 1, errors
+    # MELLON-STORE-SRS-29: the error names the manifest it concerns, inside
+    # the document, not the path the attribute name spells.
+    assert errors[0].file == root / "D" / "D.xml", errors[0].file
+    assert "merge conflict" not in errors[0].message, errors[0].message
+
+
+
+# MELLON-STORE-SRS-241: a load error's merge-conflict note looks only at a file
+# inside the document's folder. An attribute name at the start of the message
+# can't make Mellon look up a path in a folder above or in the start folder.
+from tests.trace_support import recorded_paths  # noqa: E402
+
+_CONFLICTED = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> b\n"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a/../../outside.txt: x", "outside.txt: x", "a\\..\\..\\outside.txt: x"],
+    ids=["folder-above", "start-folder", "folder-above-backslash"],
+)
+def test_store_srs_241_a_load_errors_note_accesses_nothing_outside_the_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    (tmp_path / "outside.txt").write_text(_CONFLICTED, encoding="utf-8")
+    start = tmp_path / "start"
+    start.mkdir()
+    (start / "outside.txt").write_text(_CONFLICTED, encoding="utf-8")
+    monkeypatch.chdir(start)
+    root = tmp_path / "repo"
+    (root / "D" / "objects").mkdir(parents=True)
+    (root / "D" / "D.xml").write_text(
+        trace_manifest_xml("D", []).replace(
+            "<attributes>", f'<attributes><attribute name="{name}" kind="nonsense"/>', 1
+        ),
+        encoding="utf-8",
+    )
+    errors: list = []
+    with recorded_paths(root) as (_seen, outside):
+        load_all(root, load_errors=errors)
+        try:
+            DocumentService(root).get_document("D")
+        except Exception as e:  # the service's load error
+            service_message = str(e)
+        else:
+            service_message = ""
+    assert outside == [], f"the note looked outside the document: {outside}"
+    assert len(errors) == 1, errors
+    # MELLON-STORE-SRS-29: the error names the manifest it concerns, inside
+    # the document, not the path the attribute name spells.
+    assert errors[0].file == root / "D" / "D.xml", errors[0].file
+    assert "merge conflict" not in errors[0].message, errors[0].message
+    assert "unsupported kind" in service_message, service_message
+    assert "merge conflict" not in service_message, service_message
+
+
+def test_store_srs_241_the_note_still_names_a_conflicted_file_in_the_document(
+    tmp_path: Path,
+) -> None:
+    """MELLON-STORE-SRS-30 still holds inside the document: an object file
+    with conflict markers gets the note, and is named."""
+    root = tmp_path / "repo"
+    (root / "D" / "objects").mkdir(parents=True)
+    (root / "D" / "D.xml").write_text(trace_manifest_xml("D", ["D-1"]), encoding="utf-8")
+    conflicted = root / "D" / "objects" / "D-1.xml"
+    conflicted.write_text('<object id="D-1">\n' + _CONFLICTED + "</object>\n", encoding="utf-8")
+    errors: list = []
+    with recorded_paths(root) as (_seen, outside):
+        load_all(root, load_errors=errors)
+    assert outside == []
+    assert len(errors) == 1, errors
+    assert errors[0].file == conflicted
+    assert "(unresolved merge conflict?)" in errors[0].message

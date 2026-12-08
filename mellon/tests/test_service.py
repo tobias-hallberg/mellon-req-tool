@@ -7,13 +7,17 @@ tiny git-backed repo inline for the handful of git-dependent methods.
 
 from __future__ import annotations
 
+import io
+import subprocess
 from pathlib import Path
 
 import pygit2
 import pytest
+from lxml import etree
 
 from mellon import editor
 from mellon.editor import DeleteReport, EditorError
+from mellon.loader import load_document
 from mellon.repo import DocLoadError
 from mellon.service import (
     DocumentService,
@@ -21,6 +25,19 @@ from mellon.service import (
     ServiceError,
 )
 from tests.test_repo import _write_merge_conflict
+from tests.store_support import (  # MELLON-STORE-SRS blind tests
+    DEFAULT_ATTRS,
+    _ENUM_ATTRS,
+    git,
+    git_init,
+    links_xml,
+    load_with_errors,
+    make_doc,
+    manifest_xml,
+    object_xml,
+    validation_codes,
+    write,
+)
 
 
 # --- fixtures -------------------------------------------------------------
@@ -1353,6 +1370,23 @@ def test_undo_and_redo_a_delete_across_documents(
     assert len(steps) == 1  # undo/redo aren't steps themselves
 
 
+def test_edit_srs_346_undoing_two_creates_never_gives_their_ids_again(
+    svc_cached: DocumentService,
+):
+    """MELLON-EDIT-SRS-346: undo the newest create, then the one before, and
+    create again: the new object gets an ID neither undone object had."""
+    steps = _record(svc_cached)
+    first = svc_cached.create_object("CHILD", description="First.").value
+    second = svc_cached.create_object("CHILD", description="Second.").value
+    svc_cached.undo_changes(steps[1][2])
+    svc_cached.undo_changes(steps[0][2])
+
+    objects = svc_cached.get_document("CHILD").objects
+    assert first not in objects and second not in objects
+    third = svc_cached.create_object("CHILD", description="Third.").value
+    assert third not in {first, second}
+
+
 def test_undo_refuses_after_another_change(svc_cached: DocumentService, mcp_repo: Path):
     steps = _record(svc_cached)
     svc_cached.set_description("CHILD", "CHILD-0", "Mine.")
@@ -1499,3 +1533,325 @@ def _files_outside_git(root: Path) -> dict[Path, bytes]:
         p: p.read_bytes() for p in root.rglob("*")
         if p.is_file() and ".git" not in p.relative_to(root).parts
     }
+
+
+# MELLON-STORE-SRS blind tests
+
+
+@pytest.mark.parametrize(
+    "date, valid",
+    [
+        ("2026-02-30", False),
+        ("2023-02-29", False),
+        ("0000-01-01", False),
+        ("10000-01-01", False),
+        ("2024-02-29", True),
+        ("0001-01-01", True),
+        ("9999-12-31", True),
+    ],
+)
+def test_store_srs_64_manifest_date_calendar_range(tmp_path, date, valid):
+    """MELLON-STORE-SRS-64: a manifest's date is YYYY-MM-DD naming a Gregorian day
+    from 0001-01-01 to 9999-12-31; another is a validation error. The document
+    is otherwise clean, so a valid date gives no validation error at all."""
+    root = tmp_path / "r"
+    make_doc(root, metadata=f"<title>T</title><date>{date}</date>")
+    codes = validation_codes(root, "DOC")
+    if valid:
+        assert codes == [], f"{date} is a day of the calendar range: {codes}"
+    else:
+        assert codes, f"{date} isn't a day from 0001-01-01 to 9999-12-31, yet no validation error"
+
+
+def test_store_srs_65_commit_with_issue_keeps_issue_out_of_manifest(tmp_path, git_env):
+    """MELLON-STORE-SRS-65: Mellon shall not store a document's issue in the
+    manifest. Committing a document with issue 1 tags the commit DOC-issue-1,
+    and the manifest at that commit holds no issue element."""
+    root = git_init(git_env, tmp_path / "iss")
+    svc = DocumentService(root)
+    svc.create_document("DOC", title="Issued")
+    svc.create_object("DOC", description="First")
+    svc.commit_document("DOC", "Issue 1", new_issue="1")
+    head = git(git_env, root, "rev-parse", "HEAD")
+    assert git(git_env, root, "rev-parse", "DOC-issue-1^{commit}") == head
+    manifest = git(git_env, root, "show", "HEAD:DOC/DOC.xml")
+    assert etree.fromstring(manifest.encode()).findall(".//issue") == [], manifest
+
+
+def test_store_srs_66_issue_element_is_ignored(tmp_path):
+    """MELLON-STORE-SRS-66: Mellon shall ignore an issue element in a manifest's
+    metadata element: no load error, no validation error, and the metadata
+    reads as without the element."""
+    plain, with_issue = tmp_path / "plain", tmp_path / "issue"
+    make_doc(plain, metadata="<title>T</title><author>A</author><date>2026-04-21</date>")
+    make_doc(with_issue, metadata="<title>T</title><author>A</author><date>2026-04-21</date><issue>3</issue>")
+    docs, errors = load_with_errors(with_issue)
+    assert errors == {}, errors
+    assert validation_codes(with_issue, "DOC") == []
+    assert docs["DOC"].document.metadata == load_document(plain / "DOC").metadata
+
+
+@pytest.mark.parametrize("required, missing_reported",
+                         [(None, False), ("false", False), ("true", True)],
+                         ids=["left-out", "false", "true"])
+def test_store_srs_74_required_only_when_true(tmp_path, required, missing_reported):
+    """MELLON-STORE-SRS-74: an attribute definition is required when required
+    holds true, optional when it holds false or is left out. An object that
+    doesn't set the attribute gets a missing-value validation error only when
+    required is true."""
+    req = "" if required is None else f' required="{required}"'
+    attrs = DEFAULT_ATTRS + f'    <attribute name="owner" kind="text"{req}/>\n'
+    root = tmp_path / "r"
+    folder = make_doc(root, attributes=attrs)
+    assert load_document(folder).attribute("owner").required is missing_reported
+    codes = validation_codes(root, "DOC")
+    if missing_reported:
+        assert codes, "required attribute not set, yet no validation error"
+    else:
+        assert codes == [], f"optional attribute reported: {codes}"
+
+
+@pytest.mark.parametrize("value, valid",
+                         [("draft", False), ("DRAFT", False), ("In  review", False),
+                          ("Draft", True), ("In review", True)])
+def test_store_srs_93_enum_value_written_exactly_as_option(tmp_path, value, valid):
+    """MELLON-STORE-SRS-93: an object file holds an enumeration value as one of
+    the options, written as the manifest writes it, so letter case and spacing
+    count. With options Draft and 'In review', a hand-written value differing
+    in either gives a validation error."""
+    root = tmp_path / "r"
+    folder = make_doc(root, attributes=_ENUM_ATTRS)
+    write(folder / "objects" / "DOC-1.xml",
+          object_xml("DOC-1", attrs=(("type", "Requirement"), ("status", value))))
+    codes = validation_codes(root, "DOC")
+    if valid:
+        assert codes == [], codes
+    else:
+        assert codes, f"{value!r} isn't an option as written, yet no validation error"
+
+
+_DATE_ATTRS = DEFAULT_ATTRS + '    <attribute name="due" kind="date"/>\n'
+
+
+@pytest.mark.parametrize(
+    "value, valid",
+    [("2026-02-30", False), ("2023-02-29", False), ("0000-01-01", False),
+     ("2024-02-29", True), ("0001-01-01", True), ("9999-12-31", True)],
+)
+def test_store_srs_98_date_value_calendar_range(tmp_path, value, valid):
+    """MELLON-STORE-SRS-98: an object file holds a date as YYYY-MM-DD naming a
+    Gregorian day from 0001-01-01 to 9999-12-31. Another value gives a
+    validation error; one in range gives none on an otherwise clean document."""
+    root = tmp_path / "r"
+    folder = make_doc(root, attributes=_DATE_ATTRS)
+    write(folder / "objects" / "DOC-1.xml",
+          object_xml("DOC-1", attrs=(("type", "Requirement"), ("due", value))))
+    codes = validation_codes(root, "DOC")
+    if valid:
+        assert codes == [], codes
+    else:
+        assert codes, f"{value} is no day of the range, yet no validation error"
+
+
+def _reference_repo(root: Path, env: dict, n: int) -> None:
+    """A reference document CHILD of `n` objects, each linking to one object of a
+    parent document PARENT of the same size, with one commit per object pair."""
+    attrs = DEFAULT_ATTRS
+    pids = [f"PARENT-{i}" for i in range(n)]
+    cids = [f"CHILD-{i}" for i in range(n)]
+    files: dict[str, str] = {
+        "PARENT/PARENT.xml": manifest_xml("PARENT", pids, attributes=attrs),
+        "CHILD/CHILD.xml": manifest_xml("CHILD", cids, parents=("PARENT",), attributes=attrs),
+    }
+    for i in range(n):
+        files[f"PARENT/objects/PARENT-{i}.xml"] = object_xml(f"PARENT-{i}", description=f"Parent {i}")
+        files[f"CHILD/objects/CHILD-{i}.xml"] = object_xml(f"CHILD-{i}", description=f"Child {i}")
+        files[f"CHILD/links/CHILD-{i}.xml"] = links_xml(f"CHILD-{i}", [("PARENT", f"PARENT-{i}", "satisfies")])
+    for rel, content in files.items():
+        write(root / rel, content)
+    # History: the manifests first, then one commit per object pair (git fast-import).
+    stream = io.BytesIO()
+
+    def blob(content: str):
+        data = content.encode("utf-8")
+        stream.write(b"data %d\n" % len(data) + data + b"\n")
+
+    t = 1_700_000_000
+    for k in range(-1, n):
+        stream.write(b"commit refs/heads/main\n")
+        stream.write(b"committer Blind Tester <blind@example.invalid> %d +0000\n" % (t + k + 1))
+        msg = b"manifests" if k < 0 else b"object %d" % k
+        stream.write(b"data %d\n%s\n" % (len(msg), msg))
+        rels = ["PARENT/PARENT.xml", "CHILD/CHILD.xml"] if k < 0 else [
+            f"PARENT/objects/PARENT-{k}.xml", f"CHILD/objects/CHILD-{k}.xml", f"CHILD/links/CHILD-{k}.xml"]
+        for rel in rels:
+            stream.write(b"M 100644 inline " + rel.encode() + b"\n")
+            blob(files[rel])
+        stream.write(b"\n")
+    r = subprocess.run(["git", "fast-import", "--quiet"], cwd=str(root), env=env, input=stream.getvalue(),
+                       capture_output=True)
+    assert r.returncode == 0, r.stderr
+    git(env, root, "reset", "-q")
+
+
+@pytest.mark.slow
+def test_store_srs_238_read_and_edit_5000_object_document(tmp_path, git_env):
+    """MELLON-STORE-SRS-238: Mellon shall read and edit a document of 5,000
+    objects. A reference document of 5,000 objects reads with 5,000 objects;
+    setting an attribute, creating an object and deleting one each complete,
+    and the document then reads with 5,000, 5,001 and 5,000 objects. No time
+    is measured (that is SRS-239 and -240)."""
+    n = 5000
+    root = git_init(git_env, tmp_path / "big")
+    _reference_repo(root, git_env, n)
+    assert git(git_env, root, "status", "--porcelain") == "", "precondition: committed"
+    svc = DocumentService(root)
+    assert len(svc.get_document("CHILD").objects) == n
+    svc.set_attribute("CHILD", "CHILD-17", "status", "Approved")
+    assert svc.get_document("CHILD").objects["CHILD-17"].attrs["status"] == "Approved"
+    new_id = svc.create_object("CHILD", description="One more").value
+    assert len(svc.get_document("CHILD").objects) == n + 1
+    svc.delete_object("CHILD", new_id)
+    doc = svc.get_document("CHILD")
+    assert len(doc.objects) == n and new_id not in doc.objects
+
+
+# MELLON-EDIT-SRS blind tests (1-175)
+#
+# Written blind from MELLON-EDIT-SRS and the public signatures (docs/specification.md,
+# step 7). Helpers are in tests/edit_support.py, which builds on tests/store_support.py.
+
+import pytest  # noqa: E402
+
+from mellon.loader import load_document  # noqa: E402
+from mellon.schema import object_number  # noqa: E402
+from tests.edit_support import TABLE, copy_of, copy_repo, sub_objects  # noqa: E402
+
+
+@pytest.mark.parametrize("path_kind", ["service", "mcp"])
+def test_edit_srs_145_copy_has_new_id_description_and_attributes(tmp_path, mcp_at, commit_all, path_kind):
+    """MELLON-EDIT-SRS-145: a copy has an object ID never used in the document (number 7 or
+    more, as the next object number is 7) and the object's description and attribute values."""
+    root = copy_repo(tmp_path, commit_all)
+    new_id = copy_of(root, mcp_at, path_kind)
+    assert object_number(new_id, "SRS") is not None and object_number(new_id, "SRS") >= 7, new_id
+    doc = load_document(root / "SRS")
+    src, cp = doc.objects["SRS-1"], doc.objects[new_id]
+    assert cp.description == src.description == "Limits"
+    assert cp.attrs == src.attrs == {"type": "Requirement", "status": "Draft", "rationale": "why"}
+
+
+@pytest.mark.parametrize("path_kind", ["service", "mcp"])
+def test_edit_srs_145_copy_has_the_table(tmp_path, mcp_at, commit_all, path_kind):
+    """MELLON-EDIT-SRS-145: a copy of an object with a table (a header row, two alignments,
+    a merged cell) has the same table."""
+    root = copy_repo(tmp_path, commit_all)
+    new_id = copy_of(root, mcp_at, path_kind)
+    doc = load_document(root / "SRS")
+    assert doc.objects["SRS-1"].table == TABLE, "precondition: the source has the table"
+    assert doc.objects[new_id].table == TABLE
+
+
+@pytest.mark.parametrize("source,parent_id,expected_parent", [
+    ("SRS-3", None, None),
+    ("SRS-2", None, "SRS-0"),
+    ("SRS-3", "SRS-0", "SRS-0"),
+], ids=["top-level-sibling", "sub-object-sibling", "given-parent"])
+@pytest.mark.parametrize("path_kind", ["service", "mcp"])
+def test_edit_srs_147_copy_placed_as_sibling_or_under_given_parent(tmp_path, mcp_at, commit_all, path_kind,
+                                                                    source, parent_id, expected_parent):
+    """MELLON-EDIT-SRS-147: without a parent object the copy is a sibling of the object (top
+    level for a top-level object, under H for a sub-object of H); with one, it is under it."""
+    root = copy_repo(tmp_path, commit_all)
+    new_id = copy_of(root, mcp_at, path_kind, source, parent_id=parent_id)
+    assert new_id in sub_objects(root, "SRS", expected_parent)
+
+
+# MELLON-TRACE-SRS-6 and copying an object with its links
+from tests.trace_support import (  # noqa: E402
+    basic_repo as trace_basic_repo,
+    remove_from_working_copy,
+    snapshot as trace_snapshot,
+)
+
+
+def test_copy_with_a_link_to_a_missing_target_is_refused_before_writing(tmp_path):
+    """MELLON-TRACE-SRS-6 refuses a link to a target that isn't in the working
+    copy, so a copy with its links can't be made when one of the source's
+    links is broken: the copy is refused before anything is written, rather
+    than left half made. Without its links, it is made."""
+    r = trace_basic_repo(tmp_path)
+    r.set_links("CHILD", "CHILD-1", [("PARENT", "PARENT-1", "satisfies", None),
+                                     ("PARENT", "PARENT-2", "satisfies", None)])
+    r.commit("links")
+    remove_from_working_copy(r, "PARENT", "PARENT-2", ["PARENT-0", "PARENT-1", "PARENT-3"])
+    before = trace_snapshot(r.root)
+    svc = DocumentService(r.root)
+    with pytest.raises(ServiceError, match="PARENT/PARENT-2") as info:
+        svc.copy_object("CHILD", "CHILD-1")
+    assert info.value.code is ErrorCode.VALIDATION
+    assert trace_snapshot(r.root) == before
+    (new_id,) = svc.copy_object("CHILD", "CHILD-1", copy_links=False).value
+    assert new_id not in load_document(r.root / "CHILD").links
+
+
+# --- code view findings (CV-CHECK-*) ---
+
+
+def test_check_srs_97_101_repo_health_never_counts_a_failed_scan_as_zero(git_repo: Path):
+    """CV-CHECK-09, MELLON-CHECK-SRS-97 and -101: when the suspect scan can't run (the
+    repository's .git is gone after the service started), repo_health doesn't return
+    0 suspect links; it returns no counts and says why."""
+    svc = DocumentService(git_repo)
+    before = svc.repo_health()
+    assert before["total_suspect_count"] >= 0
+    (git_repo / ".git").rename(git_repo / "moved.git")
+    health = svc.repo_health()
+    assert health["total_suspect_count"] is None, health
+    assert health["total_broken_count"] is None, health
+    assert all(d["suspect_count"] is None and d["broken_count"] is None
+               for d in health["documents"]), health["documents"]
+    assert health["suspect_scan_error"], health
+
+
+# --- code view findings (CV-STORE-*) ---
+
+
+@pytest.mark.parametrize("value", ["20261113", "2026-W46-5"])
+def test_store_srs_98_date_value_other_iso_forms_are_refused(tmp_path, value):
+    """CV-STORE-09, MELLON-STORE-SRS-98: an object file holds a date value as
+    YYYY-MM-DD; update_object refuses another ISO 8601 form instead of writing it."""
+    from mellon import editor
+
+    folder = editor.create_document(tmp_path, "DOC")
+    editor.add_attribute(folder, "due", "date", False)
+    obj_id = editor.create_object(folder, description="x")
+    path = folder / "objects" / f"{obj_id}.xml"
+    before = path.read_bytes()
+    svc = DocumentService(tmp_path)
+    with pytest.raises(ServiceError) as ei:
+        svc.update_object("DOC", obj_id, attrs={"due": value})
+    assert ei.value.code is ErrorCode.VALIDATION
+    assert path.read_bytes() == before
+
+
+def test_store_srs_27_document_unreadable_after_an_edit_stays_listed(tmp_path, monkeypatch):
+    """CV-STORE-10, MELLON-STORE-SRS-27: when a document can't be read after an edit
+    (here the edit leaves a file the loader rejects), the cached document list doesn't
+    lose it: the document is listed with its load error."""
+    from mellon import editor
+
+    folder = editor.create_document(tmp_path, "DOC")
+    obj_id = editor.create_object(folder, description="x")
+    svc = DocumentService(tmp_path, cache=True)
+    assert set(svc.get_all_documents()) == {"DOC"}
+
+    def breaks_the_file(folder, obj_id, text):
+        (folder / "objects" / f"{obj_id}.xml").write_text("<object id=", encoding="utf-8")
+
+    monkeypatch.setattr(editor, "set_description", breaks_the_file)
+    with pytest.raises(ServiceError):
+        svc.set_description("DOC", obj_id, "y")
+    errors: list = []
+    docs = svc.get_all_documents(load_errors=errors)
+    assert "DOC" in docs or [e.doc_id for e in errors] == ["DOC"], (list(docs), errors)

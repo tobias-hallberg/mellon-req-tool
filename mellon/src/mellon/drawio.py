@@ -15,7 +15,6 @@ import base64
 import binascii
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +24,8 @@ from urllib.parse import unquote
 from xml.sax.saxutils import quoteattr
 
 from lxml import etree
+
+from . import programs
 
 DOWNLOAD_URL = "https://www.drawio.com/"
 
@@ -79,13 +80,23 @@ def _decode_content(content: str) -> str:
     return content
 
 
+# Requirements: MELLON-EDIT-SRS-245, MELLON-STORE-SRS-132
 def is_drawio_svg(data: bytes) -> bool:
     """True when ``data`` is an SVG with an editable draw.io diagram in it."""
     root = _parse(data)
-    if root is None or etree.QName(root).localname != "svg":
+    # MELLON-STORE-SRS-132: the root is svg in SVG's namespace, and its
+    # content attribute holds XML whose root element is mxfile. A bare
+    # mxGraphModel root is accepted too, as built (open question Q19).
+    if root is None or root.tag != f"{{{_SVG_NS}}}svg":
         return False
     xml = _decode_content(root.get("content") or "")
-    return "<mxfile" in xml or "<mxGraphModel" in xml
+    if not xml:
+        return False
+    try:
+        content_root = etree.fromstring(xml.encode("utf-8"), _parser())
+    except (etree.XMLSyntaxError, ValueError):
+        return False
+    return content_root.tag in ("mxfile", "mxGraphModel")
 
 
 def is_drawio_file(path: Path) -> bool:
@@ -281,6 +292,7 @@ def _label_text_area(fo: etree._Element, fallback: etree._Element) -> etree._Ele
     return area
 
 
+# Requirements: MELLON-EDIT-SRS-257
 def qt_svg(data: bytes) -> bytes:
     """``data`` rewritten so QtSvg draws a draw.io SVG the way draw.io does.
 
@@ -331,7 +343,8 @@ def qt_svg(data: bytes) -> bytes:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
 
 
-def find_drawio() -> str | None:
+# Requirements: MELLON-EDIT-SRS-246, MELLON-EDIT-SRS-247, MELLON-GUI-SRS-217, MELLON-PDF-SRS-67
+def find_drawio(repo_root: Path | None = None) -> str | None:
     """Locate the draw.io desktop executable.
 
     Search order:
@@ -339,7 +352,12 @@ def find_drawio() -> str | None:
            loudly at run time rather than being skipped).
         2. The Windows installer locations: per-machine under
            ``%ProgramFiles%``, per-user under ``%LOCALAPPDATA%\\Programs``.
-        3. ``PATH`` (``drawio`` from the Linux packages, or ``draw.io``).
+        3. ``PATH``, absolute entries only (``drawio`` from the Linux packages,
+           or ``draw.io``).
+
+    Apart from ``MELLON_DRAWIO``, a program inside the repository at
+    ``repo_root`` or directly in the current folder is never returned
+    (``programs.allowed``).
     """
     override = os.environ.get("MELLON_DRAWIO")
     if override:
@@ -350,10 +368,10 @@ def find_drawio() -> str | None:
                 continue
             for sub in (("draw.io",), ("Programs", "draw.io")):
                 cand = Path(base, *sub, "draw.io.exe")
-                if cand.is_file():
+                if cand.is_file() and programs.allowed(cand, repo_root):
                     return str(cand)
     for name in ("drawio", "draw.io"):
-        on_path = shutil.which(name)
+        on_path = programs.which(name, repo_root)
         if on_path is not None:
             return on_path
     return None
@@ -452,6 +470,7 @@ def _wrap_plain_svg(data: bytes) -> str | None:
     )
 
 
+# Requirements: MELLON-MCP-SRS-117
 def _run_drawio(exe: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
@@ -472,13 +491,15 @@ def _run_drawio(exe: str, args: list[str]) -> subprocess.CompletedProcess[str]:
         raise DrawioError(f"could not run draw.io at {exe}: {e}") from e
 
 
+# Requirements: MELLON-PDF-SRS-149, MELLON-PDF-SRS-156
 def export_pdfs(exe: str, svgs: Sequence[Path], out_dir: Path) -> dict[int, Path]:
     """Render figures to cropped vector PDFs in one draw.io run.
 
     ``svgs[n]`` becomes ``out_dir/fig-<n>.pdf``; the result maps ``n`` to
     the PDF for each figure that rendered. One that didn't (an empty
-    diagram, an unreadable file) is simply absent — draw.io carries on past
-    it — so callers fall back per figure. A plain SVG is wrapped as a picture
+    diagram, an unreadable file, an output that isn't a whole PDF) is
+    simply absent — draw.io carries on past it — so callers fall back per
+    figure. A plain SVG is wrapped as a picture
     first (``_wrap_plain_svg``). Multi-page diagrams export their first page.
 
     Raises ``DrawioError`` only when draw.io can't be run at all.
@@ -508,5 +529,30 @@ def export_pdfs(exe: str, svgs: Sequence[Path], out_dir: Path) -> dict[int, Path
     return {
         n: pdf
         for n in range(len(svgs))
-        if (pdf := out_dir / f"fig-{n}.pdf").is_file()
+        if _is_usable_pdf(pdf := out_dir / f"fig-{n}.pdf")
     }
+
+
+# How far from the end of a PDF its "%%EOF" marker may sit (trailing
+# whitespace or a short incremental-update tail).
+_PDF_TAIL = 1024
+
+
+def _is_usable_pdf(path: Path) -> bool:
+    """True when ``path`` is a whole PDF file: a ``%PDF-`` header and an
+    ``%%EOF`` marker at the end.
+
+    MELLON-PDF-SRS-58/-73: a figure draw.io wrote as an empty or cut-off
+    file counts as not drawn, so it gets the placeholder and the notice
+    instead of failing the PDF program.
+    """
+    try:
+        with path.open("rb") as f:
+            head = f.read(5)
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - _PDF_TAIL))
+            tail = f.read()
+    except OSError:
+        return False
+    return head == b"%PDF-" and b"%%EOF" in tail

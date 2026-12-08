@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QPushButton,
     QSplitter,
     QStatusBar,
@@ -43,6 +42,7 @@ from .main_window import DocumentEditorWindow
 from .models.project_tree import ProjectTreeModel
 from .settings import make_settings
 from .theme import ThemeManager, build_theme_menu
+from . import plain
 from .widgets.document_map import DocumentMapPane
 
 _DOC_ID_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -50,6 +50,8 @@ _GEOMETRY_KEY = "project_explorer/geometry"
 _SPLITTER_KEY = "project_explorer/map_splitter"
 # Below this the restored window predates the map: widen it.
 _MIN_WIDTH_WITH_MAP = 900
+# Set once the Project Explorer has been shown with the map.
+_MAP_WIDENED_KEY = "project_explorer/map_widened"
 
 
 class MergeBanner(QWidget):
@@ -77,6 +79,7 @@ class MergeBanner(QWidget):
         ThemeManager.instance().theme_changed.connect(self._apply_theme_tokens)
         self.setVisible(False)
 
+    # Requirements: MELLON-VER-SRS-296, MELLON-VER-SRS-300, MELLON-VER-SRS-302, MELLON-VER-SRS-303
     def show_state(self, conflicts: tuple[str, ...] | None) -> None:
         """`merge.pending`'s answer: None hides the banner."""
         if conflicts is None:
@@ -104,6 +107,7 @@ class MergeBanner(QWidget):
 
 
 class ProjectExplorerWindow(QMainWindow):
+    # Requirements: MELLON-GUI-SRS-137
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Project Explorer — Mellon")
@@ -202,7 +206,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._status = QStatusBar(self)
         self.setStatusBar(self._status)
         self._status.showMessage("Open a repository to get started — File → Open Repo…")
-        self._git_cell = QLabel()
+        self._git_cell = plain.label()  # MELLON-VER-SRS-380: a branch name is anyone's text
         self._git_cell.setStyleSheet("padding: 0 6px; color: palette(mid);")
         self._status.addPermanentWidget(self._git_cell)
 
@@ -222,17 +226,24 @@ class ProjectExplorerWindow(QMainWindow):
         )
 
         # --- Restore last geometry --------------------------------------
-        geom = make_settings().value(_GEOMETRY_KEY)
+        settings = make_settings()
+        geom = settings.value(_GEOMETRY_KEY)
         if isinstance(geom, (bytes, bytearray, QByteArray)):
             self.restoreGeometry(geom)
-            if self.width() < _MIN_WIDTH_WITH_MAP:
+            # A size saved before the map existed is widened once, to make
+            # room for it; after that the window keeps the size the user
+            # gave it (MELLON-GUI-SRS-137).
+            widened = settings.value(_MAP_WIDENED_KEY, False, type=bool)
+            if not widened and self.width() < _MIN_WIDTH_WITH_MAP:
                 self.resize(1180, self.height())
+        settings.setValue(_MAP_WIDENED_KEY, True)
         sizes = make_settings().value(_SPLITTER_KEY)
         if isinstance(sizes, (bytes, bytearray, QByteArray)):
             self._map_splitter.restoreState(sizes)
 
     # --- toolbar --------------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-146
     def _build_toolbar(self) -> None:
         tb = QToolBar("Project", self)
         tb.setMovable(False)
@@ -257,6 +268,8 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- menu -----------------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-4, MELLON-GUI-SRS-13, MELLON-GUI-SRS-140, MELLON-GUI-SRS-145,
+    #   MELLON-GUI-SRS-147, MELLON-VER-SRS-297
     def _build_menus(self) -> QMenu:
         menu = QMenu(self)
         menu.setMinimumWidth(260)
@@ -317,6 +330,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- disk freshness ---------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-40, MELLON-VER-SRS-297
     def event(self, e: QEvent) -> bool:  # type: ignore[override]
         # Coming back to the explorer: pick up documents another process
         # created or deleted, and refresh the git status cell.
@@ -332,10 +346,12 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- merges -----------------------------------------------------------
 
+    # Requirements: MELLON-VER-SRS-296
     def _refresh_merge_banner(self) -> None:
         root = self.controller.root
         self.merge_banner.show_state(merge.pending(root) if root else None)
 
+    # Requirements: MELLON-VER-SRS-302
     def _resolve_merge(self) -> None:
         root = self.controller.root
         if root is None:
@@ -344,7 +360,7 @@ class ProjectExplorerWindow(QMainWindow):
             plan = merge.plan(root)
         except merge.MergeError as e:
             self._refresh_merge_banner()
-            QMessageBox.warning(self, "Resolve merge", str(e))
+            plain.warning(self, "Resolve merge", str(e))
             return
         dlg = MergeDialog(root, plan, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -383,6 +399,7 @@ class ProjectExplorerWindow(QMainWindow):
         finally:
             self._applying_folder_state = False
 
+    # Requirements: MELLON-GUI-SRS-40
     def _check_doc_list_freshness(self) -> None:
         root = self.controller.root
         if root is None or self._known_doc_folders is None:
@@ -398,6 +415,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._refresh_map()
         self._status.showMessage("Document list refreshed.", 4000)
 
+    # Requirements: MELLON-GUI-SRS-39
     def _refresh_documents(self) -> None:
         """F5: drop the shared cache and re-list every document from disk,
         e.g. after a pull, or to re-check documents that failed to load."""
@@ -525,6 +543,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- close ----------------------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-14
     def closeEvent(self, event: QCloseEvent) -> None:
         make_settings().setValue(_GEOMETRY_KEY, self.saveGeometry())
         make_settings().setValue(_SPLITTER_KEY, self._map_splitter.saveState())
@@ -540,6 +559,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- document opening -----------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-36, MELLON-GUI-SRS-37, MELLON-GUI-SRS-38, MELLON-STORE-SRS-36
     def _open_document(self, doc_id: str) -> None:
         if doc_id in self._editor_windows:
             w = self._editor_windows[doc_id]
@@ -564,6 +584,7 @@ class ProjectExplorerWindow(QMainWindow):
             return
         w = DocumentEditorWindow(doc_id, service)
         w.window_closed.connect(self._on_editor_closed)
+        w.controller.set_jump_handler(self._show_object)
         self._editor_windows[doc_id] = w
         w.show()
 
@@ -575,6 +596,19 @@ class ProjectExplorerWindow(QMainWindow):
         self._open_list.addItem(item)
         self.map_pane.set_open_documents(self._editor_windows)
 
+    def _show_object(self, doc_id: str, obj_id: str) -> None:
+        """MELLON-TRACE-SRS-100: show an object selected in its own
+        document's Document Editor, opening the editor if it isn't open. The
+        window the jump started from stays as it was."""
+        self._open_document(doc_id)
+        w = self._editor_windows.get(doc_id)
+        if w is None:
+            return  # the document doesn't load; `_open_document` said so
+        w.controller.select_object(doc_id, obj_id)
+        w.raise_()
+        w.activateWindow()
+
+    # Requirements: MELLON-GUI-SRS-38
     def _on_editor_closed(self, doc_id: str) -> None:
         self._editor_windows.pop(doc_id, None)
         self.map_pane.set_open_documents(self._editor_windows)
@@ -586,6 +620,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- view event handlers --------------------------------------------
 
+    # Requirements: MELLON-STORE-SRS-36
     def _on_doc_activated(self, index) -> None:
         doc_id = ProjectTreeModel.doc_id_from_index(index)
         if doc_id is None:
@@ -602,7 +637,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._open_document(doc_id)
 
     def _show_load_error(self, doc_id: str, details: str) -> None:
-        QMessageBox.warning(
+        plain.warning(
             self,
             "Document failed to load",
             f"{doc_id} could not be loaded:\n\n{details}\n\n"
@@ -620,6 +655,7 @@ class ProjectExplorerWindow(QMainWindow):
             w.raise_()
             w.activateWindow()
 
+    # Requirements: MELLON-EDIT-SRS-18
     def _new_document(self) -> None:
         if self.controller.service is None:
             return
@@ -636,7 +672,7 @@ class ProjectExplorerWindow(QMainWindow):
                 doc_id, title=dlg.title(), folder=dlg.folder()
             )
         except ServiceError as e:
-            QMessageBox.warning(self, "Create document failed", str(e))
+            plain.warning(self, "Create document failed", str(e))
             return
         self._project_model.refresh()
         if self.controller.root is not None:
@@ -649,6 +685,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._status.showMessage(f"Created document {doc_id}{where}", 3000)
         self._open_document(doc_id)
 
+    # Requirements: MELLON-GUI-SRS-4
     def _prompt_open_repo(self) -> None:
         path = QFileDialog.getExistingDirectory(
             self,
@@ -660,6 +697,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # --- controller handlers --------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-6, MELLON-VER-SRS-297
     def _on_repo_loaded(self, root: str) -> None:
         # Editors keep the service they were opened with, so a window from
         # the previous repo would edit and commit there. Close those (each
@@ -687,8 +725,9 @@ class ProjectExplorerWindow(QMainWindow):
             self._scan_queue = []
             self.map_pane.clear()
             self._status.showMessage(f"Failed to open {root}")
-        QMessageBox.warning(self, "Could not open repository", message)
+        plain.warning(self, "Could not open repository", message)
 
+    # Requirements: MELLON-GUI-SRS-115, MELLON-VER-SRS-182, MELLON-VER-SRS-375
     def _refresh_git_cell(self) -> None:
         root = self.controller.root
         if root is None:

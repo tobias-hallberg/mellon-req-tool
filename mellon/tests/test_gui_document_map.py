@@ -411,3 +411,30 @@ def test_box_center_is_inside_the_view(qtbot, map_repo: Path) -> None:
     item = view.boxes["TEST"]
     centre = view.mapFromScene(item.mapToScene(item.boundingRect().center()))
     assert view.viewport().rect().contains(centre)
+
+
+def test_a_narrow_size_saved_before_the_map_is_widened_once(qtbot, tmp_path):
+    """A Project Explorer size saved before the map existed is widened once to
+    make room for the map; a narrow size the user sets later is kept
+    (MELLON-GUI-SRS-137)."""
+    from PySide6.QtCore import QRect
+
+    from mellon.gui import project_explorer_window as pew
+    from mellon.gui.project_explorer_window import ProjectExplorerWindow
+    from mellon.gui.settings import make_settings
+
+    old = ProjectExplorerWindow()
+    qtbot.addWidget(old)
+    old.setGeometry(QRect(40, 60, 600, 400))
+    make_settings().setValue(pew._GEOMETRY_KEY, old.saveGeometry())
+    make_settings().remove(pew._MAP_WIDENED_KEY)
+
+    first = ProjectExplorerWindow()
+    qtbot.addWidget(first)
+    assert first.width() == 1180
+
+    first.resize(600, first.height())
+    make_settings().setValue(pew._GEOMETRY_KEY, first.saveGeometry())
+    again = ProjectExplorerWindow()
+    qtbot.addWidget(again)
+    assert again.width() == 600

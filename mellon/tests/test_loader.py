@@ -6,9 +6,23 @@ import time
 from pathlib import Path
 
 import pytest
+from lxml import etree
 
 from mellon import load_document, loader
 from mellon.loader import LoaderError
+from mellon.schema import table_geometry_errors
+from tests.test_editor import new_document, populate, write_next
+from tests.store_support import (  # MELLON-STORE-SRS blind tests
+    DECL,
+    DEFAULT_ATTRS,
+    _read_text,
+    links_xml,
+    load_with_errors,
+    make_doc,
+    manifest_xml,
+    object_xml,
+    write,
+)
 
 
 def test_load_minimal_document(doc_folder: Path) -> None:
@@ -680,21 +694,17 @@ def test_objects_load_in_sorted_order(doc_folder: Path) -> None:
     assert list(load_document(doc_folder).objects) == expected
 
 
-@pytest.mark.skipif(os.name != "nt", reason="a glob is case-sensitive elsewhere")
-def test_uppercase_suffix_matches_on_windows(doc_folder: Path) -> None:
-    objects = doc_folder / "objects"
-    (objects / "DOC-0.xml").rename(objects / "DOC-0.XML")
-    assert "DOC-0" in load_document(doc_folder).objects
-
-
 # --- parsing bytes (versions that aren't on disk) --------------------------
 
 
 def test_parse_bytes_matches_load_document(doc_folder: Path) -> None:
     doc = load_document(doc_folder)
     manifest = (doc_folder / "DOC.xml").read_bytes()
-    _meta, _parents, attributes, outline = loader.parse_manifest_bytes(manifest, "DOC/DOC.xml")
+    _meta, _parents, attributes, outline, next_number = loader.parse_manifest_bytes(
+        manifest, "DOC/DOC.xml"
+    )
     assert attributes == doc.attributes and outline == doc.outline
+    assert next_number == doc.next_object_number
     obj = loader.parse_object_bytes(
         (doc_folder / "objects" / "DOC-0.xml").read_bytes(), "DOC/objects/DOC-0.xml"
     )
@@ -713,3 +723,505 @@ def test_parse_bytes_errors_name_the_path() -> None:
         loader.parse_object_bytes(b'<object id="DOC-1"/>', "DOC/objects/DOC-0.xml")
     with pytest.raises(LoaderError, match="does not match folder name"):
         loader.parse_manifest_bytes(b'<document id="X"/>', "DOC/DOC.xml")
+
+
+# --- the next object number (MELLON-STORE-SRS-1) ----------------------------
+#
+# Written blind from the requirement; see test_editor's object ID tests.
+
+
+def test_store_srs_1_manifest_without_number_still_loads(tmp_path):
+    """MELLON-STORE-SRS-1: 'A manifest without it counts as 0, so documents
+    from before it still load.' A manifest with objects and no attribute loads
+    with every object."""
+    folder = new_document(tmp_path)
+    ids = populate(folder, 3)
+    write_next(folder, None)
+    doc = load_document(folder)
+    assert set(doc.objects) == set(ids), (
+        f"a manifest without next-object-number loaded objects {sorted(doc.objects)}, expected {sorted(ids)}"
+    )
+
+
+# MELLON-STORE-SRS blind tests
+
+
+def _full_doc(root: Path) -> Path:
+    """DOC with every kind of data file: manifest, objects, links, view, filter, rules."""
+    folder = make_doc(root, "DOC", n=2)
+    write(folder / "links" / "DOC-2.xml", links_xml("DOC-2", [("DOC", "DOC-1", "refines")]))
+    write(folder / "views" / "dev.xml",
+          DECL + '<view name="Dev">\n  <attribute name="status"/>\n  <attribute name="rationale"/>\n</view>\n')
+    write(folder / "filters" / "drafts.xml",
+          DECL + '<filter name="Drafts" combinator="all" keep-ancestors="true">\n'
+          '  <rule kind="attr" op="eq" attr="status" value="Draft"/>\n</filter>\n')
+    write(folder / "DOC.rules.xml",
+          DECL + '<rules>\n  <rule>\n    <when type="Heading"/>\n'
+          '    <then>\n      <attr name="rationale" status="forbidden"/>\n    </then>\n'
+          "  </rule>\n</rules>\n")
+    return folder
+
+
+_KIND_FILES = {
+    "manifest": ("DOC.xml", "metadata"),
+    "object": ("objects/DOC-1.xml", "attr"),
+    "links": ("links/DOC-2.xml", "link"),
+    "view": ("views/dev.xml", "attribute"),
+    "filter": ("filters/drafts.xml", "rule"),
+    "rules": ("DOC.rules.xml", "rule"),
+}
+
+
+@pytest.mark.parametrize("kind", list(_KIND_FILES))
+def test_store_srs_46_undefined_elements_and_attributes_are_ignored(tmp_path, kind):
+    """MELLON-STORE-SRS-46: when Mellon reads a data file, it shall read the file
+    as if each element and XML attribute the format doesn't define were absent.
+    Adding <extra>x</extra> under the root, extra="1" on the root and on one
+    child gives no load error and the same document as without them."""
+    root = tmp_path / "r"
+    folder = _full_doc(root)
+    baseline = load_document(folder)
+    rel, child_tag = _KIND_FILES[kind]
+    path = folder / rel
+    tree = etree.parse(str(path))
+    el = tree.getroot()
+    el.set("extra", "1")
+    el.find(child_tag).set("extra", "1")
+    extra = etree.Element("extra")
+    extra.text = "x"
+    extra.tail = "\n  "
+    el.insert(0, extra)
+    tree.write(str(path), xml_declaration=True, encoding="UTF-8")
+    assert b"<extra>x</extra>" in path.read_bytes(), "precondition"
+    docs, errors = load_with_errors(root)
+    assert errors == {}, errors
+    assert docs["DOC"].document == baseline
+
+
+def test_store_srs_61_hand_written_metadata_is_read(tmp_path):
+    """MELLON-STORE-SRS-61: the manifest holds title, author and date as title,
+    author and date elements inside metadata; a hand-written one reads as
+    title T, author A, date 2026-04-21."""
+    folder = make_doc(tmp_path, metadata="<title>T</title><author>A</author><date>2026-04-21</date>")
+    meta = load_document(folder).metadata
+    assert (meta.title, meta.author, meta.date) == ("T", "A", "2026-04-21")
+
+
+def test_store_srs_62_empty_metadata_element(tmp_path):
+    """MELLON-STORE-SRS-62: Mellon shall read a manifest whose metadata element
+    is empty (<metadata/>): no load error; title, author and date are empty."""
+    root = tmp_path / "r"
+    make_doc(root, metadata="")
+    assert b"<metadata/>" in (root / "DOC" / "DOC.xml").read_bytes(), "precondition"
+    docs, errors = load_with_errors(root)
+    assert errors == {}, errors
+    meta = docs["DOC"].document.metadata
+    assert (meta.title, meta.author, meta.date) == ("", "", "")
+
+
+def test_store_srs_75_hand_written_label_is_read(tmp_path):
+    """MELLON-STORE-SRS-75: an attribute definition holds its label in a label
+    attribute; label="Requirement Type" reads as that label."""
+    attrs = DEFAULT_ATTRS + (
+        '    <attribute name="req-type" label="Requirement Type" kind="enum">\n'
+        "      <option>Functional</option>\n    </attribute>\n"
+    )
+    folder = make_doc(tmp_path, attributes=attrs)
+    assert load_document(folder).attribute("req-type").label == "Requirement Type"
+
+
+def test_store_srs_89_hand_written_line_breaks_kept(tmp_path):
+    """MELLON-STORE-SRS-89: Mellon shall keep each line break in a description.
+    A hand-written description of the lines 'one', '' and 'three' reads as
+    'one\\n\\nthree'."""
+    folder = make_doc(tmp_path)
+    write(folder / "objects" / "DOC-1.xml", object_xml("DOC-1", description="one\n\nthree"))
+    assert load_document(folder).objects["DOC-1"].description == "one\n\nthree"
+
+
+def test_store_srs_101_center_alignment_read_from_file(tmp_path):
+    """MELLON-STORE-SRS-101: a col element holds the alignment left, center or
+    right in align. A hand-written <col align="center"/> reads as centred."""
+    folder = make_doc(tmp_path)
+    write(folder / "objects" / "DOC-1.xml", object_xml(
+        "DOC-1",
+        table='<columns><col/><col align="center"/></columns><row><cell>a</cell><cell>b</cell></row>'))
+    table = load_document(folder).objects["DOC-1"].table
+    assert [c.align for c in table.columns] == ["left", "center"]
+
+
+_ROWSPAN_TABLE_XML = (
+    '<columns><col/><col/></columns>'
+    '<row><cell rowspan="2">spans</cell><cell>top</cell></row>'
+    '<row><cell>bottom</cell></row>'
+)
+
+
+def test_store_srs_107_row_span_read_from_file(tmp_path):
+    """MELLON-STORE-SRS-107: a cell's rowspan holds the rows it spans. A 2x2 table
+    whose first cell has rowspan="2" and whose second row holds one cell reads
+    with that span, and the second row's cell tiles column 2 (no tiling error)."""
+    folder = make_doc(tmp_path)
+    write(folder / "objects" / "DOC-1.xml", object_xml("DOC-1", table=_ROWSPAN_TABLE_XML))
+    table = load_document(folder).objects["DOC-1"].table
+    assert table.rows[0].cells[0].rowspan == 2
+    assert [c.text for c in table.rows[1].cells] == ["bottom"]
+    assert table_geometry_errors(table) == []
+
+
+def test_store_srs_149_operator_not_fitting_kind_still_loads(tmp_path):
+    """MELLON-STORE-SRS-149: if an operator in a filter file doesn't fit the kind
+    of the attribute tested, Mellon shall read the document without a load
+    error. before on an integer and lt on an enumeration both load and are
+    listed."""
+    root = tmp_path / "r"
+    folder = make_doc(root, attributes=DEFAULT_ATTRS + '    <attribute name="count" kind="integer"/>\n')
+    write(folder / "filters" / "int-before.xml",
+          DECL + '<filter name="Int before">\n  <rule kind="attr" op="before" attr="count" value="2026-01-01"/>\n</filter>\n')
+    write(folder / "filters" / "enum-lt.xml",
+          DECL + '<filter name="Enum lt">\n  <rule kind="attr" op="lt" attr="status" value="Draft"/>\n</filter>\n')
+    docs, errors = load_with_errors(root)
+    assert errors == {}, errors
+    assert sorted(f.name for f in docs["DOC"].document.filters) == ["Enum lt", "Int before"]
+
+
+def test_store_srs_164_link_directive_without_status_is_required(tmp_path):
+    """MELLON-STORE-SRS-164: a then element's link directive has a status holding
+    required or left out. <link target-doc="PARENT"/> reads as required."""
+    root = tmp_path / "r"
+    make_doc(root, "PARENT", n=1)
+    folder = make_doc(root, "DOC", parents=("PARENT",))
+    write(folder / "DOC.rules.xml",
+          DECL + '<rules>\n  <rule>\n    <when type="Requirement"/>\n'
+          '    <then>\n      <link target-doc="PARENT"/>\n    </then>\n  </rule>\n</rules>\n')
+    (rule,) = load_document(folder).rules
+    assert [(d.target_doc, d.status) for d in rule.link_directives] == [("PARENT", "required")]
+
+
+def _crlf_or_lf_doc(root: Path, eol: str) -> Path:
+    def w(path, s):
+        write(path, s.replace("\n", eol))
+
+    folder = root / "DOC"
+    w(folder / "DOC.xml", manifest_xml("DOC", ["DOC-1", "DOC-2"]))
+    w(folder / "objects" / "DOC-1.xml", object_xml("DOC-1", description="line one\nline two"))
+    w(folder / "objects" / "DOC-2.xml", object_xml("DOC-2"))
+    w(folder / "links" / "DOC-1.xml", links_xml("DOC-1", [("DOC", "DOC-2", "refines")]))
+    w(folder / "views" / "dev.xml", DECL + '<view name="Dev">\n  <attribute name="status"/>\n</view>\n')
+    return folder
+
+
+def test_store_srs_207_crlf_reads_as_lf(tmp_path):
+    """MELLON-STORE-SRS-207: Mellon shall read a data file with CR LF line endings
+    as it reads the same file with LF. A manifest, an object file with a
+    two-line description, a links file and a view file read the same either way,
+    and the description's line break reads as one LF."""
+    crlf = _crlf_or_lf_doc(tmp_path / "crlf", "\r\n")
+    lf = _crlf_or_lf_doc(tmp_path / "lf", "\n")
+    assert b"\r\n" in (crlf / "objects" / "DOC-1.xml").read_bytes(), "precondition"
+    a, b = load_document(crlf), load_document(lf)
+    assert a == b
+    assert a.objects["DOC-1"].description == "line one\nline two"
+
+
+@pytest.mark.parametrize("where", ["description", "attribute", "cell"])
+def test_store_srs_217_whitespace_at_ends_removed_on_read(tmp_path, where):
+    """MELLON-STORE-SRS-217: when Mellon reads a description, attribute value or
+    table cell, it shall remove whitespace at the start and end of the text. A
+    hand-written '\\n    text\\n  ' reads as 'text'."""
+    folder = make_doc(tmp_path / "r")
+    padded = "\n    text\n  "
+    if where == "description":
+        content = object_xml("DOC-1", description=padded)
+    elif where == "attribute":
+        content = object_xml("DOC-1", attrs=(("type", "Requirement"), ("rationale", padded)))
+    else:
+        content = object_xml("DOC-1", table=f"<columns><col/></columns><row><cell>{padded}</cell></row>")
+    write(folder / "objects" / "DOC-1.xml", content)
+    assert _read_text(folder, where) == "text"
+
+
+# --- code view findings (CV-STORE-*) ---
+
+
+def test_store_srs_46_text_after_an_undefined_element_or_comment_is_read(tmp_path):
+    """CV-STORE-03, MELLON-STORE-SRS-46 with -84 and -87: an element the format doesn't
+    define, or a comment, inside a description or attribute value is read as if absent;
+    the text around it is kept."""
+    doc = tmp_path / "DOC"
+    (doc / "objects").mkdir(parents=True)
+    (doc / "DOC.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC">\n'
+        '  <attributes><attribute name="rationale" kind="text"/></attributes>\n'
+        '  <outline><ref id="DOC-1"/></outline>\n</document>\n', encoding="utf-8")
+    (doc / "objects" / "DOC-1.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<object id="DOC-1">\n'
+        '  <attr name="rationale">because <!-- note --> of safety</attr>\n'
+        "  <description>The pump shall <b>always</b> stop within 2 s.</description>\n"
+        "</object>\n", encoding="utf-8")
+    obj = load_document(doc).objects["DOC-1"]
+    assert obj.description == "The pump shall  stop within 2 s."
+    assert obj.attrs["rationale"] == "because  of safety"
+
+
+@pytest.mark.parametrize("op_part", ["", ' op=""'], ids=["no-op", "empty-op"])
+def test_store_srs_148_attr_rule_without_an_operator_is_a_load_error(tmp_path, op_part):
+    """CV-STORE-07, MELLON-STORE-SRS-148 and -145: an attr rule whose op attribute is
+    missing or empty holds none of the operator codes: a load error."""
+    doc = tmp_path / "DOC"
+    (doc / "filters").mkdir(parents=True)
+    (doc / "DOC.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC"/>\n', encoding="utf-8")
+    (doc / "filters" / "no-op.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<filter name="no-op">\n'
+        f'  <rule kind="attr" attr="type"{op_part} value="Heading"/>\n</filter>\n',
+        encoding="utf-8")
+    with pytest.raises(LoaderError, match="op"):
+        load_document(doc)
+
+
+def test_store_srs_81_129_file_suffix_letter_case_counts_on_every_system(tmp_path,
+                                                                          monkeypatch):
+    """CV-STORE-11, MELLON-STORE-SRS-81 and -129: an object file is <object ID>.xml and a
+    figure file <object ID>.svg. objects/DOC-7.XML and figures/DOC-0.SVG are neither, on
+    Windows (simulated: names compared as the system folds them) as on Linux, so both
+    systems read the same objects and figures."""
+    import ntpath
+
+    doc = tmp_path / "DOC"
+    (doc / "objects").mkdir(parents=True)
+    (doc / "figures").mkdir()
+    (doc / "DOC.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC"/>\n', encoding="utf-8")
+    for obj_id, name in (("DOC-0", "DOC-0.xml"), ("DOC-7", "DOC-7.XML")):
+        (doc / "objects" / name).write_text(
+            f'<?xml version="1.0" encoding="UTF-8"?>\n<object id="{obj_id}"/>\n',
+            encoding="utf-8")
+    (doc / "figures" / "DOC-0.SVG").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"/>\n', encoding="utf-8")
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
+    loaded = load_document(doc)
+    assert sorted(loaded.objects) == ["DOC-0"]
+    assert loaded.objects["DOC-0"].figure_path is None
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "defect: MELLON-STORE-SRS-149: an attr rule with a listed operator that no attribute "
+    "kind takes (present) is a load error; waiting on Q19 (CV-STORE-19)"))
+def test_store_srs_149_listed_operator_that_fits_no_kind_still_loads(tmp_path):
+    """CV-STORE-19, MELLON-STORE-SRS-148 and -149: present is one of SRS-148's codes, and
+    an operator that doesn't fit the attribute tested still loads (SRS-149)."""
+    doc = tmp_path / "DOC"
+    (doc / "filters").mkdir(parents=True)
+    (doc / "DOC.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<document id="DOC"/>\n', encoding="utf-8")
+    (doc / "filters" / "p.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<filter name="p">\n'
+        '  <rule kind="attr" attr="type" op="present"/>\n</filter>\n', encoding="utf-8")
+    load_document(doc)
+
+
+# MELLON-STORE-SRS-229 (CV-TRACE-07): a document's folder, or an entry in it,
+# that is a link, junction, pipe or device is a load error, and isn't opened.
+from tests.trace_support import Repo, dir_link, file_link, linked_document_repo  # noqa: E402
+
+
+def _one_doc(tmp_path: Path) -> Repo:
+    r = Repo(tmp_path / "repo", git=False)
+    r.add_doc("D", {"D-1": "one", "D-2": "two"})
+    return r
+
+
+def test_store_srs_229_document_folder_that_is_a_link_is_a_load_error(tmp_path: Path) -> None:
+    r = linked_document_repo(tmp_path)
+    with pytest.raises(LoaderError, match="junction|symbolic link"):
+        load_document(r.root / "EVIL")
+
+
+@pytest.mark.parametrize("sub", ["objects", "links", "figures", "views", "filters"])
+def test_store_srs_229_subfolder_that_is_a_link_is_a_load_error(tmp_path: Path, sub: str) -> None:
+    r = _one_doc(tmp_path)
+    elsewhere = tmp_path / "elsewhere" / sub
+    if sub == "objects":
+        elsewhere.parent.mkdir()
+        shutil.move(str(r.root / "D" / "objects"), str(elsewhere))
+    else:
+        elsewhere.mkdir(parents=True)
+    dir_link(r.root / "D" / sub, elsewhere)
+    with pytest.raises(LoaderError, match="junction|symbolic link") as e:
+        load_document(r.root / "D")
+    assert sub in str(e.value)
+
+
+@pytest.mark.parametrize("rel", ["objects/D-3.xml", "D.xml", "figures/D-1.svg"])
+def test_store_srs_229_file_that_is_a_link_is_a_load_error(tmp_path: Path, rel: str) -> None:
+    r = _one_doc(tmp_path)
+    outside = tmp_path / "outside" / Path(rel).name
+    outside.parent.mkdir()
+    source = r.root / "D" / ("D.xml" if rel == "D.xml" else "objects/D-1.xml")
+    outside.write_bytes(source.read_bytes() if rel != "figures/D-1.svg" else b"<svg/>")
+    if rel == "D.xml":
+        (r.root / "D" / "D.xml").unlink()
+    file_link(r.root / "D" / rel, outside)
+    with pytest.raises(LoaderError, match="symbolic link"):
+        load_document(r.root / "D")
+
+
+def test_store_srs_229_plain_document_still_loads(tmp_path: Path) -> None:
+    r = _one_doc(tmp_path)
+    (r.root / "D" / "figures").mkdir()
+    (r.root / "D" / "figures" / "D-1.svg").write_bytes(b"<svg/>")
+    doc = load_document(r.root / "D")
+    assert set(doc.objects) == {"D-1", "D-2"}
+    assert doc.objects["D-1"].figure_path == "figures/D-1.svg"
+
+
+def test_store_srs_229_entry_problem_names_each_kind(tmp_path: Path) -> None:
+    plain = tmp_path / "plain.txt"
+    plain.write_text("x")
+    assert loader.entry_problem(plain) is None
+    assert loader.entry_problem(tmp_path) is None
+    assert loader.entry_problem(tmp_path / "missing") is None
+    (tmp_path / "plain-folder").mkdir()
+    link = dir_link(tmp_path / "link", tmp_path / "plain-folder")
+    assert loader.entry_problem(link) in ("is a junction", "is a symbolic link")
+
+
+
+# ---------------------------------------------------------------------------
+# MELLON-STORE-SRS-241: loading a document accesses no path outside its folder
+# ---------------------------------------------------------------------------
+
+from tests.trace_support import SVG, recorded_paths  # noqa: E402
+from tests.trace_support import links_xml as trace_links_xml  # noqa: E402
+from tests.trace_support import manifest_xml as trace_manifest_xml  # noqa: E402
+from tests.trace_support import object_xml as trace_object_xml  # noqa: E402
+
+# Text in a document that names somewhere outside it: a sibling document, a
+# folder above, an absolute path, and a network share in both spellings.
+_ELSEWHERE = (
+    "OTHER",
+    "../outside",
+    "..\\outside",
+    "/outside/x",
+    "C:/outside/x",
+    "//mellon-test.invalid/share",
+    "\\\\mellon-test.invalid\\share",
+)
+
+
+def _document_naming_elsewhere(tmp_path: Path) -> Path:
+    """repo/D, whose parents, attribute names and values, links, figure, view
+    and filter all name places outside it; repo/OTHER and outside/ exist."""
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "outside.xml").write_text(trace_manifest_xml("outside", []), encoding="utf-8")
+    other = tmp_path / "repo" / "OTHER"
+    (other / "objects").mkdir(parents=True)
+    (other / "OTHER.xml").write_text(trace_manifest_xml("OTHER", []), encoding="utf-8")
+    d = tmp_path / "repo" / "D"
+    for sub in ("objects", "links", "figures", "views", "filters"):
+        (d / sub).mkdir(parents=True)
+    schema = "".join(
+        f'    <attribute name="{n}" kind="text" required="false"/>\n' for n in _ELSEWHERE
+    )
+    (d / "D.xml").write_text(
+        trace_manifest_xml("D", ["D-1"], parents=_ELSEWHERE).replace(
+            "  </attributes>\n", schema + "  </attributes>\n"
+        ),
+        encoding="utf-8",
+    )
+    values = "".join(f'  <attr name="{n}">{n}</attr>\n' for n in _ELSEWHERE)
+    (d / "objects" / "D-1.xml").write_text(
+        trace_object_xml("D-1", "one").replace("  <description>", values + "  <description>"),
+        encoding="utf-8",
+    )
+    (d / "links" / "D-1.xml").write_text(
+        trace_links_xml("D-1", [(n, f"{n}-1", "satisfies", None) for n in _ELSEWHERE]),
+        encoding="utf-8",
+    )
+    (d / "figures" / "D-1.svg").write_text(SVG, encoding="utf-8")
+    (d / "views" / "v.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<view name="v">\n'
+        + "".join(f'  <attribute name="{n}"/>\n' for n in _ELSEWHERE)
+        + "</view>\n",
+        encoding="utf-8",
+    )
+    (d / "filters" / "f.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<filter name="f" combinator="any" keep-ancestors="true">\n'
+        + "".join(
+            f'  <rule kind="attr" op="contains" attr="{n}" value="{n}"/>\n'
+            f'  <rule kind="has-outgoing" op="present" value="{n}"/>\n'
+            for n in _ELSEWHERE
+        )
+        + "</filter>\n",
+        encoding="utf-8",
+    )
+    return d
+
+
+def test_store_srs_241_loading_a_document_accesses_nothing_outside_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MELLON-STORE-SRS-241: a document whose files name other documents,
+    folders above, absolute paths and network shares loads without Mellon
+    looking at any of them; a relative name would land in the start folder."""
+    d = _document_naming_elsewhere(tmp_path)
+    monkeypatch.chdir(tmp_path / "outside")
+    with recorded_paths(d) as (seen, outside):
+        doc = load_document(d)
+    assert outside == [], f"the load looked outside the document: {outside}"
+    assert seen, "the recorder saw nothing: the check didn't run"
+    assert set(_ELSEWHERE) <= set(doc.parents)
+    assert len(doc.links["D-1"]) == len(_ELSEWHERE)
+    assert doc.objects["D-1"].figure_path == "figures/D-1.svg"
+    assert [v.slug for v in doc.views] == ["v"]
+    assert [f.slug for f in doc.filters] == ["f"]
+
+
+_SECRET = "SECRET-MARKER-241"
+
+
+@pytest.mark.parametrize("kind", ["external-entity", "external-dtd", "xinclude"])
+def test_store_srs_241_loading_reads_no_file_that_a_data_file_names(
+    tmp_path: Path, kind: str
+) -> None:
+    """MELLON-STORE-SRS-241: an object file that pulls in a file outside the
+    document through an external entity, an external DTD or an XInclude: the
+    outside file's text appears nowhere, whether or not the load succeeds."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text(_SECRET, encoding="utf-8")
+    dtd = outside / "x.dtd"
+    dtd.write_text(f'<!ENTITY m "{_SECRET}">\n', encoding="utf-8")
+    d = tmp_path / "repo" / "D"
+    (d / "objects").mkdir(parents=True)
+    (d / "D.xml").write_text(trace_manifest_xml("D", ["D-1"]), encoding="utf-8")
+    head = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    body = {
+        "external-entity": (
+            f'<!DOCTYPE object [<!ENTITY ext SYSTEM "{secret.as_uri()}">]>\n'
+            '<object id="D-1"><attr name="type">Requirement</attr>'
+            "<description>&ext;</description></object>\n"
+        ),
+        "external-dtd": (
+            f'<!DOCTYPE object SYSTEM "{dtd.as_uri()}">\n'
+            '<object id="D-1"><attr name="type">Requirement</attr>'
+            "<description>&m;</description></object>\n"
+        ),
+        "xinclude": (
+            '<object id="D-1" xmlns:xi="http://www.w3.org/2001/XInclude">'
+            '<attr name="type">Requirement</attr>'
+            f'<description><xi:include href="{secret.as_uri()}" parse="text"/></description>'
+            "</object>\n"
+        ),
+    }[kind]
+    (d / "objects" / "D-1.xml").write_text(head + body, encoding="utf-8")
+    with recorded_paths(d) as (_seen, recorded_outside):
+        try:
+            text = repr(load_document(d))
+        except LoaderError as e:
+            text = str(e)
+    assert recorded_outside == []
+    assert _SECRET not in text, f"the {kind} was read: {text}"

@@ -4,7 +4,8 @@ Three tabs:
     Metadata   — title / author / date. (Issue is tag-managed via the
                  commit dialog; it is intentionally not editable here.)
     Parents    — add or remove parent doc references.
-    Attributes — add or delete attributes; add or remove enum options.
+    Attributes — add or delete attributes; make one required or optional;
+                 add or remove enum options.
 
 Mutations apply immediately to the service. The bottom button is Close, not
 OK/Cancel: deferring cascades like delete-attribute until the dialog accepts
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
 from ...schema import Document
 from ...service import ServiceError
 from ..controller import RepoController
+from .. import plain
 
 
 _ATTR_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -75,13 +77,14 @@ class DocumentPropertiesDialog(QDialog):
         layout.addWidget(tabs)
         layout.addWidget(buttons)
 
+    # Requirements: MELLON-EDIT-SRS-38
     def done(self, result: int) -> None:  # type: ignore[override]
         # Close, Esc and the title-bar X all land here. The Metadata tab only
         # writes on Apply (the other tabs apply immediately), so ask before
         # dropping typed-but-unapplied values.
         tab = self._metadata_tab
         if tab.has_unapplied_changes():
-            answer = QMessageBox.question(
+            answer = plain.question(
                 self,
                 "Unapplied changes",
                 "Apply the metadata changes before closing?",
@@ -100,6 +103,7 @@ class DocumentPropertiesDialog(QDialog):
 
 
 class MetadataTab(QWidget):
+    # Requirements: MELLON-EDIT-SRS-35
     def __init__(
         self,
         controller: RepoController,
@@ -133,7 +137,7 @@ class MetadataTab(QWidget):
         self._apply_btn = QPushButton("Apply")
         self._apply_btn.clicked.connect(self._on_apply)
 
-        self._status = QLabel("")
+        self._status = plain.label("")  # MELLON-GUI-SRS-122: names IDs and attribute names
         self._status.setStyleSheet("color: palette(mid); font-size: 9pt;")
 
         btn_row = QHBoxLayout()
@@ -156,6 +160,7 @@ class MetadataTab(QWidget):
     def has_unapplied_changes(self) -> bool:
         return self._current_values() != self._initial
 
+    # Requirements: MELLON-EDIT-SRS-35
     def _on_apply(self) -> None:
         svc = self._controller.require_service()
         current = self._current_values()
@@ -196,7 +201,7 @@ class ParentsTab(QWidget):
         self._remove_btn.clicked.connect(self._on_remove)
         self._list.itemSelectionChanged.connect(self._refresh_buttons)
 
-        self._status = QLabel("")
+        self._status = plain.label("")  # MELLON-GUI-SRS-122: names IDs and attribute names
         self._status.setStyleSheet("color: palette(mid); font-size: 9pt;")
 
         btn_row = QHBoxLayout()
@@ -227,6 +232,7 @@ class ParentsTab(QWidget):
         existing = set(doc.parents)
         return [d for d in sibs if d != self._doc_id and d not in existing]
 
+    # Requirements: MELLON-EDIT-SRS-43
     def _on_add(self) -> None:
         doc = self._controller.document(self._doc_id)
         candidates = self._candidates(doc)
@@ -252,6 +258,7 @@ class ParentsTab(QWidget):
         self._reload()
         self._status.setText(f"Added parent {choice}.")
 
+    # Requirements: MELLON-EDIT-SRS-44
     def _on_remove(self) -> None:
         item = self._list.currentItem()
         if item is None:
@@ -282,6 +289,8 @@ class AttributesTab(QWidget):
         self._tree.setHeaderLabels(["Name", "Kind", "Required", "Options"])
         self._tree.setRootIsDecorated(True)
         self._tree.itemSelectionChanged.connect(self._refresh_buttons)
+        self._tree.itemChanged.connect(self._on_item_changed)
+        self._loading = False
 
         self._add_attr_btn = QPushButton("Add attribute…")
         self._del_attr_btn = QPushButton("Delete attribute")
@@ -292,7 +301,7 @@ class AttributesTab(QWidget):
         self._add_opt_btn.clicked.connect(self._on_add_option)
         self._rm_opt_btn.clicked.connect(self._on_remove_option)
 
-        self._status = QLabel("")
+        self._status = plain.label("")  # MELLON-GUI-SRS-122: names IDs and attribute names
         self._status.setStyleSheet("color: palette(mid); font-size: 9pt;")
 
         btn_row = QHBoxLayout()
@@ -311,15 +320,22 @@ class AttributesTab(QWidget):
 
     def _reload(self) -> None:
         doc = self._controller.document(self._doc_id)
+        self._loading = True
         self._tree.clear()
         for attr in doc.attributes:
             top = QTreeWidgetItem([
                 attr.display_name,
                 attr.kind,
-                "yes" if attr.required else "no",
+                "",
                 ", ".join(attr.options) if attr.kind == "enum" else "",
             ])
             top.setData(0, Qt.ItemDataRole.UserRole, ("attr", attr.name))
+            # MELLON-EDIT-SRS-92: the check box makes the attribute required
+            # or optional (`_on_item_changed`).
+            top.setCheckState(
+                2, Qt.CheckState.Checked if attr.required else Qt.CheckState.Unchecked
+            )
+            top.setToolTip(2, "Required: every object must have a value")
             for opt in attr.options:
                 child = QTreeWidgetItem(["", "option", "", opt])
                 child.setData(0, Qt.ItemDataRole.UserRole, ("option", attr.name, opt))
@@ -328,6 +344,7 @@ class AttributesTab(QWidget):
         self._tree.expandAll()
         for col in range(4):
             self._tree.resizeColumnToContents(col)
+        self._loading = False
         self._refresh_buttons()
 
     def _selected_attr_name(self) -> str | None:
@@ -361,6 +378,53 @@ class AttributesTab(QWidget):
         self._add_opt_btn.setEnabled(is_enum)
         self._rm_opt_btn.setEnabled(self._selected_option() is not None)
 
+    def _on_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if self._loading or column != 2 or not data or data[0] != "attr":
+            return
+        required = item.checkState(2) == Qt.CheckState.Checked
+        # Rebuilding the tree deletes this item, so leave its signal first.
+        QTimer.singleShot(
+            0, self, lambda name=data[1]: self._set_required(name, required)
+        )
+
+    # Requirements: MELLON-EDIT-SRS-92
+    def _set_required(self, attr_name: str, required: bool) -> None:
+        doc = self._controller.document(self._doc_id)
+        attr = doc.attribute(attr_name)
+        if attr is None or attr.required == required:
+            self._reload()
+            return
+        missing = sum(
+            1 for o in doc.objects.values() if not o.attrs.get(attr_name, "").strip()
+        )
+        if required and missing:
+            confirm = plain.question(
+                self,
+                "Make attribute required",
+                f"{missing} object(s) have no value for {attr_name!r}; validation "
+                f"reports each one until it has a value.\n\n"
+                f"Make {attr_name!r} required?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                self._reload()
+                return
+        try:
+            self._controller.require_service().change_attribute_required(
+                self._doc_id, attr_name, required
+            )
+        except ServiceError as e:
+            self._reload()
+            self._status.setText(f"Change failed: {e}")
+            return
+        self._controller.reload_document(self._doc_id)
+        self._reload()
+        state = "required" if required else "optional"
+        self._status.setText(f"{attr_name} is now {state}.")
+
+    # Requirements: MELLON-EDIT-SRS-59
     def _on_add_attribute(self) -> None:
         doc = self._controller.document(self._doc_id)
         existing = {a.name for a in doc.attributes}
@@ -378,6 +442,7 @@ class AttributesTab(QWidget):
         self._reload()
         self._status.setText(f"Added attribute {dlg.name()}.")
 
+    # Requirements: MELLON-EDIT-SRS-97
     def _on_delete_attribute(self) -> None:
         attr_name = self._selected_attr_name()
         if attr_name is None:
@@ -390,7 +455,7 @@ class AttributesTab(QWidget):
             f"This will strip the value from {n_objects} object(s) "
             f"and {n_rules} rule directive(s)."
         )
-        confirm = QMessageBox.question(
+        confirm = plain.question(
             self,
             "Delete attribute",
             msg,
@@ -408,6 +473,7 @@ class AttributesTab(QWidget):
         self._reload()
         self._status.setText(f"Deleted attribute {attr_name}.")
 
+    # Requirements: MELLON-EDIT-SRS-77
     def _on_add_option(self) -> None:
         attr_name = self._selected_attr_name()
         if attr_name is None:
@@ -416,7 +482,7 @@ class AttributesTab(QWidget):
         attr = doc.attribute(attr_name)
         if attr is None or attr.kind != "enum":
             return
-        text, ok = QInputDialog.getText(
+        text, ok = plain.get_text(
             self, "Add option", f"New option for {attr_name}:"
         )
         if not ok:
@@ -436,6 +502,7 @@ class AttributesTab(QWidget):
         self._reload()
         self._status.setText(f"Added option {text} to {attr_name}.")
 
+    # Requirements: MELLON-EDIT-SRS-82
     def _on_remove_option(self) -> None:
         sel = self._selected_option()
         if sel is None:
@@ -452,7 +519,7 @@ class AttributesTab(QWidget):
             f"{n_objects} object(s) currently use this value; their value "
             f"will be cleared (left blank for the validator to flag)."
         )
-        confirm = QMessageBox.question(
+        confirm = plain.question(
             self,
             "Remove option",
             msg,
@@ -556,6 +623,11 @@ class AddAttributeDialog(QDialog):
             self._hint.setText(f"Attribute {name!r} already exists.")
             self._ok_btn.setEnabled(False)
             return
+        # MELLON-EDIT-SRS-65: Mellon refuses an enum without options.
+        if self.kind() == "enum" and self._options_list.count() == 0:
+            self._hint.setText("Add at least one option.")
+            self._ok_btn.setEnabled(False)
+            return
         self._hint.setText("")
         self._ok_btn.setEnabled(True)
 
@@ -570,12 +642,14 @@ class AddAttributeDialog(QDialog):
         if text in existing:
             return
         self._options_list.addItem(QListWidgetItem(text))
+        self._revalidate()
 
     def _on_remove_option(self) -> None:
         item = self._options_list.currentItem()
         if item is None:
             return
         self._options_list.takeItem(self._options_list.row(item))
+        self._revalidate()
 
     def name(self) -> str:
         return self._name_edit.text().strip()

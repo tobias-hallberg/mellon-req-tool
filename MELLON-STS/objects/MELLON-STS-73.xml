@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-STS-73">
-  <attr name="type">Test Case</attr>
-  <attr name="status">Draft</attr>
-  <attr name="automated-tests">tests/test_mcp_read.py::test_document_map_on_the_fixture
-tests/test_mcp_read.py::test_document_map_without_git_and_with_a_failed_document</attr>
-  <description>Call MCP document_map; it returns each document with its row and parents, and each line with its link types, coverage and suspect count.</description>
-</object>

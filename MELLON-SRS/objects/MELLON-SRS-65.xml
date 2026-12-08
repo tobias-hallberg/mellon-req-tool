@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<object id="MELLON-SRS-65">
-  <attr name="type">Requirement</attr>
-  <attr name="status">Draft</attr>
-  <attr name="priority">Should</attr>
-  <attr name="req-type">Functional</attr>
-  <attr name="verification-method">Test</attr>
-  <description>A box shall show the number of suspect links going out of its document, when there are any.</description>
-</object>

@@ -7,6 +7,7 @@ instances.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -41,6 +42,7 @@ class Attribute:
     options: tuple[str, ...] = ()  # non-empty only when kind == "enum"
     label: str = ""  # optional human-readable display name; falls back to name
 
+    # Requirements: MELLON-EDIT-SRS-73
     @property
     def display_name(self) -> str:
         return self.label or SYSTEM_ATTRIBUTE_LABELS.get(self.name, self.name)
@@ -119,6 +121,8 @@ class Table:
 TABLE_ALIGNMENTS: frozenset[str] = frozenset({"left", "center", "right"})
 
 
+# Requirements: MELLON-STORE-SRS-109, MELLON-STORE-SRS-110, MELLON-STORE-SRS-111,
+#   MELLON-STORE-SRS-112
 def table_geometry_errors(table: "Table") -> list[str]:
     """Return human-readable problems with a table's cell tiling, empty if OK.
 
@@ -162,6 +166,16 @@ def table_geometry_errors(table: "Table") -> list[str]:
                     f"overflowing table width {ncols}"
                 )
                 cs = ncols - col  # clamp so the walk can finish
+            # MELLON-STORE-SRS-111, -113: the cell covers columns col..col+cs-1;
+            # one a row span from above still covers would be covered twice.
+            overlapped = [k for k in range(col + 1, col + cs) if carry[k] > 0]
+            if overlapped:
+                errors.append(
+                    f"row {r}: cell at column {col} overlaps a row span from "
+                    f"above at column {overlapped[0]}"
+                )
+                for k in overlapped:
+                    carry[k] -= 1
             if rs > 1:
                 for k in range(col, col + cs):
                     carry[k] = rs - 1
@@ -294,6 +308,64 @@ class Filter:
         return not self.rules
 
 
+# MELLON-STORE-SRS-1: the manifest's <document> element holds the next object
+# number under this attribute.
+NEXT_OBJECT_NUMBER_ATTR = "next-object-number"
+
+_WHOLE_NUMBER_RE = re.compile(r"[0-9]+")
+
+
+def whole_number(text: str | None) -> int | None:
+    """`text` as a whole number of 0 or more (ASCII digits only), else None."""
+    if text is None or not _WHOLE_NUMBER_RE.fullmatch(text):
+        return None
+    try:
+        return int(text)
+    except ValueError:  # more digits than Python converts
+        return None
+
+
+def object_number(obj_id: str, doc_id: str) -> int | None:
+    """The object number `n` of an object ID `<doc_id>-<n>`, else None."""
+    prefix = f"{doc_id}-"
+    if not obj_id.startswith(prefix):
+        return None
+    return whole_number(obj_id[len(prefix):])
+
+
+_DOCUMENT_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+# Names Windows gives to devices in any folder, whatever the letter case.
+_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def is_document_id(text: object) -> bool:
+    """Whether `text` is a document ID, as docs/definitions.md defines one.
+
+    Text only: nothing on disk is looked at, so it is safe to call on IDs from
+    other clones or from agents before they are used in a path.
+    """
+    return (
+        isinstance(text, str)
+        and _DOCUMENT_ID_RE.fullmatch(text) is not None
+        and text.upper() not in _DEVICE_NAMES
+    )
+
+
+def is_object_id(doc_id: object, obj_id: object) -> bool:
+    """Whether `obj_id` is an object ID `<doc_id>-<n>` of document `doc_id`.
+
+    Text only, like `is_document_id`.
+    """
+    if not is_document_id(doc_id) or not isinstance(obj_id, str):
+        return False
+    prefix = f"{doc_id}-"
+    return obj_id.startswith(prefix) and _WHOLE_NUMBER_RE.fullmatch(obj_id[len(prefix):]) is not None
+
+
 @dataclass(frozen=True, slots=True)
 class Metadata:
     """Edit metadata embedded in a manifest's `<metadata>` block.
@@ -321,6 +393,9 @@ class Document:
     rules: tuple[Rule, ...] = ()
     views: tuple[View, ...] = ()
     filters: tuple[Filter, ...] = ()
+    # The manifest's `next-object-number` as written, None when it has none.
+    # `whole_number` reads it; anything it rejects counts as 0 when creating.
+    next_object_number: str | None = None
 
     def attribute(self, name: str) -> Attribute | None:
         for a in self.attributes:
