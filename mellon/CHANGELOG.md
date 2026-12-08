@@ -6,6 +6,13 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-08
+
+Fixes for the defects found by reviewing the storage and checking code
+against Mellon's own requirements (`MELLON-STORE-SRS`, `MELLON-CHECK-SRS`).
+Some files that 0.4.0 loaded are now load errors, and `mellon-check` words
+a load error differently: see Upgrade notes.
+
 ### Fixed
 
 - **`mellon-check` prints a link outside the document and its parents once.**
@@ -148,6 +155,20 @@ All notable changes to Mellon. The format follows
   Edit in draw.io. The content must now parse as XML with an `mxfile` root
   (or, as before, `mxGraphModel`; see the open questions), in an `svg` root
   in the SVG namespace (`MELLON-STORE-SRS-132`).
+
+### Upgrade notes
+
+- **Rename `.XML` and `.SVG` files to lower case.** On Windows, 0.4.0 read
+  `objects/DOC-7.XML` as an object and `figures/DOC-0.SVG` as a figure;
+  0.5.0 reads neither, on any system.
+- **Some documents that loaded in 0.4.0 are now load errors:** a filter rule
+  without an operator, and a table cell whose column span crosses a row span
+  from above. Fix the file the load error names.
+- **`mellon-check` prints a load error as
+  `<doc>: LOAD_ERROR <file>:<line>: <reason>`.** Update a CI script that reads
+  its output.
+- **MCP `repo_health` can return `null` suspect and broken counts,** with
+  `suspect_scan_error` saying why, where 0.4.0 returned 0.
 
 
 ## 0.4.0 — 2026-11-14
