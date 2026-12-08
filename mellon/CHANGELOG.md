@@ -6,6 +6,12 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+## 0.5.1 — 2026-12-08
+
+The document map, grouping folders and the GUI preferences file, built on
+`develop`, together with everything in 0.4.0 and 0.5.0, which were released
+from another branch and didn't have them.
+
 ### Added
 
 - **Document map.** The Project Explorer shows the repository's documents
@@ -68,6 +74,15 @@ All notable changes to Mellon. The format follows
   `HKCU\Software\mellon-test-*` keys behind, one per test. Mellon never reads
   them. To delete them, in PowerShell:
   `Get-ChildItem HKCU:\Software | Where-Object PSChildName -like 'mellon-test-*' | Remove-Item -Recurse`.
+
+### Upgrade notes
+
+- **A document folder below the top level is now a document.** 0.5.0 and
+  earlier only looked directly under the repository root. A folder deeper
+  down whose name matches its `<name>.xml` is now loaded and checked, so
+  `mellon-check` can report problems in it that it didn't see before.
+- **The GUI's settings move to an INI file** on the first start: see
+  Changed. Nothing needs doing.
 
 ## 0.5.0 — 2026-12-08
 
