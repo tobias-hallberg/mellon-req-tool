@@ -257,10 +257,23 @@ def test_gui_srs_137_explorer_reopens_with_last_size_and_position(gui_gui, repo)
     pe.move(43, 61)
     gui_gui.app.processEvents()
     last = _geometry(pe)
+    assert last[2] == 611, _widest(pe)
     pe.close()
     gui_gui.app.processEvents()
     again = gui_gui.explorer(repo)
     assert _geometry(again) == last
+
+
+def _widest(w) -> list[tuple[int, str]]:
+    """The widgets that ask for the most width, to say why a window would not narrow."""
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    found = []
+    for c in w.findChildren(QWidget):
+        if c.isVisible():
+            text = c.text()[:60] if isinstance(c, QLabel) else ""
+            found.append((c.minimumSizeHint().width(), f"{type(c).__name__} {c.objectName()} {text!r}"))
+    return sorted(found, reverse=True)[:8]
 
 
 def test_gui_srs_137_editor_reopens_with_last_size_and_position(gui_gui, repo):

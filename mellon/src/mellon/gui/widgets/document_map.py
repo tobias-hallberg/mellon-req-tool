@@ -611,6 +611,9 @@ class DocumentMapPane(QWidget):
         self.details_label = QLabel()
         self.details_label.setTextFormat(Qt.TextFormat.RichText)
         self.details_label.setWordWrap(True)
+        # A long word or a table row in the details would otherwise set the
+        # explorer's minimum width, so a narrow window could not be restored.
+        self.details_label.setMinimumWidth(200)
         self.details_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.details_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         details_layout.addWidget(self.details_label, 1)
