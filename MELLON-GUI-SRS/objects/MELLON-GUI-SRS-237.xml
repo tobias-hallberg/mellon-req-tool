@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-237">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GUI preferences in a file, built on develop on 2026-12-01 and merged for 0.5.1. Upgrading keeps the user's layout, and leaves nothing behind.</attr>
+  <description>When the GUI starts, the GUI should move each setting in the earlier settings store into the INI file, keeping the INI file's own value, and then empty the earlier settings store.</description>
+</object>

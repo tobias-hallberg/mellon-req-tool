@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-372">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. </attr>
+  <description>The MCP server's create_document tool shall accept a grouping folder, as a path relative to the repository root, to create the document in.</description>
+</object>

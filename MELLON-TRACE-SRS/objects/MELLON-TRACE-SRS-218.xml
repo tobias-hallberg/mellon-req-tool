@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-218">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. A failed document is reported, not dropped (MELLON-STORE-SRS-26). Its parent documents can't be read, so it can't be placed lower.</attr>
+  <description>The document map should show a document that has a load error in the top row, marked as failed, with the load error in the box's tooltip.</description>
+</object>

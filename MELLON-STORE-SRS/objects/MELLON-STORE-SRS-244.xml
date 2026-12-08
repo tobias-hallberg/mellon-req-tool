@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-SRS-244">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. A link names a document by its ID, so an ID must pick out one document. With grouping folders two folders can have the same name; the other documents still load.</attr>
+  <description>If two document folders have the same name, Mellon shall report a load error for each of the two documents that names the other document's folder.</description>
+</object>

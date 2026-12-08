@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-226">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. </attr>
+  <description>The document map should show on each box the number of suspect outgoing links of the box's document, when the number is above 0.</description>
+</object>

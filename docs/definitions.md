@@ -6,11 +6,13 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 
 | Term | Meaning |
 |---|---|
-| Repository | A git repository that holds documents in folders directly under its root. Mellon works only on the root folder of a complete clone, not a shallow one. |
+| Repository | A git repository that holds documents in folders under its root, at any depth. Mellon works only on the root folder of a complete clone, not a shallow one. |
 | Work tree | The folder tree that git checks a repository's files out into, with the repository's `.git` folder, or a `.git` file pointing to it, at the top. |
-| Repository root | The top folder of a repository's work tree, which holds `.git` and the document folders. |
+| Repository root | The top folder of a repository's work tree, which holds `.git` and, at any depth below it, the document folders. |
 | Dot folder | A folder whose name starts with a dot, such as `.git`. No dot folder holds a document. |
-| Document | A set of objects with one manifest, kept in a folder directly under the repository root. The folder's name is the document ID. |
+| Document | A set of objects with one manifest, kept in a document folder. |
+| Document folder | The folder that holds one document's manifest and files, anywhere under the repository root. The folder's name is the document ID. |
+| Grouping folder | A folder under the repository root that isn't a document folder or a dot folder and holds, at any depth, one or more document folders. |
 | Document ID | The name of a document: one or more characters from A–Z, a–z, 0–9, hyphen and underscore, other than `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9` and `LPT1` to `LPT9` in any letter case. MELLON-STORE-SRS sets its greatest length. |
 | Manifest | The file that holds a document's metadata, parent documents, attribute definitions and outline. |
 | Metadata | A document's title, author and date. |
@@ -221,6 +223,9 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Unexpected error | An error in the GUI or the MCP server that Mellon has no planned response for: not a refusal, a load error or a validation error. |
 | Fatal error | An error that ends a program at once, outside its handling of unexpected errors, for example an access violation. |
 | Error log | The file that the GUI appends unexpected errors to. |
+| INI file | The file the GUI keeps the GUI's settings in, one per user. |
+| Earlier settings store | Where releases up to 0.5.0 kept the GUI's settings: on Windows the registry key `HKCU\Software\mellon\mellon`, elsewhere the settings file the platform gives a program named mellon by the organisation mellon. |
+| Document map | The Project Explorer pane that shows each document of the repository as a box, in rows, with a line from each document to each of its parent documents, and a details area for the selected document. |
 | `mellon-check` | The command-line program that checks a repository for check problems and reports the result by its exit status. |
 | Validate action | The Document Editor action that validates the open document and shows the result. |
 | MCP server | The program that offers Mellon's functions to an agent over the Model Context Protocol, on standard input and output. |

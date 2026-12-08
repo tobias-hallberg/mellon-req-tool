@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-228">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Performance</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. The first suspect scan of a large repository takes seconds (mellon/SCALING.md); the map doesn't wait for it.</attr>
+  <description>The document map shall show the boxes and lines before Mellon has worked out the link states, and the numbers of suspect links once Mellon has worked them out.</description>
+</object>

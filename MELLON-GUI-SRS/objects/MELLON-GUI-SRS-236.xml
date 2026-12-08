@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-236">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Constraint</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GUI preferences in a file, built on develop on 2026-12-01 and merged for 0.5.1. Releases up to 0.5.0 kept the settings in the registry.</attr>
+  <description>The GUI shall write no setting to the Windows registry.</description>
+</object>

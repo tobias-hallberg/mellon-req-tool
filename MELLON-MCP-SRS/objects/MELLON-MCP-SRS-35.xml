@@ -2,7 +2,7 @@
 <object id="MELLON-MCP-SRS-35">
   <attr name="type">Requirement</attr>
   <attr name="req-type">Interface</attr>
-  <attr name="status">Implemented</attr>
+  <attr name="status">Accepted</attr>
   <attr name="level">High</attr>
   <attr name="rationale">stakeholder: as MELLON-MCP-SRS-34. These are the tools the read-only server refuses (MELLON-MCP-SRS-99), and the table shows `commit_message` on each one but `tag_issue`, which writes no file. Decided on 2026-11-10 (review Q2).</attr>
   <description>The MCP server shall offer as write tools the tools and parameters in this requirement's table.</description>
@@ -671,6 +671,13 @@
       <cell>array of objects or null</cell>
       <cell>no</cell>
       <cell>null</cell>
+    </row>
+    <row>
+      <cell>`create_document`</cell>
+      <cell>`folder`</cell>
+      <cell>string</cell>
+      <cell>no</cell>
+      <cell>""</cell>
     </row>
     <row>
       <cell>`create_document`</cell>

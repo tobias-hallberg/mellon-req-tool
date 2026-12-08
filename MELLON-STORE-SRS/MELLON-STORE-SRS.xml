@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-STORE-SRS">
+<document id="MELLON-STORE-SRS" next-object-number="248">
   <metadata>
     <title>Mellon Software Requirements: Repository and Storage</title>
     <author>Tobias Hallberg</author>
@@ -55,6 +55,12 @@
         <ref id="MELLON-STORE-SRS-23"/>
         <ref id="MELLON-STORE-SRS-24"/>
         <ref id="MELLON-STORE-SRS-25"/>
+        <ref id="MELLON-STORE-SRS-242"/>
+        <ref id="MELLON-STORE-SRS-243"/>
+        <ref id="MELLON-STORE-SRS-244"/>
+        <ref id="MELLON-STORE-SRS-245"/>
+        <ref id="MELLON-STORE-SRS-246"/>
+        <ref id="MELLON-STORE-SRS-247"/>
       </ref>
     </ref>
     <ref id="MELLON-STORE-SRS-26">

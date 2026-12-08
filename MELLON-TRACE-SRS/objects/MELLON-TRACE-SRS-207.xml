@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-207">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. The arrow follows the links, which go from child to parent.</attr>
+  <description>The document map shall draw a line from each document to each of the document's parent documents in the repository, with an arrowhead at the parent document.</description>
+</object>

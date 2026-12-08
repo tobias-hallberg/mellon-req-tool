@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-VER-SRS-382">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. A document moved into a grouping folder can still be compared with an issue made before the move.</attr>
+  <description>When Mellon compares two versions of a document, Mellon should read the document at each version from the folder that held the document's folder at that version.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-SRS-247">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. An agent can tell where a document sits.</attr>
+  <description>The MCP server's list_documents tool shall give each document's folder as a path relative to the repository root.</description>
+</object>

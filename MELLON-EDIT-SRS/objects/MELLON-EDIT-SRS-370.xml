@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-370">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. The user usually adds a document beside the ones they are looking at.</attr>
+  <description>When the user chooses New document, the Project Explorer shall propose the selected grouping folder, else the grouping folder of the selected document, else the repository root, as the folder for the new document.</description>
+</object>

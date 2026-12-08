@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-238">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GUI preferences in a file, built on develop on 2026-12-01 and merged for 0.5.1. No setting is lost.</attr>
+  <description>If the GUI can't write the INI file while moving settings, the GUI should leave the earlier settings store unchanged.</description>
+</object>

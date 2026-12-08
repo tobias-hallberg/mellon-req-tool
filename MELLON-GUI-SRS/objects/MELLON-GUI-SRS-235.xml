@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-235">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Constraint</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GUI preferences in a file, built on develop on 2026-12-01 and merged for 0.5.1. One file is easy to inspect, back up and delete.</attr>
+  <description>The GUI shall keep the GUI's settings in one INI file per user: %APPDATA%\mellon\mellon.ini on Windows and ~/.config/mellon/mellon.ini on Linux and macOS.</description>
+</object>

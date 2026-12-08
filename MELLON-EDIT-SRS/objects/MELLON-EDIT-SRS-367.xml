@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-367">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. A dot folder is never searched for documents, and Windows can't keep a name that ends with a space or dot.</attr>
+  <description>If a folder name in the grouping folder path given for a new document starts with a dot or ends with a space or dot, Mellon shall refuse to create the document.</description>
+</object>

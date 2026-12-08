@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-215">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. Below about 70 % the text in the boxes is too small to read.</attr>
+  <description>The document map shall have a Fit control that, while on, scales the map down to fit the map's area, to no less than 70 %, and scrolls beyond that.</description>
+</object>

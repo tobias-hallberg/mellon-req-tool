@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-SRS-245">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. A document is named by its ID alone, wherever its folder is.</attr>
+  <description>Mellon shall find the document that a document ID names in the document's folder at any depth under the repository root, for links, link states, coverage, trace, Compare and merging.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-206">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: the document map, built on develop on 2026-12-05 and merged for 0.5.1. Every line then points upward, also for a document with two parents in different rows.</attr>
+  <description>The document map shall place each document that has a parent document in the repository one row below the lowest-placed of those parent documents.</description>
+</object>

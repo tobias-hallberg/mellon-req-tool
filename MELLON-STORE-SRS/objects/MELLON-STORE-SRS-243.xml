@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-SRS-243">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. These hold tool files, build output and other projects, and can be large; a link could loop or lead outside the repository (MELLON-STORE-SRS-229).</attr>
+  <description>Mellon shall not search for documents in a dot folder, a folder that git ignores, a nested git repository, or a folder reached through a symbolic link or junction.</description>
+</object>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-220">
+  <attr name="type">Heading</attr>
+  <description>Coverage and suspect links on the map</description>
+</object>

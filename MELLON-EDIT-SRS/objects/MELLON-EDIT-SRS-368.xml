@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-368">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. These characters make a valid folder name on Windows, macOS and Linux.</attr>
+  <description>If a folder name in the grouping folder path given for a new document holds a character other than A–Z, a–z, 0–9, space, dot, hyphen and underscore, Mellon shall refuse to create the document.</description>
+</object>

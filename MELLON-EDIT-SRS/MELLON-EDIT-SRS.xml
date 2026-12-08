@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-EDIT-SRS">
+<document id="MELLON-EDIT-SRS" next-object-number="373">
   <metadata>
     <title>Mellon Software Requirements: Editing</title>
     <author>Tobias Hallberg</author>
@@ -63,6 +63,15 @@
         <ref id="MELLON-EDIT-SRS-31"/>
         <ref id="MELLON-EDIT-SRS-32"/>
         <ref id="MELLON-EDIT-SRS-33"/>
+        <ref id="MELLON-EDIT-SRS-364"/>
+        <ref id="MELLON-EDIT-SRS-365"/>
+        <ref id="MELLON-EDIT-SRS-366"/>
+        <ref id="MELLON-EDIT-SRS-367"/>
+        <ref id="MELLON-EDIT-SRS-368"/>
+        <ref id="MELLON-EDIT-SRS-369"/>
+        <ref id="MELLON-EDIT-SRS-370"/>
+        <ref id="MELLON-EDIT-SRS-371"/>
+        <ref id="MELLON-EDIT-SRS-372"/>
       </ref>
       <ref id="MELLON-EDIT-SRS-34">
         <ref id="MELLON-EDIT-SRS-35"/>

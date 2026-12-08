@@ -169,6 +169,13 @@
       <cell>—</cell>
     </row>
     <row>
+      <cell>`document_map`</cell>
+      <cell>(none)</cell>
+      <cell>—</cell>
+      <cell>—</cell>
+      <cell>—</cell>
+    </row>
+    <row>
       <cell>`suspects`</cell>
       <cell>`doc_id`</cell>
       <cell>string or null</cell>

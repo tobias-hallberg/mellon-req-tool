@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-STORE-SRS-246">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: grouping folders, built on develop on 2026-12-05 and merged for 0.5.1. Every link to the moved document turns suspect once, because git records the move as a change to every object file. Accepted risk: move a document in a commit of its own, then review its links.</attr>
+  <description>When a document's folder is moved to another folder under the repository root, Mellon shall read the document with the same document ID, objects and links as before the move.</description>
+</object>

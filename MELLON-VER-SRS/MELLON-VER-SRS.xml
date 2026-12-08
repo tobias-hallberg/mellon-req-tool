@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-VER-SRS">
+<document id="MELLON-VER-SRS" next-object-number="383">
   <metadata>
     <title>Mellon Software Requirements: Versions</title>
     <author>Tobias Hallberg</author>
@@ -300,6 +300,7 @@
         <ref id="MELLON-VER-SRS-75"/>
         <ref id="MELLON-VER-SRS-76"/>
         <ref id="MELLON-VER-SRS-88"/>
+        <ref id="MELLON-VER-SRS-382"/>
       </ref>
       <ref id="MELLON-VER-SRS-30">
         <ref id="MELLON-VER-SRS-31"/>
