@@ -5,9 +5,10 @@
   <attr name="verification-method">Test</attr>
   <attr name="execution">Automated</attr>
   <attr name="rung">3 GUI and MCP</attr>
-  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
+  <attr name="rationale">as implemented: mapped from the tests written with the feature on develop. GitHub issue #9: the other documents are compared pixel for pixel with and without the highlight.</attr>
   <attr name="automated-tests">tests/test_gui_document_map.py::test_hover_and_focus_highlight_the_traces
+tests/test_gui_document_map.py::test_hover_leaves_the_other_documents_as_they_are
 tests/test_docmap.py::test_lineage_follows_lines_both_ways
 tests/test_docmap.py::test_lineage_lines_leave_out_side_branches</attr>
-  <description>Hover over a box, then give a box keyboard focus. Expected: each document the box's document traces to upward or downward stays highlighted, with the lines between them, and the other boxes are dimmed.</description>
+  <description>Hover over a box, then give a box keyboard focus, then hover over a document with no child or parent documents. Expected: each document the box's document traces to upward or downward is highlighted, with the lines between them; no box, line or label is faded, and the boxes, lines and labels outside those traces look exactly as they do with no box hovered over or focused.</description>
 </object>

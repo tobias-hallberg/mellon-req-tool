@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-TRACE-STS-108">
+  <link target-doc="MELLON-TRACE-SRS" target-id="MELLON-TRACE-SRS-222" type="verifies" ack="2a8a561"/>
+  <link target-doc="MELLON-TRACE-SRS" target-id="MELLON-TRACE-SRS-240" type="verifies" ack="2a8a561"/>
+  <link target-doc="MELLON-TRACE-SRS" target-id="MELLON-TRACE-SRS-241" type="verifies" ack="2a8a561"/>
+  <link target-doc="MELLON-TRACE-SRS" target-id="MELLON-TRACE-SRS-242" type="verifies" ack="2a8a561"/>
+  <link target-doc="MELLON-TRACE-SRS" target-id="MELLON-TRACE-SRS-243" type="verifies" ack="2a8a561"/>
+</links>

@@ -8,6 +8,7 @@
   <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
   <attr name="automated-tests">tests/test_gui_document_map.py::test_line_labels_show_types_coverage_and_suspects
 tests/test_gui_document_map.py::test_coverage_control_keeps_suspect_counts
+tests/test_gui_document_map.py::test_the_coverage_control_hides_the_combined_coverage
 tests/test_docmap.py::test_suspect_counts_come_from_the_scans</attr>
-  <description>Revise objects that another document links to and commit; then turn Coverage off. Expected: those lines are dashed in the suspect colour with the number of suspect links, the linking document's box shows its number of suspect links, and with Coverage off the percentages are hidden and the suspect numbers stay.</description>
+  <description>Revise objects that another document links to and commit; then turn Coverage off. Expected: those lines are dashed in the suspect colour with the number of suspect links, the linking document's box shows its number of suspect links, and with Coverage off the percentages on the lines and the combined coverage on the boxes are hidden and the suspect numbers stay.</description>
 </object>
