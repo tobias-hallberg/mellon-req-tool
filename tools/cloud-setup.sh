@@ -38,9 +38,11 @@ echo "==> Python 3.12"
 uv python install 3.12
 
 echo "==> Released Mellon (${MELLON_RELEASE})"
-if [ ! -x /opt/mellon-release/bin/mellon-mcp ]; then
+# Installed already, but another release (a container image kept from before
+# MELLON_RELEASE moved): install the pinned one over it.
+if [ "$(/opt/mellon-release/bin/mellon-mcp --version 2>/dev/null)" != "mellon-mcp ${MELLON_RELEASE#v}" ]; then
   UV_TOOL_DIR=/opt/mellon-release/tools UV_TOOL_BIN_DIR=/opt/mellon-release/bin \
-    uv tool install --python 3.12 \
+    uv tool install --force --python 3.12 \
     "mellon @ git+${MELLON_REPO}@${MELLON_RELEASE}#subdirectory=mellon"
 fi
 /opt/mellon-release/bin/mellon-mcp --version
