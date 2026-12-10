@@ -3,6 +3,7 @@
 `build_map` gathers what the map shows (one box per document, one line per
 document and parent, with link types, coverage and suspect counts) from data
 Mellon already has: `Document.parents`, `coverage_report` and suspect scans.
+A document with child documents also gets their combined coverage of it.
 `layout` places it: rows from the parents, an order in each row that keeps
 lines from crossing, and line routes that pass between the boxes of the rows
 they skip. Neither touches the disk or Qt, so the GUI, the MCP server and the
@@ -39,6 +40,11 @@ class MapBox:
     number of suspect links going out of the document, None until its suspect
     scan is known. `error` is the loader's message for a document that fails
     to load (it then has no title, counts or parents).
+
+    `covered`/`total` is the document's combined coverage: how many of its
+    objects (headings left out) have a link from at least one of its child
+    documents. Both are None when it has no child document on the map, or
+    fails to load.
     """
 
     doc_id: str
@@ -50,10 +56,16 @@ class MapBox:
     parents: tuple[str, ...]
     suspect: int | None = None
     error: str | None = None
+    covered: int | None = None
+    total: int | None = None
 
     @property
     def failed(self) -> bool:
         return self.error is not None
+
+    @property
+    def coverage_percent(self) -> float | None:
+        return _percent(self.covered, self.total)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,9 +89,13 @@ class MapLine:
 
     @property
     def coverage_percent(self) -> float | None:
-        if self.total is None or self.covered is None:
-            return None
-        return self.covered / self.total * 100.0 if self.total else 0.0
+        return _percent(self.covered, self.total)
+
+
+def _percent(covered: int | None, total: int | None) -> float | None:
+    if total is None or covered is None:
+        return None
+    return covered / total * 100.0 if total else 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +125,12 @@ class DocumentMap:
 
     def child_lines(self, doc_id: str) -> list[MapLine]:
         return [ln for ln in self.lines if ln.parent == doc_id]
+
+    def shares_parent(self, line: MapLine) -> bool:
+        """Whether `line`'s parent has other child documents: the line's
+        coverage is then only the child's share of the parent's, and the
+        parent's box holds the figure to judge."""
+        return sum(1 for ln in self.lines if ln.parent == line.parent) > 1
 
     def traces(self, doc_id: str) -> tuple[frozenset[str], frozenset[str]]:
         """`(up, down)`: every document `doc_id` traces up to, and every
@@ -172,6 +194,8 @@ def build_map(
         parents_of.setdefault(doc_id, ())
     rows = _rows(parents_of)
 
+    lines, combined = _lines(docs, parents_of, scans)
+
     boxes: list[MapBox] = []
     for doc_id in sorted(present):
         if doc_id in docs:
@@ -182,6 +206,7 @@ def build_map(
                 kind = obj.attrs.get("type") or "Object"
                 counts[kind] = counts.get(kind, 0) + 1
             scan = scans.get(doc_id)
+            covered, total = combined.get(doc_id, (None, None))
             boxes.append(MapBox(
                 doc_id=doc_id,
                 title=doc.metadata.title,
@@ -191,6 +216,8 @@ def build_map(
                 row=rows[doc_id],
                 parents=parents_of[doc_id],
                 suspect=None if scan is None else _suspects(scan),
+                covered=covered,
+                total=total,
             ))
         else:
             err = failed[doc_id]
@@ -200,7 +227,19 @@ def build_map(
                 error=err.message,
             ))
 
+    return DocumentMap(boxes=tuple(boxes), lines=tuple(lines))
+
+
+def _lines(
+    docs: Mapping[str, LoadedDoc],
+    parents_of: Mapping[str, Sequence[str]],
+    scans: Mapping[str, Sequence[LinkStatus]],
+) -> tuple[list[MapLine], dict[str, tuple[int, int]]]:
+    """The lines, and `(covered, total)` of each loaded document's combined
+    coverage by its child documents."""
     lines: list[MapLine] = []
+    covered_by_any: dict[str, set[str]] = {}
+    totals: dict[str, int] = {}
     for child in sorted(docs):
         doc = docs[child].document
         scan = scans.get(child)
@@ -216,6 +255,12 @@ def build_map(
             if parent in docs:
                 report = coverage_report(docs, parent, child)
                 covered, total = report.covered, report.total
+                # MELLON-TRACE-SRS-240: an object counts once, whichever
+                # child documents link to it.
+                totals[parent] = report.total
+                covered_by_any.setdefault(parent, set()).update(
+                    row.source_id for row in report.rows if row.covered
+                )
             lines.append(MapLine(
                 child=child,
                 parent=parent,
@@ -225,7 +270,8 @@ def build_map(
                 total=total,
                 suspect=None if scan is None else _suspects(scan, parent),
             ))
-    return DocumentMap(boxes=tuple(boxes), lines=tuple(lines))
+    combined = {p: (len(covered_by_any[p]), totals[p]) for p in totals}
+    return lines, combined
 
 
 def _suspects(scan: Sequence[LinkStatus], target_doc: str | None = None) -> int:

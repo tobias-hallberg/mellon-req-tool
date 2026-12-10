@@ -163,6 +163,33 @@ def test_lines_carry_link_types_and_coverage(map_repo: Path):
     assert (hw.link_types, hw.link_count, hw.covered, hw.total) == ((), 0, 0, 4)
 
 
+def test_combined_coverage_counts_each_parent_object_once(map_repo: Path):
+    # SW covers SYS-1 and SYS-2, a new FW covers SYS-2 and SYS-3, HW none.
+    fw = editor.create_document(map_repo, "FW", title="Firmware", parents=["SYS"])
+    editor.create_object(fw, description="f")
+    editor.add_link(fw, "FW-0", "SYS", "SYS-2", "satisfies")
+    editor.add_link(fw, "FW-0", "SYS", "SYS-3", "satisfies")
+    m = build_map(map_repo, load_all(map_repo))
+    assert [(ln.child, ln.covered, ln.total) for ln in m.child_lines("SYS")] == [
+        ("FW", 2, 4), ("HW", 0, 4), ("SW", 2, 4),
+    ]
+    sys_ = m.box("SYS")
+    assert (sys_.covered, sys_.total, sys_.coverage_percent) == (3, 4, 75.0)
+    # One child document: its line and the combined figure agree.
+    sw, test = m.box("SW"), m.line("TEST", "SW")
+    assert (sw.covered, sw.total) == (test.covered, test.total) == (0, 2)
+    # No child document: no combined figure.
+    assert m.box("TEST").coverage_percent is None
+    assert m.box("NOTES").covered is None
+
+
+def test_a_line_shares_its_parent_when_the_parent_has_other_children(map_repo: Path):
+    m = build_map(map_repo, load_all(map_repo))
+    assert m.shares_parent(m.line("SW", "SYS"))
+    assert m.shares_parent(m.line("HW", "SYS"))
+    assert not m.shares_parent(m.line("TEST", "SW"))
+
+
 def test_a_failed_document_is_in_the_top_row_with_its_message(map_repo: Path):
     (map_repo / "SW" / "SW.xml").write_text("<broken", encoding="utf-8")
     errors = []

@@ -45,7 +45,6 @@ from ...docmap import DocumentMap, MapBox, MapLayout, MapLine, PlacedLine, layou
 from ..theme import ThemeManager
 
 MIN_FIT_SCALE = 0.7
-DIMMED = 0.22
 
 
 def coverage_level(percent: float) -> str:
@@ -56,6 +55,10 @@ def coverage_level(percent: float) -> str:
     if percent >= 50:
         return "warn"
     return "err"
+
+
+def _combined_text(box: MapBox) -> str:
+    return f"{box.coverage_percent:.0f} % covered"
 
 
 def _counts_text(box: MapBox) -> str:
@@ -83,6 +86,11 @@ class BoxItem(QGraphicsObject):
         else:
             where = f"In {box.folder}/" if box.folder else "At the repository root"
             tip = f"{box.doc_id} — {box.title}\n{where}" if box.title else f"{box.doc_id}\n{where}"
+            if box.coverage_percent is not None:
+                tip += (
+                    f"\n{box.covered} of {box.total} objects (headings left out) "
+                    "have a link from a child document"
+                )
             if box.suspect:
                 tip += f"\n{box.suspect} suspect outgoing link(s)"
             self.setToolTip(tip + "\nDouble-click to open")
@@ -95,9 +103,15 @@ class BoxItem(QGraphicsObject):
         box = self.box
         selected = self._view.selected == box.doc_id
         is_open = box.doc_id in self._view.open_ids
+        # MELLON-TRACE-SRS-230, -239: a traced document stands out by its
+        # border; the other boxes keep their look.
+        traced = box.doc_id in self._view.highlight_docs
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        border = QColor(t["accent"] if selected else t["err"] if box.failed else t["border_2"])
-        pen = QPen(border, 2 if selected or self.hasFocus() else 1)
+        if selected or (traced and not box.failed):
+            border = QColor(t["accent"])
+        else:
+            border = QColor(t["err"] if box.failed else t["border_2"])
+        pen = QPen(border, 2 if selected or traced or self.hasFocus() else 1)
         if box.failed:
             pen.setStyle(Qt.PenStyle.DashLine)
         p.setPen(pen)
@@ -161,6 +175,24 @@ class BoxItem(QGraphicsObject):
         )
         y += fm.height() + 3
         p.setFont(small)
+        # MELLON-TRACE-SRS-240, -222: the combined coverage by the child
+        # documents, in the bottom right corner.
+        pct = box.coverage_percent
+        if self._view.show_coverage and pct is not None:
+            text = _combined_text(box)
+            tw = fm_small.horizontalAdvance(text) + 8
+            r = QRectF(self._rect.width() - pad - tw,
+                       self._rect.height() - pad - fm_small.height() - 1,
+                       tw, fm_small.height() + 2)
+            token = coverage_level(pct)
+            c = QColor(t[token])
+            c.setAlpha(40)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(r, 3, 3)
+            p.setPen(QColor(t[token]))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+            w -= tw + 4
         p.setPen(QColor(t["fg_2"]))
         p.drawText(
             QRectF(pad, y, w, self._rect.height() - y - 4),
@@ -276,6 +308,13 @@ class LabelItem(QGraphicsObject):
                 f"{line.covered} of {line.total} {line.parent} objects (headings "
                 f"left out) have a link from {line.child}"
             )
+            parent = view.dmap.box(line.parent) if view.dmap is not None else None
+            if view.dmap is not None and view.dmap.shares_parent(line) and parent is not None \
+                    and parent.coverage_percent is not None:
+                tip.append(
+                    f"{parent.covered} of {parent.total} with {line.parent}'s "
+                    f"other child documents ({parent.coverage_percent:.0f} %)"
+                )
         else:
             tip.append(f"No links from {line.child} to {line.parent} yet")
         tip.append(f"{line.link_count} link(s)")
@@ -301,7 +340,7 @@ class LabelItem(QGraphicsObject):
                 if pct is None:
                     parts.append(("? %", "fg_2", True))
                 else:
-                    parts.append((f"{pct:.0f} %", coverage_level(pct), True))
+                    parts.append((f"{pct:.0f} %", self._view.line_level(line), True))
         if line.suspect:
             if parts:
                 parts.append(("  ·  ", "fg_3", False))
@@ -467,10 +506,25 @@ class MapView(QGraphicsView):
                 rect = item.mapRectToScene(item.boundingRect())
             placed.append(rect)
 
+    def line_level(self, line: MapLine) -> str:
+        """The theme token for a line's coverage figure.
+
+        MELLON-TRACE-SRS-241: the line from a parent's only child is judged
+        like the parent's combined coverage, which it equals.
+        MELLON-TRACE-SRS-242: with two or more child documents the figure is
+        one child's share, shown in the text colour.
+        """
+        if self.dmap is not None and self.dmap.shares_parent(line):
+            return "fg_0"
+        pct = line.coverage_percent
+        return "fg_2" if pct is None else coverage_level(pct)
+
     def set_show_coverage(self, on: bool) -> None:
         self.show_coverage = on
         for item in self.labels.values():
             item.refresh()
+        for box in self.boxes.values():
+            box.update()
         self._spread_labels()
 
     def set_open_ids(self, ids) -> None:
@@ -513,15 +567,13 @@ class MapView(QGraphicsView):
         else:
             self.highlight_docs = self.dmap.lineage(doc_id)
             self.highlight_lines = self.dmap.lineage_lines(doc_id)
-        dim = doc_id is not None
-        for key, item in self.boxes.items():
-            item.setOpacity(DIMMED if dim and key not in self.highlight_docs else 1.0)
-        for key, item in self.lines.items():
-            on = key in self.highlight_lines
-            item.setOpacity(DIMMED if dim and not on else 1.0)
-            item.setZValue(1.5 if on else 1)
+        # MELLON-TRACE-SRS-239: nothing is faded; the traced boxes and lines
+        # are drawn with the accent, the rest as they are.
+        for item in self.boxes.values():
             item.update()
-            self.labels[key].setOpacity(DIMMED if dim and not on else 1.0)
+        for key, item in self.lines.items():
+            item.setZValue(1.5 if key in self.highlight_lines else 1)
+            item.update()
 
     # --- scale ----------------------------------------------------------------
 
@@ -735,6 +787,14 @@ class DocumentMapPane(QWidget):
             f"<span style='{muted}'>{where}{dated}</span><br>"
             f"<span style='{muted}'>Objects:</span> {esc(_counts_text(box))}"
         )]
+        pct = box.coverage_percent
+        if pct is not None:
+            # MELLON-TRACE-SRS-243: the combined coverage by the child documents.
+            parts.append(
+                f"<br><span style='{muted}'>Covered by its child documents:</span> "
+                f"<b style='color:{t[coverage_level(pct)]}'>{pct:.0f} %</b> "
+                f"({box.covered}/{box.total})"
+            )
         rows = []
         for label, lines, other in (
             ("Traces up to", dmap.parent_lines(box.doc_id), lambda ln: ln.parent),
@@ -763,7 +823,7 @@ class DocumentMapPane(QWidget):
             cov = cell.format(f"<span style='color:{t['fg_2']}'>coverage unknown</span>") + cell.format("")
         else:
             cov = cell.format(
-                f"<b style='color:{t[coverage_level(pct)]}'>{pct:.0f} %</b>"
+                f"<b style='color:{t[self.view.line_level(ln)]}'>{pct:.0f} %</b>"
             ) + cell.format(f"{ln.covered}/{ln.total}")
         if ln.suspect is None:
             sus = f"<span style='color:{t['fg_2']}'>checking…</span>"

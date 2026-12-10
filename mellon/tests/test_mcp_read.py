@@ -675,6 +675,11 @@ def test_document_map_on_the_fixture(real_repo: Path) -> None:
     assert (line["covered"], line["total"]) == (9, 15)
     assert line["coverage_percent"] == 60.0
     assert line["suspect_count"] == srs["suspect_count"] > 0
+    # The SyRS has one child document, so its combined coverage is the line's.
+    syrs = next(d for d in result["documents"] if d["doc_id"] == "VCU3-SyRS")
+    assert (syrs["covered"], syrs["total"], syrs["coverage_percent"]) == (9, 15, 60.0)
+    sts = next(d for d in result["documents"] if d["doc_id"] == "VCU3-STS")
+    assert (sts["covered"], sts["total"], sts["coverage_percent"]) == (None, None, None)
 
 
 def test_document_map_without_git_and_with_a_failed_document(
@@ -686,6 +691,7 @@ def test_document_map_without_git_and_with_a_failed_document(
     parent = next(d for d in result["documents"] if d["doc_id"] == "PARENT")
     assert parent["suspect_count"] is None and parent["error"] is None
     assert result["lines"] == []
+    assert child["covered"] is None and parent["covered"] is None
 
 
 # --- written blind from MELLON-CHECK-SRS ---
