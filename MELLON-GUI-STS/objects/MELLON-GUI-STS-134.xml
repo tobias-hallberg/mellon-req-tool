@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-134">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">GitHub issue #8: reading and scanning are slowed on purpose, so that a blocked window would show as a long gap between the runs of a 10 ms timer.</attr>
+  <attr name="automated-tests">tests/test_gui_background.py::test_cancel_keeps_the_repository_that_was_open
+tests/test_gui_background.py::test_cancel_with_no_repository_open_leaves_none
+tests/test_gui_background.py::test_a_second_open_replaces_the_first
+tests/test_gui_background.py::test_a_cancelled_job_stops_and_sends_nothing_more
+tests/test_repo.py::test_load_all_stops_when_progress_raises</attr>
+  <description>With a repository and one of its Document Editors open, start opening a second repository, each document taking 0.3 s to read, and choose Cancel after the first document is read. Then, with no repository open, cancel an open; and start a second open before the first is read. Expected: Cancel is offered while the documents are read; after Cancel the first repository, its map and its Document Editor stay open, and the second repository isn't opened when its read ends; with no repository open, none is; the later open replaces the earlier.</description>
+</object>
