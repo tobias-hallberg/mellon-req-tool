@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-240">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Performance</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #8, 2026-12-10. A first read after a clone took 80 s at 2,000 objects on Windows (mellon/SCALING.md), and the window looked hung for all of it. No time limit is set here: MELLON-GUI-SRS-174 holds the open question of one.</attr>
+  <description>While the Project Explorer reads the documents of a repository that the Project Explorer opens, the Project Explorer shall handle key presses and clicks.</description>
+</object>

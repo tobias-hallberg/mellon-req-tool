@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-243">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #8, 2026-12-10. Cancelling undoes the choice of folder, like a refused folder (MELLON-GUI-SRS-5).</attr>
+  <description>When the user cancels the opening of a repository, the Project Explorer shall keep open the repository that was open and each of the repository's Document Editors.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-241">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #8, 2026-12-10. The user sees that the open goes on, and how far it has come.</attr>
+  <description>While the Project Explorer reads the documents of a repository that the Project Explorer opens, the Project Explorer shall show the number of documents read and the number of documents found.</description>
+</object>
