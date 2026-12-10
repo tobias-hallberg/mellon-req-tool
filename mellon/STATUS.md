@@ -3,7 +3,7 @@
 A snapshot of what's built, what's deferred, and where to pick up. For the
 per-release list of changes, see [CHANGELOG.md](CHANGELOG.md).
 
-**Current release:** v0.5.1, with the document map, grouping folders and 0.5.0's fixes. It ships as a Windows installer (see [Packaging](#packaging-windows-installer)),
+**Current release:** v0.5.2, which opens a repository without blocking the Project Explorer and judges a parent on its combined coverage in the document map. It ships as a Windows installer (see [Packaging](#packaging-windows-installer)),
 and the team routine is in [TEAM.md](TEAM.md). Documents are meant for up to
 1,000 objects each; [SCALING.md](SCALING.md) has measurements up to 5,000.
 
