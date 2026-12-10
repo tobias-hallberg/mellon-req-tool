@@ -6,6 +6,12 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+## 0.5.2 — 2026-12-10
+
+The Project Explorer stays responsive while it opens a large repository,
+and the document map judges a parent on what its child documents cover
+together.
+
 ### Changed
 
 - **Opening a repository no longer blocks the Project Explorer.** Open
