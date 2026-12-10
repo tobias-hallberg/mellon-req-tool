@@ -17,6 +17,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Manifest | The file that holds a document's metadata, parent documents, attribute definitions and outline. |
 | Metadata | A document's title, author and date. |
 | Parent document | A document that another document declares it derives from. Coverage and the PDF traceability section are worked out against parent documents. |
+| Child document | A document that declares a given document as one of its parent documents. |
 | Data file | A file of a document that Mellon reads as XML: the manifest, an object file, a links file, a view file, a filter file or the rules file. A figure file isn't a data file. |
 | Object file | The file `objects/<object ID>.xml` in a document's folder, which holds one object's attribute values, description and table. |
 | Links file | The file `links/<object ID>.xml` in a document's folder, which holds one object's outgoing links. |
@@ -102,6 +103,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Trace | The objects reached from one object by following links up, source to target, or down, target to source, as a tree with that object at its root. |
 | Depth | In a trace, the number of links between the traced object and another object, on the path by which the trace reaches it. The traced object's own targets and sources are at depth 1. |
 | Coverage | The share of the counted objects of one document, the reported document, that links join to a second document, the covering document: incoming or outgoing by link direction, and direct through one link or transitive through a chain. |
+| Combined coverage | Of a document that has one or more child documents in the repository: the share of its counted objects that a link from at least one of those child documents joins directly. |
 
 ## Versions
 

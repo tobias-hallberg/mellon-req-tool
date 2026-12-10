@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-239">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #9, 2026-12-10. Dimming every other document made the rest of the map hard to read, and moving the pointer across the map made the whole view flicker. The highlight alone marks the traces.</attr>
+  <description>While the document map highlights the documents that a box's document traces to, the document map should draw the other boxes, lines and labels as while no box is hovered over or has keyboard focus.</description>
+</object>
