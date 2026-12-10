@@ -740,8 +740,25 @@ class DocumentMapPane(QWidget):
     def selected(self) -> str | None:
         return self.view.selected
 
-    def set_scanning(self, on: bool) -> None:
-        self.status_label.setText("Checking suspect links…" if on else "")
+    # Requirements: MELLON-TRACE-SRS-228, MELLON-TRACE-SRS-245
+    def set_scanning(self, on: bool, done: int = 0, total: int = 0) -> None:
+        """Say that link states are being worked out: for `done` of `total`
+        documents so far, when `total` is given."""
+        if not on:
+            text = ""
+        elif total:
+            text = f"Checking suspect links… {done} of {total}"
+        else:
+            text = "Checking suspect links…"
+        self.status_label.setText(text)
+
+    def show_message(self, text: str) -> None:
+        """Show `text` in place of the map, as while a repository opens."""
+        self.view.clear_map()
+        self.empty_label.setText(text)
+        self.create_button.setVisible(False)
+        self.stack.setCurrentWidget(self.empty)
+        self.details.setVisible(False)
 
     def _on_box_clicked(self, doc_id: str) -> None:
         self.view.set_selected(doc_id)

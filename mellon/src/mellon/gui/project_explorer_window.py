@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QStatusBar,
@@ -34,6 +35,7 @@ from ..git_ops import GitError, discover_repo, head_summary
 from ..repo import doc_folder_names
 from ..service import ErrorCode, ServiceError
 from . import branding, icons
+from .background import Job
 from .controller import RepoController, describe_load_error
 from .dialogs.about_dialog import show_about
 from .dialogs.merge_dialog import MergeDialog
@@ -124,9 +126,12 @@ class ProjectExplorerWindow(QMainWindow):
         self._collapsed: set[str] = set()
         self._collapsed_root: Path | None = None
         self._applying_folder_state = False
-        # Document map: suspect scans still to take (one per event-loop turn)
-        # for map generation `_map_generation`; the HEAD the map was built at.
+        # Document map: suspect scans still to take, the first one running on
+        # another thread (`_scan_job`), for map generation `_map_generation`,
+        # out of `_scan_total`; the HEAD the map was built at.
         self._scan_queue: list[str] = []
+        self._scan_total = 0
+        self._scan_job: Job | None = None
         self._map_generation = 0
         self._map_head: str | None = None
         self._listened_service = None
@@ -206,6 +211,21 @@ class ProjectExplorerWindow(QMainWindow):
         self._status = QStatusBar(self)
         self.setStatusBar(self._status)
         self._status.showMessage("Open a repository to get started — File → Open Repo…")
+        # MELLON-GUI-SRS-241, -242: how far an open has come, and Cancel.
+        self._open_progress = QWidget()
+        progress_layout = QHBoxLayout(self._open_progress)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        progress_layout.setSpacing(4)
+        self._open_bar = QProgressBar()
+        self._open_bar.setMaximumWidth(160)
+        self._open_bar.setTextVisible(False)
+        progress_layout.addWidget(self._open_bar)
+        self._cancel_open_button = QPushButton("Cancel")
+        self._cancel_open_button.setToolTip("Stop opening the repository")
+        self._cancel_open_button.clicked.connect(self.controller.cancel_open)
+        progress_layout.addWidget(self._cancel_open_button)
+        self._open_progress.setVisible(False)
+        self._status.addPermanentWidget(self._open_progress)
         self._git_cell = plain.label()  # MELLON-VER-SRS-380: a branch name is anyone's text
         self._git_cell.setStyleSheet("padding: 0 6px; color: palette(mid);")
         self._status.addPermanentWidget(self._git_cell)
@@ -216,6 +236,9 @@ class ProjectExplorerWindow(QMainWindow):
         self._install_hamburger()
 
         # --- Controller wiring ------------------------------------------
+        self.controller.repo_load_started.connect(self._on_repo_load_started)
+        self.controller.repo_load_progress.connect(self._on_repo_load_progress)
+        self.controller.repo_load_cancelled.connect(self._on_repo_load_cancelled)
         self.controller.repo_loaded.connect(self._on_repo_loaded)
         self.controller.repo_load_failed.connect(self._on_repo_load_failed)
         self.controller.repo_loaded.connect(lambda *_: self._refresh_git_cell())
@@ -460,11 +483,11 @@ class ProjectExplorerWindow(QMainWindow):
 
     def _refresh_map(self) -> None:
         """Draw the map from what is loaded and cached now, then take the
-        missing suspect scans one per event-loop turn and redraw."""
+        missing suspect scans on another thread, one at a time, and redraw."""
         self._map_timer.stop()
         svc = self.controller.service
         self._map_generation += 1
-        self._scan_queue = []
+        self._stop_scans()
         if svc is None or self.controller.root is None:
             self.map_pane.clear()
             return
@@ -479,33 +502,77 @@ class ProjectExplorerWindow(QMainWindow):
         self.map_pane.set_open_documents(self._editor_windows)
         self.map_pane.select(self._current_list_doc())
         self._scan_queue = [b.doc_id for b in dmap.boxes if not b.failed and b.suspect is None]
-        self.map_pane.set_scanning(bool(self._scan_queue))
+        self._scan_total = len(self._scan_queue)
         if self._scan_queue:
-            generation = self._map_generation
-            QTimer.singleShot(0, lambda: self._scan_next(generation))
+            self._scan_next()
+        else:
+            self.map_pane.set_scanning(False)
 
-    def _scan_next(self, generation: int) -> None:
-        if generation != self._map_generation or not self._scan_queue:
-            return
+    def _stop_scans(self) -> None:
+        self._scan_queue = []
+        self._scan_total = 0
+        if self._scan_job is not None:
+            self._scan_job.cancel()
+            self._scan_job = None
+
+    # Requirements: MELLON-TRACE-SRS-244, MELLON-TRACE-SRS-245
+    def _scan_next(self) -> None:
+        """Start the next scan the cache doesn't hold yet, or redraw the map
+        when none is left. The scan runs on another thread, so the window
+        keeps answering however long a first scan of a large document takes;
+        it reads only the document as loaded and git, and its result is kept
+        here, on the GUI thread."""
         svc = self.controller.service
-        doc_id = self._scan_queue.pop(0)
-        try:
-            if svc is not None:
-                svc.scan_suspects(doc_id)
-        except ServiceError as e:
-            if e.code is ErrorCode.GIT:
-                self._scan_queue = []  # no git: no suspect marks at all
-        except Exception:  # noqa: BLE001, S110 - a failing scan leaves the map as it is
-            pass
-        if self._scan_queue:
-            QTimer.singleShot(0, lambda: self._scan_next(generation))
+        while self._scan_queue and svc is not None:
+            done = self._scan_total - len(self._scan_queue)
+            self.map_pane.set_scanning(True, done, self._scan_total)
+            doc_id = self._scan_queue[0]
+            try:
+                scan = svc.suspect_scan_job(doc_id)
+            except ServiceError:
+                scan = None  # gone or failing since the map was drawn
+            if scan is None:
+                self._scan_queue.pop(0)
+                continue
+            job = Job(lambda _report, run=scan.run: run(), data=(self._map_generation, scan))
+            job.signals.finished.connect(self._on_scan_finished)
+            job.signals.failed.connect(self._on_scan_failed)
+            self._scan_job = job
+            job.start()
             return
+        self._scan_queue = []
+        self._scan_job = None
         self.map_pane.set_scanning(False)
         if svc is not None:
             try:
                 self.map_pane.set_map(svc.document_map(scan=False))
             except ServiceError:
                 pass
+
+    def _scan_ended(self, job: Job) -> bool:
+        """Whether `job` is the scan running now; it then leaves the queue."""
+        if job is not self._scan_job or job.data[0] != self._map_generation:
+            return False
+        self._scan_job = None
+        if self._scan_queue:
+            self._scan_queue.pop(0)
+        return True
+
+    def _on_scan_finished(self, job: Job, statuses) -> None:
+        if not self._scan_ended(job):
+            return
+        svc = self.controller.service
+        if svc is not None:
+            svc.store_suspect_scan(job.data[1], statuses)
+        self._scan_next()
+
+    def _on_scan_failed(self, job: Job, error: BaseException) -> None:
+        if not self._scan_ended(job):
+            return
+        if isinstance(error, ServiceError) and error.code is ErrorCode.GIT:
+            self._scan_queue = []  # no git: no suspect marks at all
+        # Any other failure leaves that document's marks unknown.
+        self._scan_next()
 
     def _check_map_freshness(self) -> None:
         """A commit (from an editor or a git client) changes suspect links:
@@ -547,15 +614,19 @@ class ProjectExplorerWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         make_settings().setValue(_GEOMETRY_KEY, self.saveGeometry())
         make_settings().setValue(_SPLITTER_KEY, self._map_splitter.saveState())
-        self._scan_queue = []
+        self.controller.cancel_open(quiet=True)
+        self._stop_scans()
         for w in list(self._editor_windows.values()):
             w.close()
         event.accept()
 
     # --- public API -----------------------------------------------------
 
-    def open_repo(self, path: Path) -> bool:
-        return self.controller.open_repo(path)
+    def open_repo(self, path: Path, *, background: bool = False) -> bool:
+        """Open `path` as the repository. With `background`, the documents
+        are read on another thread while the window shows how far it has
+        come and offers Cancel (`RepoController.open_repo`)."""
+        return self.controller.open_repo(path, background=background)
 
     # --- document opening -----------------------------------------------
 
@@ -693,12 +764,40 @@ class ProjectExplorerWindow(QMainWindow):
             str(self.controller.root or Path.cwd()),
         )
         if path:
-            self.open_repo(Path(path))
+            self.open_repo(Path(path), background=True)
 
     # --- controller handlers --------------------------------------------
 
+    # Requirements: MELLON-GUI-SRS-240, MELLON-GUI-SRS-241, MELLON-GUI-SRS-242
+    def _on_repo_load_started(self, root: str) -> None:
+        self._open_bar.setRange(0, 0)  # busy until the documents are found
+        self._open_progress.setVisible(True)
+        self._status.showMessage(f"Opening {root}: finding documents…")
+        if self.controller.service is None:
+            self.map_pane.show_message(f"Opening {Path(root).name}…")
+
+    def _on_repo_load_progress(self, done: int, found: int) -> None:
+        root = self.controller.opening
+        self._open_bar.setRange(0, max(found, 1))
+        self._open_bar.setValue(done)
+        self._status.showMessage(f"Opening {root}: read {done} of {found} document(s)…")
+
+    def _end_open_progress(self) -> None:
+        self._open_progress.setVisible(False)
+
+    # Requirements: MELLON-GUI-SRS-243
+    def _on_repo_load_cancelled(self, root: str) -> None:
+        self._end_open_progress()
+        current = self.controller.root
+        if current is not None:
+            self._status.showMessage(f"Stopped opening {root}; {current} is still open.")
+        else:
+            self.map_pane.clear()
+            self._status.showMessage(f"Stopped opening {root}.")
+
     # Requirements: MELLON-GUI-SRS-6, MELLON-VER-SRS-297
     def _on_repo_loaded(self, root: str) -> None:
+        self._end_open_progress()
         # Editors keep the service they were opened with, so a window from
         # the previous repo would edit and commit there. Close those (each
         # close also drops its OPEN entry) so the doc id isn't reused.
@@ -713,6 +812,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._refresh_merge_banner()
 
     def _on_repo_load_failed(self, root: str, message: str) -> None:
+        self._end_open_progress()
         current = self.controller.root
         if current is not None:
             # Refused before loading (e.g. a subfolder of the clone was
@@ -722,7 +822,7 @@ class ProjectExplorerWindow(QMainWindow):
             self.setWindowTitle("Project Explorer — Mellon")
             # No repo is open now; don't keep listing the previous one's docs.
             self._project_model.refresh()
-            self._scan_queue = []
+            self._stop_scans()
             self.map_pane.clear()
             self._status.showMessage(f"Failed to open {root}")
         plain.warning(self, "Could not open repository", message)

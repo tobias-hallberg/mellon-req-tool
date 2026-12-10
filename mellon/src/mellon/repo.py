@@ -13,7 +13,7 @@ import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .git_ops import GitError, discover_repo
 from .loader import LoaderError, entry_problem, has_manifest, load_document
@@ -331,12 +331,17 @@ def folders_fingerprint(
 
 # Requirements: MELLON-STORE-SRS-27, MELLON-STORE-SRS-28
 def load_all(
-    repo_root: str | Path, *, load_errors: list[DocLoadError] | None = None
+    repo_root: str | Path,
+    *,
+    load_errors: list[DocLoadError] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, LoadedDoc]:
     """Load every document under `repo_root`, keyed by doc id.
 
     A document that fails to load is left out of the result. Pass a list as
     `load_errors` to have a `DocLoadError` appended for each such document.
+    `progress(done, found)` is called once the documents are found and after
+    each one is read; an exception it raises stops the load and propagates.
     """
     repo_root = Path(repo_root)
     out: dict[str, LoadedDoc] = {}
@@ -344,28 +349,43 @@ def load_all(
     by_name: dict[str, list[Path]] = {}
     for folder in folders:
         by_name.setdefault(folder.name, []).append(folder)
-    for folder in folders:
-        twins = [f for f in by_name[folder.name] if f != folder]
-        if twins:
-            # A link names its target by id alone, so neither can be the one.
-            if load_errors is not None:
-                where = ", ".join(_rel_to(repo_root, f) for f in twins)
-                load_errors.append(DocLoadError(
-                    doc_id=folder.name,
-                    folder=folder,
-                    file=folder / f"{folder.name}.xml",
-                    line=None,
-                    message=f"duplicate document id {folder.name!r}: also in {where}",
-                ))
-            continue
-        try:
-            doc = load_document(folder)
-        except LoaderError as e:
-            if load_errors is not None:
-                load_errors.append(_doc_load_error(folder, e))
-            continue
-        out[doc.id] = LoadedDoc(folder=folder, document=doc)
+    if progress is not None:
+        progress(0, len(folders))
+    for done, folder in enumerate(folders, 1):
+        _load_one(repo_root, folder, by_name, out, load_errors)
+        if progress is not None:
+            progress(done, len(folders))
     return out
+
+
+def _load_one(
+    repo_root: Path,
+    folder: Path,
+    by_name: dict[str, list[Path]],
+    out: dict[str, LoadedDoc],
+    load_errors: list[DocLoadError] | None,
+) -> None:
+    """Load the document in `folder` into `out`, or report why not."""
+    twins = [f for f in by_name[folder.name] if f != folder]
+    if twins:
+        # A link names its target by id alone, so neither can be the one.
+        if load_errors is not None:
+            where = ", ".join(_rel_to(repo_root, f) for f in twins)
+            load_errors.append(DocLoadError(
+                doc_id=folder.name,
+                folder=folder,
+                file=folder / f"{folder.name}.xml",
+                line=None,
+                message=f"duplicate document id {folder.name!r}: also in {where}",
+            ))
+        return
+    try:
+        doc = load_document(folder)
+    except LoaderError as e:
+        if load_errors is not None:
+            load_errors.append(_doc_load_error(folder, e))
+        return
+    out[doc.id] = LoadedDoc(folder=folder, document=doc)
 
 
 def _rel_to(root: Path, folder: Path) -> str:

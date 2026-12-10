@@ -1078,6 +1078,7 @@ def test_gui_srs_6_opening_other_repository_while_export_runs(gui_gui, repo, tmp
     gui_gui.answers["getExistingDirectory"] = str(other)
     gui_gui.action(pe, "Open Repository").trigger()
     gui_gui.app.processEvents()
+    gui_gui.settle_open(pe)
     assert Path(pe.controller.root) == other, "precondition: the other repository is open"
     assert not _shown(ed), "the Document Editor of the previous repository stayed open"
     assert gui_gui.open_list(pe) == []

@@ -27,6 +27,7 @@ from ..repo import DocLoadError, LoadedDoc
 from ..schema import FilterRule, Link, RequirementObject, Document
 from ..service import DocCommitPreview, DocumentService, ErrorCode, ServiceError
 from ..suspects import LinkState, LinkStatus
+from .background import Job
 
 
 def describe_load_error(err: DocLoadError) -> str:
@@ -205,6 +206,12 @@ class RepoController(QObject):
     document_selected = Signal(str)
     object_selected = Signal(str, str)
     repo_load_failed = Signal(str, str)
+    # An open in the background (`open_repo(..., background=True)`): started,
+    # documents read of found, and cancelled. It ends with repo_loaded,
+    # repo_load_failed or repo_load_cancelled.
+    repo_load_started = Signal(str)
+    repo_load_progress = Signal(int, int)
+    repo_load_cancelled = Signal(str)
     edit_failed = Signal(str, str, str, str)
     edit_succeeded = Signal(str, str, str)
     object_changed = Signal(str, str)  # (doc_id, obj_id): see refresh_object
@@ -230,6 +237,9 @@ class RepoController(QObject):
         # Set by the Project Explorer (`set_jump_handler`): shows an object of
         # another document in that document's own Document Editor.
         self._jump_handler: Callable[[str, str], None] | None = None
+        # The open running in the background, if any: its job, the service
+        # being loaded (used by nothing else until it is adopted) and root.
+        self._opening: tuple[Job, DocumentService, Path] | None = None
         # View/filter writes don't go through reload_document, so re-snapshot
         # on their signals to avoid a false "changed on disk" afterwards.
         self.views_changed.connect(lambda *_: self.refresh_disk_snapshot())
@@ -275,14 +285,21 @@ class RepoController(QObject):
     # --- loading --------------------------------------------------------
 
     # Requirements: MELLON-GUI-SRS-95, MELLON-STORE-SRS-5
-    def open_repo(self, root: str | Path) -> bool:
+    def open_repo(self, root: str | Path, *, background: bool = False) -> bool:
         """Load every document under `root`. Returns True on success.
 
         Refused (with `repo_load_failed`) when `root` is not the root of a
         full git clone: commits, history and suspect links all depend on it.
         Such a refusal leaves the repo that is already open (if any) open; a
         failed load closes it.
+
+        With `background`, the documents are read on another thread and True
+        means the open started (`repo_load_started`); `repo_load_progress`
+        follows it, and it ends with `repo_loaded`, `repo_load_failed` or,
+        after `cancel_open`, `repo_load_cancelled`. Until then the repo that
+        was open stays open. Starting another open cancels this one.
         """
+        self.cancel_open(quiet=True)
         path = Path(root).resolve()
         # A missing folder is reported by the load below ("cannot read repo
         # root"), which says more than "not a git repository" would.
@@ -295,23 +312,77 @@ class RepoController(QObject):
                 )
                 return False
         service = DocumentService(path, cache=True)
+        if background:
+            # MELLON-GUI-SRS-240, -241: read on another thread, reporting
+            # each document read. Nothing else sees `service` meanwhile.
+            job = Job(lambda report: service.get_all_documents(progress=report))
+            job.signals.progress.connect(self._on_open_progress)
+            job.signals.finished.connect(self._on_open_finished)
+            job.signals.failed.connect(self._on_open_failed)
+            self._opening = (job, service, path)
+            self.repo_load_started.emit(str(path))
+            job.start()
+            return True
         try:
             service.get_all_documents()
         except ServiceError as e:
             self._service = None
             self.repo_load_failed.emit(str(path), str(e))
             return False
+        self._adopt(service, path)
+        return True
 
+    @property
+    def opening(self) -> Path | None:
+        """The root being opened in the background, if any."""
+        return self._opening[2] if self._opening is not None else None
+
+    # Requirements: MELLON-GUI-SRS-243
+    def cancel_open(self, *, quiet: bool = False) -> bool:
+        """Stop the open running in the background, if any, and keep the
+        repo that was open. Emits `repo_load_cancelled` unless `quiet`."""
+        if self._opening is None:
+            return False
+        job, _service, path = self._opening
+        self._opening = None
+        job.cancel()
+        if not quiet:
+            self.repo_load_cancelled.emit(str(path))
+        return True
+
+    def _is_current_open(self, job: Job) -> bool:
+        return self._opening is not None and self._opening[0] is job
+
+    def _on_open_progress(self, job: Job, done: int, total: int) -> None:
+        if self._is_current_open(job):
+            self.repo_load_progress.emit(done, total)
+
+    def _on_open_finished(self, job: Job, _docs) -> None:
+        if not self._is_current_open(job):
+            return
+        _job, service, path = self._opening
+        self._opening = None
+        self._adopt(service, path)
+
+    def _on_open_failed(self, job: Job, error: BaseException) -> None:
+        if not self._is_current_open(job):
+            return
+        path = self._opening[2]
+        self._opening = None
+        if not isinstance(error, ServiceError):
+            raise error  # an unexpected error: the excepthook reports it
+        self._service = None
+        self.repo_load_failed.emit(str(path), str(error))
+
+    def _adopt(self, service: DocumentService, path: Path) -> None:
+        """Make the loaded `service` the open repo's."""
         self._service = service
         self._current_doc = None
         self._current_obj = None
+        # No document is selected: only the Project Explorer opens repos,
+        # and it keeps no current document. Selecting one would digest its
+        # files for a changed-on-disk check that no window makes.
         self.repo_loaded.emit(str(path))
-
-        docs = service.get_all_documents()
-        if docs:
-            first_doc = next(iter(sorted(docs)))
-            self.select_document(first_doc)
-        return True
 
     # --- accessors ------------------------------------------------------
 

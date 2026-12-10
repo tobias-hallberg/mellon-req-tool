@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Callable, Generic, TypeVar
 
 from ..editor import DeleteReport
 from ..schema import Document
@@ -129,3 +129,18 @@ class DocCommitPreview:
     prefill_date: str = ""
     existing_tags: tuple[str, ...] = ()
     upstream_warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SuspectScanJob:
+    """A suspect scan of one document, prepared by
+    `DocumentService.suspect_scan_job` to run on another thread.
+
+    `run()` returns the link states, or raises `ServiceError` (ErrorCode.GIT
+    without git). `head` is the HEAD read before the scan, which the result
+    is kept for.
+    """
+
+    doc_id: str
+    head: str | None
+    run: Callable[[], list[LinkStatus]]

@@ -335,7 +335,7 @@ def test_map_is_drawn_before_the_suspect_scan_finishes(qtbot, map_repo: Path) ->
     assert set(view.boxes) == {"SYS", "SW", "TEST", "NOTES"}
     assert view.boxes["SW"].box.suspect is None  # not scanned yet
     assert w._scan_queue
-    assert w.map_pane.status_label.text() == "Checking suspect links…"
+    assert w.map_pane.status_label.text() == "Checking suspect links… 0 of 4"
     _settle(qtbot, w)
     assert view.boxes["SW"].box.suspect == 2
     assert w.map_pane.status_label.text() == ""
