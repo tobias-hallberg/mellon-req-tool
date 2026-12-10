@@ -244,6 +244,80 @@ def test_line_labels_show_types_coverage_and_suspects(qtbot, map_repo: Path) -> 
     assert view.boxes["SYS"].box.suspect == 0
 
 
+def _add_second_child(root: Path) -> None:
+    """HW, a second child document of SYS, covers SYS-2, SYS-3 and SYS-4."""
+    hw = editor.create_document(root, "HW", title="Hardware", parents=["SYS"])
+    editor.create_object(hw, description="h")
+    for target in ("SYS-2", "SYS-3", "SYS-4"):
+        editor.add_link(hw, "HW-0", "SYS", target, "satisfies")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "hardware")
+
+
+def _label_tokens(label) -> dict[str, str]:
+    return {text: token for text, token, _bold in label._parts}
+
+
+def test_an_only_child_line_is_coloured_like_the_combined_coverage(qtbot, map_repo: Path) -> None:
+    from mellon.gui.widgets.document_map import coverage_level
+
+    w = _explorer(qtbot, map_repo)
+    view = _view(w)
+    sys_ = view.boxes["SYS"].box
+    assert (sys_.covered, sys_.total) == (2, 4)
+    assert _label_tokens(view.labels[("SW", "SYS")])["50 %"] == coverage_level(50) == "warn"
+
+
+def test_a_parent_with_several_children_is_judged_on_their_combined_coverage(
+    qtbot, map_repo: Path,
+) -> None:
+    _add_second_child(map_repo)
+    w = _explorer(qtbot, map_repo)
+    view = _view(w)
+    # SW covers 50 % and HW 75 % of SYS: together, all of it.
+    sys_ = view.boxes["SYS"].box
+    assert (sys_.covered, sys_.total, sys_.coverage_percent) == (4, 4, 100.0)
+    assert "4 of 4 objects (headings left out) have a link from a child document" in (
+        view.boxes["SYS"].toolTip()
+    )
+    # Each line shows the child's share in the text colour, not as a verdict.
+    assert _label_tokens(view.labels[("SW", "SYS")])["50 %"] == "fg_0"
+    assert _label_tokens(view.labels[("HW", "SYS")])["75 %"] == "fg_0"
+    assert "4 of 4 with SYS's other child documents (100 %)" in view.labels[("SW", "SYS")].toolTip()
+    # The line from SW's only child is still judged.
+    assert _label_tokens(view.labels[("TEST", "SW")]) == {"No links": "fg_2"}
+
+    # The details area gives the combined figure and the shares.
+    pane = w.map_pane
+    _click(qtbot, w, "SYS")
+    text = pane.details_text()
+    t = view.tokens
+    assert "Covered by its child documents:" in text
+    assert f"<b style='color:{t['ok']}'>100 %</b> (4/4)" in text
+    assert f"<b style='color:{t['fg_0']}'>50 %</b>" in text
+    assert f"<b style='color:{t['fg_0']}'>75 %</b>" in text
+    _click(qtbot, w, "NOTES")
+    assert "Covered by its child documents" not in pane.details_text()
+
+
+def test_the_coverage_control_hides_the_combined_coverage(qtbot, map_repo: Path) -> None:
+    w = _explorer(qtbot, map_repo)
+    view = _view(w)
+    w.map_pane.select(None)
+    rect = _scene_rect(view.boxes["SYS"])
+    shown = _snapshot(view, rect)
+    w.map_pane.coverage_button.setChecked(False)
+    hidden = _snapshot(view, rect)
+    assert hidden != shown
+    w.map_pane.coverage_button.setChecked(True)
+    assert _snapshot(view, rect) == shown
+    # A box without child documents has nothing to hide.
+    rect = _scene_rect(view.boxes["NOTES"])
+    shown = _snapshot(view, rect)
+    w.map_pane.coverage_button.setChecked(False)
+    assert _snapshot(view, rect) == shown
+
+
 def test_coverage_control_keeps_suspect_counts(qtbot, map_repo: Path) -> None:
     w = _explorer(qtbot, map_repo)
     w.map_pane.coverage_button.setChecked(False)
@@ -261,7 +335,7 @@ def test_map_is_drawn_before_the_suspect_scan_finishes(qtbot, map_repo: Path) ->
     assert set(view.boxes) == {"SYS", "SW", "TEST", "NOTES"}
     assert view.boxes["SW"].box.suspect is None  # not scanned yet
     assert w._scan_queue
-    assert w.map_pane.status_label.text() == "Checking suspect links…"
+    assert w.map_pane.status_label.text() == "Checking suspect links… 0 of 4"
     _settle(qtbot, w)
     assert view.boxes["SW"].box.suspect == 2
     assert w.map_pane.status_label.text() == ""
@@ -295,23 +369,61 @@ def test_a_commit_redraws_the_suspect_marks(qtbot, map_repo: Path) -> None:
 # --- tracing a document --------------------------------------------------------
 
 
-def test_hover_and_focus_highlight_the_traces(qtbot, map_repo: Path) -> None:
-    from mellon.gui.widgets.document_map import DIMMED
+def _snapshot(view, rect):
+    """The scene's pixels in `rect` (scene coordinates), as drawn now."""
+    from PySide6.QtGui import QImage, QPainter
 
+    img = QImage(int(rect.width()), int(rect.height()), QImage.Format.Format_ARGB32)
+    img.fill(0)
+    painter = QPainter(img)
+    view.scene().render(painter, img.rect().toRectF(), rect)
+    painter.end()
+    return img
+
+
+def _scene_rect(item):
+    return item.mapRectToScene(item.boundingRect()).adjusted(-4, -4, 4, 4)
+
+
+def test_hover_and_focus_highlight_the_traces(qtbot, map_repo: Path) -> None:
     w = _explorer(qtbot, map_repo)
     view = _view(w)
     view.set_hovered("SW")
-    opacity = {d: item.opacity() for d, item in view.boxes.items()}
-    assert opacity == {"SYS": 1.0, "SW": 1.0, "TEST": 1.0, "NOTES": DIMMED}
+    assert view.highlight_docs == {"SYS", "SW", "TEST"}
     assert view.highlight_lines == {("SW", "SYS"), ("TEST", "SW")}
     view.set_hovered(None)
-    assert {item.opacity() for item in view.boxes.values()} == {1.0}
+    assert view.highlight_docs == frozenset()
     # Keyboard focus does the same.
     view.setFocus()
-    view.boxes["NOTES"].setFocus()
-    assert view.traced == "NOTES"
-    assert view.boxes["SYS"].opacity() == DIMMED
-    assert view.lines[("SW", "SYS")].opacity() == DIMMED
+    view.boxes["TEST"].setFocus()
+    assert view.traced == "TEST"
+    assert view.highlight_docs == {"SYS", "SW", "TEST"}
+
+
+def test_hover_leaves_the_other_documents_as_they_are(qtbot, map_repo: Path) -> None:
+    w = _explorer(qtbot, map_repo)
+    view = _view(w)
+    w.map_pane.select(None)
+    items = [view.boxes[d] for d in view.boxes] + list(view.lines.values()) + list(view.labels.values())
+    notes = _scene_rect(view.boxes["NOTES"])
+    sw = _scene_rect(view.boxes["SW"])
+    line = view.lines[("SW", "SYS")].boundingRect()
+    before = {"NOTES": _snapshot(view, notes), "SW": _snapshot(view, sw), "line": _snapshot(view, line)}
+
+    view.set_hovered("SW")
+    # Nothing is faded, and NOTES, outside SW's traces, is drawn as before.
+    assert {item.opacity() for item in items} == {1.0}
+    assert _snapshot(view, notes) == before["NOTES"]
+    # The traced box and line stand out.
+    assert _snapshot(view, sw) != before["SW"]
+    assert _snapshot(view, line) != before["line"]
+
+    # Tracing NOTES, which has no lines, leaves every line as it was.
+    view.set_hovered("NOTES")
+    assert _snapshot(view, line) == before["line"]
+    assert _snapshot(view, sw) == before["SW"]
+    view.set_hovered(None)
+    assert _snapshot(view, notes) == before["NOTES"]
 
 
 def test_keyboard_opens_the_focused_box(qtbot, map_repo: Path) -> None:

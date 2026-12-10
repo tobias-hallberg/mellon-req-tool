@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-241">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #7, 2026-12-10. With one child document, the line's coverage and the combined coverage are the same figure.</attr>
+  <description>The document map should show the coverage percentage on the line from a parent document's only child document in the colour of the parent document's combined coverage percentage.</description>
+</object>

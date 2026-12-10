@@ -288,7 +288,13 @@ class Gui:
         lw = pe.findChild(QListWidget)
         return [lw.item(i).text() for i in range(lw.count())]
 
+    def settle_open(self, pe) -> None:
+        """Let an open the GUI runs in the background (Open Repository…, a
+        folder given at start) finish reading the documents."""
+        self.bot.waitUntil(lambda: pe.controller.opening is None, timeout=30000)
+
     def listed_docs(self, pe) -> list[str]:
+        self.settle_open(pe)
         m = self.doc_tree(pe).model()
         out = []
         for r in range(m.rowCount()):
@@ -296,6 +302,7 @@ class Gui:
         return out
 
     def doc_index(self, pe, doc_id):
+        self.settle_open(pe)
         m = self.doc_tree(pe).model()
         for r in range(m.rowCount()):
             i = m.index(r, 0)

@@ -397,6 +397,10 @@ def document_diff_to_dict(diff, *, max_changes: int | None = None) -> dict:
     }
 
 
+def _rounded(percent: float | None) -> float | None:
+    return None if percent is None else round(percent, 1)
+
+
 def document_map_to_dict(dmap) -> dict[str, Any]:
     """`docmap.DocumentMap` as the `document_map` tool returns it."""
     return {
@@ -412,6 +416,11 @@ def document_map_to_dict(dmap) -> dict[str, Any]:
                 "object_counts": dict(b.object_counts),
                 "suspect_count": b.suspect,
                 "error": b.error,
+                # MELLON-TRACE-SRS-238: the combined coverage by the child
+                # documents, null without child documents.
+                "covered": b.covered,
+                "total": b.total,
+                "coverage_percent": _rounded(b.coverage_percent),
             }
             for b in dmap.boxes
         ],
@@ -423,10 +432,7 @@ def document_map_to_dict(dmap) -> dict[str, Any]:
                 "link_count": ln.link_count,
                 "covered": ln.covered,
                 "total": ln.total,
-                "coverage_percent": (
-                    None if ln.coverage_percent is None
-                    else round(ln.coverage_percent, 1)
-                ),
+                "coverage_percent": _rounded(ln.coverage_percent),
                 "suspect_count": ln.suspect,
             }
             for ln in dmap.lines

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-244">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Performance</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #8, 2026-12-10. The first suspect scan of a 5,000-object document after a clone, with no link index kept yet, stopped the Project Explorer for 14 s on Linux.</attr>
+  <description>While Mellon works out the link states for the document map, the Project Explorer shall handle key presses and clicks.</description>
+</object>

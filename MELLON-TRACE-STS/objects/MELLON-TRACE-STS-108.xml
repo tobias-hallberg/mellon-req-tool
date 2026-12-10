@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-108">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">GitHub issue #7: the case the issue reports, children that cover a parent only together.</attr>
+  <attr name="automated-tests">tests/test_docmap.py::test_combined_coverage_counts_each_parent_object_once
+tests/test_docmap.py::test_a_line_shares_its_parent_when_the_parent_has_other_children
+tests/test_gui_document_map.py::test_an_only_child_line_is_coloured_like_the_combined_coverage
+tests/test_gui_document_map.py::test_a_parent_with_several_children_is_judged_on_their_combined_coverage</attr>
+  <description>Open a repository where a parent document has two child documents that cover 50 % and 75 % of its objects, overlapping, and all of them together; another document has one child document, and one has none. Hover over the labels and select the parent document. Expected: the parent's box shows the combined coverage, 100 %, in the OK colour, counting an object linked from both children once, and the details area gives it with covered and counted objects; the two lines show each child's share in the text colour, with the combined figure in the label's tooltip; the line from an only child is coloured like its parent's combined coverage; the document without child documents shows no combined coverage.</description>
+</object>

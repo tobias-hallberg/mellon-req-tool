@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
 
     if args.path is not None:
-        window.open_repo(args.path.resolve())
+        window.open_repo(args.path.resolve(), background=True)
 
     rc = app.exec()
     # A PDF export still running (the app was quit mid-export) finishes now,

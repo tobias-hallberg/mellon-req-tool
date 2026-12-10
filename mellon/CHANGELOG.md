@@ -6,6 +6,34 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+### Changed
+
+- **Opening a repository no longer blocks the Project Explorer.** Open
+  Repository… and a folder given at start read the documents on another
+  thread; the status bar shows *read N of M document(s)* with a progress
+  bar and a **Cancel** button, which keeps the repository that was open.
+  The document map's suspect scans run on another thread too, one document
+  at a time, and the map's header counts them (*Checking suspect links… 3
+  of 16*). The first scan of a 5,000-object document after a clone, with no
+  link index yet, used to freeze the window for 14 s (Linux, offscreen); the
+  longest pause is now about 0.1 s. The explorer also no longer digests
+  the first document's files on opening, which nothing used. GitHub issue
+  #8; `MELLON-GUI-SRS-240` to `-243`, `MELLON-TRACE-SRS-244`, `-245`.
+- **Document map: a parent is judged on its combined coverage.** The box
+  of each document with child documents shows the share of its objects
+  (headings left out) that a link from at least one child joins, coloured
+  from 90 % and 50 %; so does the details area, and `document_map` gives it
+  as each document's `covered`, `total` and `coverage_percent`. A line from
+  a parent's only child is coloured the same way; the lines to a parent
+  with several children show each child's share in the text colour, no
+  longer red for a child that covers only its part. GitHub issue #7;
+  `MELLON-TRACE-SRS-222` and `-238` revised, `-240` to `-243` new.
+- **Document map: tracing no longer fades the rest of the map.** Hovering
+  over or focusing a box gives the documents it traces to an accent border,
+  and their lines the accent colour as before; the other documents, lines
+  and labels keep their look. GitHub issue #9; `MELLON-TRACE-SRS-230`
+  revised, `-239` new.
+
 ## 0.5.1 — 2026-12-08
 
 The document map, grouping folders and the GUI preferences file, built on

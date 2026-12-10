@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-242">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: GitHub issue #7, 2026-12-10. Each child document is meant to cover only its share of the parent document, so its own figure is information, not a verdict: three child documents covering 50 %, 25 % and 25 % can cover the whole parent document.</attr>
+  <description>The document map should show the coverage percentage on each line to a parent document that has two or more child documents in the theme's text colour.</description>
+</object>

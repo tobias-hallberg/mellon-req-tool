@@ -179,8 +179,15 @@ resolve relative paths against the repo root:
   rest of the window (`gui/widgets/document_map.py`): boxes in rows by
   parents, lines labelled with link types, coverage and suspect counts,
   hover tracing, Fit and Coverage toggles, a details area with Open. It is
-  drawn from cached data first; the missing suspect scans run one per
-  event-loop turn, through the same cache as the editors.
+  drawn from cached data first; the missing suspect scans run on another
+  thread, one document at a time (`gui/background.py`,
+  `DocumentService.suspect_scan_job`), and their results go into the same
+  cache as the editors' on the GUI thread. Each box of a document with
+  child documents shows their combined coverage of it.
+- Open Repository… and a folder given at start read the documents on
+  another thread (`RepoController.open_repo(background=True)`), with read N
+  of M in the status bar and Cancel, which keeps the repository that was
+  open. `open_repo` without `background` still reads at once (tests).
 - A document that fails to load is listed greyed, with a warning icon. The
   tooltip shows `file:line` and the message, and a double-click shows the
   error instead of opening an editor.
@@ -861,6 +868,7 @@ src/mellon/
     results.py   result types (MutationResult, CommitResult, DocCommitPreview, …)
   gui/
     app.py                         QApplication entrypoint (mellon-gui), excepthook + error log
+    background.py                  Job: a function on a daemon thread, progress/finished/failed as Qt signals, cancel
     project_explorer_window.py     ProjectExplorerWindow: doc list (incl. failed docs) + open editors,
                                    MergeBanner
     main_window.py                 DocumentEditorWindow: three-pane editor for one document, undo/redo

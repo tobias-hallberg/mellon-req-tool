@@ -199,6 +199,30 @@ def test_discover_documents_keeps_a_document_that_fails_to_load(two_doc_repo):
     assert [p.name for p in discover_documents(root)] == ["DOC", "PARENT"]
 
 
+def test_load_all_reports_each_document_read(two_doc_repo):
+    root = two_doc_repo[0]
+    (root / "BROKEN").mkdir()
+    (root / "BROKEN" / "BROKEN.xml").write_text("<broken", encoding="utf-8")
+    calls: list[tuple[int, int]] = []
+    errors: list = []
+    docs = load_all(root, load_errors=errors, progress=lambda d, n: calls.append((d, n)))
+    # Found first, then one call per document, a failed one included.
+    assert calls == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert len(docs) == 2 and len(errors) == 1
+
+
+def test_load_all_stops_when_progress_raises(two_doc_repo):
+    class Stop(Exception):
+        pass
+
+    def progress(done: int, _found: int) -> None:
+        if done == 1:
+            raise Stop
+
+    with pytest.raises(Stop):
+        load_all(two_doc_repo[0], progress=progress)
+
+
 def test_load_all_parses_each_document_once(two_doc_repo, monkeypatch):
     import mellon.repo as repo_mod
 

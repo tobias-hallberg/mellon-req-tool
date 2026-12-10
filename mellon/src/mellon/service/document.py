@@ -83,6 +83,7 @@ from .results import (
     DeleteResult,
     DocCommitPreview,
     MutationResult,
+    SuspectScanJob,
 )
 
 
@@ -339,13 +340,18 @@ class DocumentService:
 
     # Requirements: MELLON-TRACE-SRS-1
     def get_all_documents(
-        self, *, load_errors: list[DocLoadError] | None = None
+        self,
+        *,
+        load_errors: list[DocLoadError] | None = None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> dict[str, LoadedDoc]:
         """All documents keyed by id (mostly for cross-doc traversal).
 
         A document that fails to load is left out. Pass a list as
         `load_errors` to have a `DocLoadError` appended for each such
         document (from the same load, or the same cached snapshot).
+        `progress(done, found)` follows a load from disk (`repo.load_all`);
+        it isn't called when the documents come from the cache.
         """
         cached = self._cache.get_all() if self._cache is not None else None
         if cached is not None:
@@ -355,7 +361,7 @@ class DocumentService:
         root = self._require_repo_root()
         errors: list[DocLoadError] = []
         try:
-            docs = load_all(root, load_errors=errors)
+            docs = load_all(root, load_errors=errors, progress=progress)
         except LoaderError as e:
             raise _load_error(e) from e
         if self._cache is not None:
@@ -572,6 +578,33 @@ class DocumentService:
             for did, statuses in out.items():
                 self._cache.put_suspect_status(did, statuses, head)
         return out
+
+    def suspect_scan_job(self, doc_id: str) -> SuspectScanJob | None:
+        """The suspect scan of `doc_id`, to run on another thread; None when
+        the scan at the current HEAD is cached already.
+
+        The job reads only the document as loaded now and the git
+        repository, never this service. Hand its result back on the
+        service's own thread with `store_suspect_scan`.
+        """
+        head = self._git_head() if self._cache is not None else None
+        if self._cache is not None and self._cache.suspect_status(doc_id, head) is not None:
+            return None
+        loaded = self._load(doc_id)
+
+        def run() -> list[LinkStatus]:
+            try:
+                return scan_document(loaded.document, loaded.folder)
+            except GitError as e:
+                raise ServiceError(ErrorCode.GIT, str(e)) from e
+
+        return SuspectScanJob(doc_id, head, run)
+
+    def store_suspect_scan(self, job: SuspectScanJob, statuses: list[LinkStatus]) -> None:
+        """Keep the result of `job` as `scan_suspects` keeps its own: for the
+        HEAD read before the scan, so a commit during it costs a rescan."""
+        if self._cache is not None:
+            self._cache.put_suspect_status(job.doc_id, statuses, job.head)
 
     def cached_suspect_scan(self, doc_id: str) -> list[LinkStatus] | None:
         """The cached scan of `doc_id` at the current HEAD, or None (also

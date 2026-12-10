@@ -13,6 +13,7 @@ from .results import (
     DeleteResult,
     DocCommitPreview,
     MutationResult,
+    SuspectScanJob,
 )
 
 __all__ = [
@@ -25,4 +26,5 @@ __all__ = [
     "MutationResult",
     "RepoCache",
     "ServiceError",
+    "SuspectScanJob",
 ]

@@ -91,6 +91,7 @@ All run from inside `mellon/`:
 | `mcp/serialize.py` | dataclass → JSON-serializable dicts |
 | `service/` | Cache (incl. load errors, HEAD-keyed suspect scans), document service, error/result types shared by GUI + MCP |
 | `gui/app.py` | `QApplication` entrypoint; installs the excepthook (log at `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`) and opens a `ProjectExplorerWindow` |
+| `gui/background.py` | `Job`: runs a function on a daemon thread and reports progress, result or error as Qt signals on the GUI thread; cancellable. Used to open a repository and for the document map's suspect scans |
 | `gui/project_explorer_window.py` | Top-level window: list of docs + open editors. Double-click opens a `DocumentEditorWindow` |
 | `gui/main_window.py` | `DocumentEditorWindow` — three-pane editor for a single document |
 | `gui/controller.py` | `RepoController` (load, selection, Qt signals) |

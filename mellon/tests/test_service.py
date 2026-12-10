@@ -232,6 +232,59 @@ def test_cached_scan_hit_does_not_reopen_the_repo(
     assert calls == []
 
 
+def test_get_all_documents_reports_progress_from_disk_only(mcp_repo: Path):
+    svc = DocumentService(mcp_repo, cache=True)
+    calls: list[tuple[int, int]] = []
+    svc.get_all_documents(progress=lambda d, n: calls.append((d, n)))
+    assert calls == [(0, 2), (1, 2), (2, 2)]
+    calls.clear()
+    svc.get_all_documents(progress=lambda d, n: calls.append((d, n)))
+    assert calls == []  # from the cache
+
+
+def test_suspect_scan_job_runs_elsewhere_and_is_kept(git_repo: Path, monkeypatch):
+    """The map scans on another thread: the job needs nothing of the
+    service, and its result is kept as `scan_suspects` keeps its own."""
+    import threading
+
+    from mellon.service import document as service_document
+
+    svc = DocumentService(git_repo, cache=True)
+    job = svc.suspect_scan_job("CHILD")
+    assert job is not None and job.doc_id == "CHILD"
+    assert job.head == svc.git_head()[1]
+    out: list = []
+    worker = threading.Thread(target=lambda: out.append(job.run()))
+    worker.start()
+    worker.join()
+    assert [s.state.value for s in out[0]] == ["suspect"]
+    assert svc.cached_suspect_scan("CHILD") is None  # not kept until stored
+    svc.store_suspect_scan(job, out[0])
+    assert svc.cached_suspect_scan("CHILD") == out[0]
+    # Kept now: nothing left to scan, and scan_suspects doesn't scan again.
+    assert svc.suspect_scan_job("CHILD") is None
+    monkeypatch.setattr(service_document, "scan_document", lambda *a, **k: pytest.fail("rescanned"))
+    assert svc.scan_suspects("CHILD")["CHILD"] == out[0]
+
+
+def test_suspect_scan_job_kept_for_the_head_it_started_at(git_repo: Path):
+    svc = DocumentService(git_repo, cache=True)
+    job = svc.suspect_scan_job("CHILD")
+    statuses = job.run()
+    svc.set_description("PARENT", "PARENT-1", "Revised parent text.")
+    svc.commit_document("PARENT", "revise parent")  # lands during the scan
+    svc.store_suspect_scan(job, statuses)
+    assert svc.cached_suspect_scan("CHILD") is None
+    assert svc.suspect_scan_job("CHILD") is not None
+
+
+def test_suspect_scan_job_without_git_fails_with_a_git_error(mcp_repo: Path):
+    job = DocumentService(mcp_repo, cache=True).suspect_scan_job("CHILD")
+    with pytest.raises(ServiceError) as exc:
+        job.run()
+    assert exc.value.code is ErrorCode.GIT
+
+
 # --- mutations -----------------------------------------------------------
 
 

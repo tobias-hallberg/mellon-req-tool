@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-109">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">GitHub issue #8: reading and scanning are slowed on purpose, so that a blocked window would show as a long gap between the runs of a 10 ms timer.</attr>
+  <attr name="automated-tests">tests/test_gui_background.py::test_suspect_scans_keep_the_window_answering
+tests/test_gui_background.py::test_a_scan_from_an_earlier_map_is_dropped
+tests/test_service.py::test_suspect_scan_job_runs_elsewhere_and_is_kept
+tests/test_service.py::test_suspect_scan_job_kept_for_the_head_it_started_at
+tests/test_service.py::test_suspect_scan_job_without_git_fails_with_a_git_error</attr>
+  <description>Open a repository of four documents whose suspect scans take 0.6 s each; then draw the map again while a scan runs. Expected: a 10 ms timer never waits 0.4 s or more; the map reads 'Checking suspect links… 1 of 4' and later '3 of 4', then each box shows its number of suspect links and a Document Editor finds the scans already done; a scan a later map started over is dropped. A scan run elsewhere is kept for the latest commit it started at, and without git it fails as a git error.</description>
+</object>

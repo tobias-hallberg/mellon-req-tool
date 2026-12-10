@@ -8,5 +8,5 @@
   <attr name="rationale">as implemented: mapped from the tests written with the feature on develop.</attr>
   <attr name="automated-tests">tests/test_mcp_read.py::test_document_map_on_the_fixture
 tests/test_mcp_read.py::test_document_map_without_git_and_with_a_failed_document</attr>
-  <description>Call document_map over MCP on the fixture, and on a folder without git that holds a failed document. Expected: each document with its row and parent documents, and each line with its link types, coverage and number of suspect links.</description>
+  <description>Call document_map over MCP on the fixture, and on a folder without git that holds a failed document. Expected: each document with its row, parent documents and combined coverage (none for a document without child documents), and each line with its link types, coverage and number of suspect links.</description>
 </object>

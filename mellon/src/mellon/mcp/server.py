@@ -833,11 +833,15 @@ def document_map() -> dict:
     `documents` has one entry per document: its `row` (0 for a document none
     of whose parents is in the repository, otherwise one below its lowest
     parent), its `parents` in the repository, its folder, title, object
-    counts per type and number of outgoing suspect links. A document that
+    counts per type and number of outgoing suspect links. A document with
+    child documents also has their combined coverage of it: `covered` of
+    `total` non-heading objects have a link from at least one of them (null
+    without child documents). A document that
     fails to load has `error` set and sits in row 0. `lines` has one entry
     per document and parent: the link types between them, the number of
     links, the child's coverage of the parent (how many of the parent's
-    non-heading objects have a link from the child) and the number of
+    non-heading objects have a link from the child; with several children,
+    only that child's share) and the number of
     suspect links. Coverage is null when the parent fails to load; suspect
     counts are null without git.
     """

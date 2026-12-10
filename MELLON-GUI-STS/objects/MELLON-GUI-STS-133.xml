@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-133">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">GitHub issue #8: reading and scanning are slowed on purpose, so that a blocked window would show as a long gap between the runs of a 10 ms timer.</attr>
+  <attr name="automated-tests">tests/test_gui_background.py::test_reading_documents_keeps_the_window_answering
+tests/test_gui_background.py::test_reading_shows_documents_read_of_found
+tests/test_gui_background.py::test_a_failed_read_is_reported
+tests/test_gui_background.py::test_a_job_reports_on_the_gui_thread
+tests/test_gui_background.py::test_a_failing_job_hands_its_error_over
+tests/test_repo.py::test_load_all_reports_each_document_read
+tests/test_service.py::test_get_all_documents_reports_progress_from_disk_only</attr>
+  <description>Open a repository of four documents from the Project Explorer, each document taking 0.3 s to read, and click the map's Fit control while they are read. Expected: a 10 ms timer never waits 0.4 s or more; the click toggles Fit; the status bar reads 'read 0 of 4' up to 'read 4 of 4' with a progress bar, and the map says it is opening the repository; then the four documents are shown and the progress bar goes. A read that fails is reported and leaves no progress bar.</description>
+</object>
