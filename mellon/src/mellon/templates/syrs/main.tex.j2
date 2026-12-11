@@ -60,7 +60,7 @@
 ((* if it.figure_file *))
 \syrsfigure{((( it.figure_file )))}{((( it.obj.description | one_line | escape_latex )))}
 ((* else *))
-\shall{((( it.obj.description | escape_latex )))}
+\shall{((( it.obj.description | description_latex )))}
 ((* if it.figure_note *))
 \figureplaceholder{((( it.figure_note | escape_latex )))}
 ((* endif *))

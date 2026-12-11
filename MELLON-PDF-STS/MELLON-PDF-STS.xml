@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-PDF-STS">
+<document id="MELLON-PDF-STS" next-object-number="79">
   <metadata>
     <title>Mellon Software Test Specification: PDF Export</title>
     <author>Tobias Hallberg</author>
@@ -111,6 +111,8 @@
       </ref>
       <ref id="MELLON-PDF-STS-14">
         <ref id="MELLON-PDF-STS-46"/>
+        <ref id="MELLON-PDF-STS-77"/>
+        <ref id="MELLON-PDF-STS-78"/>
       </ref>
       <ref id="MELLON-PDF-STS-15">
         <ref id="MELLON-PDF-STS-47"/>

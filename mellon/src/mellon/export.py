@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 
 import jinja2
 
-from . import drawio, programs
+from . import drawio, programs, textlists
 from .schema import Document, OutlineNode, RequirementObject, Table
 
 _BLOCK_START, _BLOCK_END = "((* ", " *))"
@@ -70,6 +70,56 @@ _HEADING_BY_DEPTH: dict[int, str] = {
 def escape_latex(s: str) -> str:
     """Escape LaTeX-significant characters in arbitrary text."""
     return s.translate(_LATEX_TRANSLATE)
+
+
+# A bullet item's label per list level, as the grid shows them.
+_BULLET_LABELS = (r"\textbullet", r"\textendash", r"\textasteriskcentered", r"\textperiodcentered")
+# Compact lists inside a requirement card; `leftmargin=*` indents each level
+# past its parent's item text. `widest` sizes the label column for two digits.
+_LIST_OPTIONS = {
+    textlists.BULLET: ("itemize", "[leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt]"),
+    textlists.NUMBERED: ("enumerate", r"[label=\arabic*., widest=99, leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt]"),
+}
+
+
+# Requirements: MELLON-PDF-SRS-180, MELLON-PDF-SRS-181, MELLON-PDF-SRS-182,
+#   MELLON-PDF-SRS-183
+def description_latex(text: str) -> str:
+    """A description as LaTeX: escaped text, with its lists as LaTeX lists.
+
+    Lines that aren't list items are escaped as ``escape_latex`` does, so a
+    description without a list is unchanged. Each list level opens a list
+    nested in the item before; a bullet item's label is a bullet and a
+    numbered item's label is its item marker as typed.
+    """
+    if not textlists.has_list(text):
+        return escape_latex(text)
+    out: list[str] = []
+    open_kinds: list[str] = []  # the kind of each open list, outermost first
+
+    def close_to(depth: int) -> None:
+        while len(open_kinds) > depth:
+            out.append(rf"\end{{{_LIST_OPTIONS[open_kinds.pop()][0]}}}")
+
+    for line in textlists.items(text):
+        if isinstance(line, str):
+            close_to(0)
+            out.append(escape_latex(line))
+            continue
+        close_to(line.level)
+        if len(open_kinds) == line.level and open_kinds[-1] != line.kind:
+            close_to(line.level - 1)
+        while len(open_kinds) < line.level:  # one level at most: items() clamps
+            env, options = _LIST_OPTIONS[line.kind]
+            out.append(rf"\begin{{{env}}}{options}")
+            open_kinds.append(line.kind)
+        if line.kind == textlists.BULLET:
+            label = _BULLET_LABELS[line.level - 1]
+        else:
+            label = escape_latex(line.marker)
+        out.append(rf"\item[{{{label}}}] {escape_latex(line.text)}")
+    close_to(0)
+    return "\n".join(out)
 
 
 def _one_line(s: str) -> str:
@@ -385,6 +435,7 @@ def _make_env() -> jinja2.Environment:
     )
     env.filters["escape_latex"] = escape_latex
     env.filters["one_line"] = _one_line
+    env.filters["description_latex"] = description_latex
     return env
 
 

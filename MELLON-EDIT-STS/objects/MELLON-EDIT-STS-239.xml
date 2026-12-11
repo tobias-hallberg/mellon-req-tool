@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-239">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_textlists.py::test_enter_at_the_end_of_a_bullet_item_starts_a_bullet_item
+tests/test_textlists.py::test_enter_keeps_the_items_level
+tests/test_textlists.py::test_enter_in_the_middle_moves_the_rest_to_a_new_item
+tests/test_textlists.py::test_enter_after_a_numbered_item_numbers_the_next_and_renumbers_the_rest
+tests/test_textlists.py::test_enter_in_an_empty_item_ends_the_list
+tests/test_textlists.py::test_enter_in_an_item_of_only_spaces_ends_the_list
+tests/test_textlists.py::test_enter_before_the_item_text_is_an_ordinary_line_break
+tests/test_textlists.py::test_enter_outside_a_list_is_an_ordinary_line_break</attr>
+  <description>Split list item lines at the cursor as Enter does: at the end, in the middle and before the item text of bullet and numbered items, in an empty item, in an item of only spaces and on an ordinary line. Expected: as for Enter in a description editor, with the cursor at the start of the new item's text.</description>
+</object>

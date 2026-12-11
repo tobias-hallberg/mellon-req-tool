@@ -140,9 +140,27 @@ A document created from the GUI, or by MCP `create_document` without an `attr_sc
   - A missing `<attr>` and an empty one both mean "no value".
   - Every name must be declared in the manifest (`ATTR_UNKNOWN`).
   - The same name twice is a load error.
-- **`<description>`:** the object text. It is plain text, and line breaks are kept.
+- **`<description>`:** the object text. It is plain text, and line breaks are kept. Lines can form lists; see [Lists in descriptions](#lists-in-descriptions).
 - **Object ids:** new objects get `<doc-id>-<N>`, where N is one higher than the highest number in use on your branch. Two branches can take the same N; when they are merged, the later one is renumbered (see [Merging branches](#merging-branches)).
 - **Object type:** `Heading` is a structural type. The GUI, rules, coverage, and export treat it specially.
+
+#### Lists in descriptions
+
+A description stays plain text, but a line that starts with an item marker and a space is a list item, which the grid and the PDF show as a list:
+
+```text
+The controller shall check, before it starts:
+1. the supply voltage is between 9 V and 16 V
+2. the temperatures are in range:
+  - the ambient sensor reads below 85 °C
+  - the coolant sensor is valid
+3. the CAN bus is active
+```
+
+- **Item markers:** `-` or `*` for a bullet item; 1 to 9 digits followed by `.` or `)` for a numbered item. A space must follow, so `-5 V`, `1.5 V` and `*bold*` stay ordinary text.
+- **Levels:** indentation nests an item, up to 4 levels. An item takes the level of the nearest item above it with no more leading spaces, or one level more when that item has fewer (a tab counts as two spaces). Mellon writes two spaces per level.
+- **Shown:** a bullet item shows a bullet (`•`, then `–`, `∗`, `·` by level) in place of its marker. A numbered item shows its number exactly as stored, so "step 3" means the same item in the grid, the PDF, a diff and an agent's text. Wrapped lines hang past the label.
+- **A list** is consecutive item lines; a blank or ordinary line ends it. Headings and table and figure captions print on one line, so a list there doesn't show as a list.
 
 #### Tables
 
@@ -396,8 +414,11 @@ Quit is in the hamburger menu. It uses the platform's standard Quit shortcut, wh
 | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z | Undo / redo the last edit in this window (in a text field: its own text) |
 | Ctrl+W or Ctrl+F4 | Close the window |
 | Ctrl+Enter / Esc | In a description or table-cell editor: save / cancel. Plain Enter inserts a newline. |
+| Enter / Tab / Shift+Tab | In a list item of a description editor: continue the list (Enter on an empty item ends it) / nest the item / un-nest it. Elsewhere these keys keep their meaning. |
 
 New, Child, Indent/Outdent (Ctrl+] / Ctrl+[), Move up/down and Del sit on the outline pane's toolbar; their shortcuts also work while that pane is hidden. Tab / Shift+Tab in the grid indent and outdent too.
+
+**Bullets** and **Numbering** on the toolbar (and in a description editor's right-click menu) turn the selected lines of the description being typed into a bulleted or numbered list, or back into lines. They are enabled while the grid's description editor or the Inspector's description field has the focus. Numbered lists renumber themselves when Enter, Tab, Shift+Tab or Numbering changes them.
 
 Acknowledging suspect links has no shortcut; see [the suspect-link workflow](#the-suspect-link-workflow). Validate, Properties, the Figure/Table/Views/Filters menus, Compare, Discard, and Read-only have no shortcuts either. They are on the toolbar or in the hamburger menu.
 

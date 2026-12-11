@@ -780,8 +780,11 @@ Inline cell formatting (bold, math), per-cell links if they are ever needed.
 
 ### Rich text / markdown in descriptions
 
-Descriptions are plain text for now. This is an open question in
-`../req-test/PLAN.md` (the original format plan, kept in the fixture repo).
+Descriptions are plain text. Bullet and numbered lists are read from item
+markers in that text (`textlists.py`; USAGE.md, Lists in descriptions), and
+the grid and the PDF show them as lists. Other formatting (bold, links) is
+still an open question in `../req-test/PLAN.md` (the original format plan,
+kept in the fixture repo).
 
 ### GUI follow-up ideas
 
@@ -846,6 +849,8 @@ src/mellon/
   filter.py      filter engine: evaluate(doc, filt) → set[obj_id]; OPS_BY_KIND, OPERATORS_LABEL
   coverage.py    CoverageRow, CoverageReport, coverage_report (direct + transitive, headings-aware)
   search.py      SearchHit, search_objects (substring scan, ranked)
+  textlists.py   lists in a description: items (kind, list level, marker), and the
+                 text edits behind Enter/Tab/Shift+Tab, Bullets, Numbering, renumbering
   docmap.py      DocumentMap, build_map (boxes, lines, coverage, suspect counts), layout (rows, crossing-free order, routes between boxes)
   diff.py        compare_document → DocumentDiff (refs or WORKING_COPY), document_versions,
                  default_versions, word_diff
@@ -878,6 +883,8 @@ src/mellon/
                                    warning/critical/information/question, get_text
     delegates.py                   per-column grid delegates (state gutter, id, multi-line text +
                                    table preview, attr-kind)
+    text_lists.py                  lists in descriptions: grid layout with hanging indents, and the
+                                   description editors' list keys, Bullets/Numbering, context menu
     settings.py                    QSettings factory (per-user INI file) + move out of the registry
     dpi.py                         high-DPI helpers
     branding/                      app/window icons, About-dialog logo

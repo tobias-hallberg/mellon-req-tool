@@ -869,6 +869,10 @@ def new_object(
 ) -> dict:
     """Create a new requirement object in `doc_id`, optionally fully populated.
 
+    A description is plain text. A line starting with "- " or "* " is a
+    bullet item and one starting with "1. " or "1) " a numbered item, nested
+    two spaces per level; the GUI and the PDF show them as lists.
+
     Pass `attrs={"type": "Functional", "priority": "Must", ...}` to set
     attributes in the same call, and `links=[{"target_doc": "...",
     "target_id": "...", "type": "satisfies"}, ...]` to wire outgoing links.
@@ -986,6 +990,10 @@ def edit_description(
     commit_message: str | None = None,
 ) -> dict:
     """Replace the description text of an object.
+
+    A description is plain text. A line starting with "- " or "* " is a
+    bullet item and one starting with "1. " or "1) " a numbered item, nested
+    two spaces per level; the GUI and the PDF show them as lists.
 
     Pass `commit_message="..."` to auto-commit the changed file.
     """

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-245">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_gui_lists.py::test_edit_srs_392_undo_takes_back_a_list_key_in_one_step
+tests/test_gui_lists.py::test_edit_srs_392_undo_takes_back_a_list_action_in_one_step</attr>
+  <description>In a description editor, press Enter after the first of three numbered items, and Numbering on two lines; press Ctrl+Z after each. Expected: one Ctrl+Z brings back the text as it was before the key or action, renumbered lines included.</description>
+</object>

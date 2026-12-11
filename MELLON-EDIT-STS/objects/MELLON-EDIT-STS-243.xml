@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-243">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_textlists.py::test_tab_nests_an_item_and_starts_its_numbering_at_1
+tests/test_textlists.py::test_bullets_turns_lines_into_bullet_items
+tests/test_textlists.py::test_numbering_turns_lines_into_numbered_items
+tests/test_textlists.py::test_numbering_continues_the_run_above
+tests/test_textlists.py::test_a_plain_line_drops_its_leading_spaces
+tests/test_textlists.py::test_switching_kind_keeps_level_and_item_text
+tests/test_textlists.py::test_mixed_lines_all_become_items_of_the_kind
+tests/test_textlists.py::test_bullets_on_bullet_items_turns_them_back_into_lines
+tests/test_textlists.py::test_numbering_on_numbered_items_turns_them_back_into_lines
+tests/test_textlists.py::test_blank_lines_in_a_selection_stay_blank
+tests/test_textlists.py::test_only_blank_lines_become_empty_items
+tests/test_textlists.py::test_toggle_leaves_lines_outside_the_selection_alone</attr>
+  <description>Turn lines into bullet and numbered items and back as Bullets and Numbering do: ordinary lines, lines with leading spaces and trailing tabs, a numbered run above, items of the other kind, a mix of items and lines, blank lines inside a selection and only blank lines. Expected: as for the actions in a description editor, with trailing text kept and lines outside the selection unchanged.</description>
+</object>

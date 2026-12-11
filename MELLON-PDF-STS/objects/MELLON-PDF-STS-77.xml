@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-77">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_description_without_a_list_is_escaped_as_before
+tests/test_export.py::test_description_latex_bullet_items
+tests/test_export.py::test_description_latex_numbered_items_keep_their_markers
+tests/test_export.py::test_description_latex_nests_each_level
+tests/test_export.py::test_description_latex_kind_change_starts_a_new_list
+tests/test_export.py::test_description_latex_item_text_is_escaped
+tests/test_export.py::test_render_latex_requirement_text_uses_lists</attr>
+  <description>Render descriptions to the PDF program's input: one with no list item, bullet items with '-' and '*' around ordinary lines, numbered items 3. and 7), items four levels deep, a bullet item followed by a numbered item, and item text holding % { } # \ ~. Expected: the description with no list item is unchanged; each list item is an item of a list with a bullet, or its marker as held, as its label; each level is a list nested in the item before it; a change of kind starts a new list; item text is escaped as other text is; a requirement's description goes through the same rendering.</description>
+</object>

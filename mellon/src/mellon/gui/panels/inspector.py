@@ -41,7 +41,7 @@ from ..controller import RepoController
 from ..delegates import misfit_message
 from ..models.objects_grid import STALE_EDIT_MESSAGE
 from ..theme import ThemeManager
-from .. import plain
+from .. import plain, text_lists
 
 
 class Inspector(QWidget):
@@ -97,8 +97,12 @@ class Inspector(QWidget):
         self._description.setMinimumWidth(0)
         self._description.setAcceptRichText(False)
         self._description.setTabChangesFocus(True)
-        # Auto-commit when the description loses focus.
+        text_lists.mark_description_editor(self._description)
+        # Auto-commit when the description loses focus; list keys and the
+        # context menu's list actions (MELLON-EDIT-SRS-378 to -393).
         self._description.installEventFilter(self)
+        self._description.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._description.customContextMenuRequested.connect(self._on_description_menu)
 
         self._outgoing_label = QLabel("Outgoing links:")
         self._outgoing_label.setStyleSheet("font-weight: 600; margin-top: 8px;")
@@ -470,9 +474,19 @@ class Inspector(QWidget):
 
     # Requirements: MELLON-GUI-SRS-71
     def eventFilter(self, obj, event):  # type: ignore[override]
-        if obj is self._description and event.type() == QEvent.Type.FocusOut:
-            self._commit_description()
+        if obj is self._description:
+            if event.type() == QEvent.Type.FocusOut:
+                self._commit_description()
+            elif text_lists.handle_key(self._description, event):
+                return True
         return super().eventFilter(obj, event)
+
+    # Requirements: MELLON-EDIT-SRS-393
+    def _on_description_menu(self, pos: QPoint) -> None:
+        menu = self._description.createStandardContextMenu(pos)
+        text_lists.add_list_actions(menu, self._description)
+        menu.exec(self._description.viewport().mapToGlobal(pos))
+        menu.deleteLater()
 
     def commit_pending(self) -> None:
         """Commit typed-but-uncommitted text in the free-text fields and the

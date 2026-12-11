@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-236">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_textlists.py::test_list_item_is_read
+tests/test_textlists.py::test_line_without_an_item_marker_is_not_a_list_item
+tests/test_textlists.py::test_has_list
+tests/test_textlists.py::test_list_level_follows_two_spaces_per_level
+tests/test_textlists.py::test_list_level_is_at_most_4
+tests/test_textlists.py::test_list_level_of_an_indented_first_item_is_1
+tests/test_textlists.py::test_list_level_is_at_most_one_more_than_the_item_above
+tests/test_textlists.py::test_siblings_with_the_same_indentation_share_a_level
+tests/test_textlists.py::test_less_indentation_returns_to_the_nearest_shallower_item
+tests/test_textlists.py::test_tab_counts_as_two_spaces
+tests/test_textlists.py::test_an_ordinary_line_ends_the_list
+tests/test_textlists.py::test_tab_lines_up_with_siblings_indented_four_spaces</attr>
+  <description>Read descriptions holding '- ', '* ', '1. ', '12) ' and a nine-digit number at the start of a line, the same after spaces or a tab, and lines such as '-alpha', '1.5 V', '*bold', '--- rule' and 'a. letter'; nest items by two and by four spaces, by a tab, deeper than four levels, with an indented first item and with less indentation after deeper items. Expected: exactly the lines with an item marker and a space are list items, with their kind, item marker and item text as typed; items with the same indentation share a list level, deeper indentation nests one level up to level 4, and a blank or ordinary line ends the list.</description>
+</object>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-78">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_181_bullet_label
+tests/test_export.py::test_pdf_srs_182_number_label_as_held
+tests/test_export.py::test_pdf_srs_183_each_level_indents_further
+tests/test_export.py::test_pdf_srs_180_item_text_hangs_past_the_label</attr>
+  <description>Export a requirement whose description holds bullet items four levels deep and numbered items 3. and 4., the last long enough to wrap. Expected: in the PDF's text, each bullet item shows a bullet and no hyphen, the numbered items show 3. and 4.; each level starts further right; the item text starts past its label and its wrapped lines start where the item text starts.</description>
+</object>

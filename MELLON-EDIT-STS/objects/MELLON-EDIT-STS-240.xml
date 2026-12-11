@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-240">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_gui_lists.py::test_edit_srs_380_tab_nests_an_item
+tests/test_gui_lists.py::test_edit_srs_380_tab_goes_no_deeper_than_one_below_the_item_above
+tests/test_gui_lists.py::test_edit_srs_380_tab_stops_at_level_4
+tests/test_gui_lists.py::test_edit_srs_381_shift_tab_lowers_an_item
+tests/test_gui_lists.py::test_edit_srs_380_tab_on_selected_items_moves_each
+tests/test_gui_lists.py::test_tab_outside_a_list_still_leaves_the_editor
+tests/test_gui_lists.py::test_inspector_continues_and_nests_lists</attr>
+  <description>In a description editor, press Tab on the second of three numbered items, on an item already one level below the item above, on a level 4 item, and with two items selected; press Shift+Tab on a nested numbered item; press Tab on a line that isn't a list item. Expected: Tab nests each item one level, numbered 1 when it starts a new run, and leaves an item that can't go deeper unchanged; Shift+Tab un-nests the item and renumbers the list; the editor keeps the focus, and Tab outside a list leaves the editor as before.</description>
+</object>

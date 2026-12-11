@@ -52,7 +52,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Bullet item | A list item whose item marker is `-` or `*`. |
 | Numbered item | A list item whose item marker is digits followed by `.` or `)`. The digits are the item's number. |
 | Item text | The part of a list item after the item marker and the one space that follows it. |
-| List level | A list item's depth, the smallest of 4, one more than the number of whole pairs of spaces before the item marker (a tab counting as two spaces), and one more than the list level of a list item on the line before. A list item with no list item on the line before has list level 1. |
+| List level | A list item's depth, from 1 to 4. Take the nearest list item above it in the same list with no more spaces before its item marker, a tab counting as two spaces. With no such item, the list level is 1; when that item has as many spaces, the list level is that item's; when it has fewer, one more than that item's, at most 4. |
 | List | Consecutive lines of a description that are each a list item. |
 | Numbered run | The numbered items of one list level in one list that follow one another with no bullet item of that list level, and no list item of a lower list level, between them. |
 | Item label | The mark that the grid and the exported PDF show before a list item's item text in place of the item marker. |

@@ -2208,3 +2208,152 @@ def test_pdf_srs_172_export_tool_names_a_parent_that_didnt_load(tmp_path):
     res = mcp_export(root, "DOC", out)
     assert res["ok"], res
     _check_names_unloaded_parent(Pdf(out))
+
+
+# ==========================================================================
+# Lists in descriptions (MELLON-PDF-SRS-180 to -183)
+# ==========================================================================
+
+from mellon.export import description_latex  # noqa: E402
+
+
+def test_description_without_a_list_is_escaped_as_before():
+    """A description with no list item prints exactly as it did before lists."""
+    text = "Plain & simple\n-not a list\n1.5 V at 100%\n\nNext paragraph"
+    assert description_latex(text) == escape_latex(text)
+
+
+def test_description_latex_bullet_items():
+    """MELLON-PDF-SRS-181: each bullet item is an item with a bullet as its label."""
+    out = description_latex("Intro\n- alpha & beta\n* gamma\nAfter")
+    assert out.split("\n") == [
+        "Intro",
+        r"\begin{itemize}[leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt]",
+        r"\item[{\textbullet}] alpha \& beta",
+        r"\item[{\textbullet}] gamma",
+        r"\end{itemize}",
+        "After",
+    ]
+
+
+def test_description_latex_numbered_items_keep_their_markers():
+    """MELLON-PDF-SRS-182: a numbered item's label is its item marker as held."""
+    out = description_latex("3. alpha\n7) beta")
+    assert r"\item[{3.}] alpha" in out and r"\item[{7)}] beta" in out
+    assert out.startswith(r"\begin{enumerate}") and out.endswith(r"\end{enumerate}")
+
+
+def test_description_latex_nests_each_level():
+    """MELLON-PDF-SRS-183: each list level is a list nested in the item before."""
+    out = description_latex("- a\n  1. b\n    - c\n      - d\n  2. e\n- f").split("\n")
+    begins = [i for i, line in enumerate(out) if line.startswith(r"\begin")]
+    ends = [i for i, line in enumerate(out) if line.startswith(r"\end")]
+    assert len(begins) == len(ends) == 4
+    # A bullet's label goes by its list level: c is at level 3, d at level 4.
+    assert r"\item[{\textasteriskcentered}] c" in out and r"\item[{\textperiodcentered}] d" in out
+    # Each list opens after the item it nests in and closes before the next item of the outer level.
+    assert out.index(r"\item[{1.}] b") < out.index(r"\item[{\textasteriskcentered}] c") < out.index(r"\item[{2.}] e")
+
+
+def test_description_latex_kind_change_starts_a_new_list():
+    out = description_latex("- a\n1. b").split("\n")
+    assert out == [
+        r"\begin{itemize}[leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt]",
+        r"\item[{\textbullet}] a",
+        r"\end{itemize}",
+        r"\begin{enumerate}[label=\arabic*., widest=99, leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt]",
+        r"\item[{1.}] b",
+        r"\end{enumerate}",
+    ]
+
+
+def test_description_latex_item_text_is_escaped():
+    out = description_latex("- 100% {x} #1 \\ ~")
+    assert r"\item[{\textbullet}] 100\% \{x\} \#1 \textbackslash{} \textasciitilde{}" in out
+
+
+def test_render_latex_requirement_text_uses_lists():
+    """The template prints a requirement's description through the list filter."""
+    req = _req("REQ-1", "- alpha")
+    doc = Document(
+        id="REQ", metadata=Metadata(title="Lists"), parents=(), attributes=(),
+        outline=(OutlineNode("REQ-1"),), objects={"REQ-1": req}, links={},
+    )
+    tex = render_latex(doc)
+    assert r"\shall{\begin{itemize}" in tex and r"\item[{\textbullet}] alpha" in tex
+
+
+LIST_DESC = (
+    "BEGINMARK\n"
+    "- alphaitem\n"
+    "  - betaitem\n"
+    "    - gammaitem\n"
+    "      - deltaitem\n"
+    "3. thirditem\n"
+    "4. fourthitem " + "wrapword " * 30 + "\n"
+    "ENDMARK"
+)
+
+
+@pytest.fixture(scope="module")
+def list_pdf(tmp_path_factory):
+    """An exported PDF of a requirement whose description holds lists."""
+    if PDF_PROGRAM is None:
+        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
+    root = tmp_path_factory.mktemp("lists") / "repo"
+    write_doc(root, "DOC", [obj("DOC-1", LIST_DESC)])
+    git_commit_all(root, "doc")
+    out = root.parent / "lists.pdf"
+    res = mcp_export(root, "DOC", out)
+    assert res["ok"], res
+    pdf = Pdf(out)
+    return pdf, pdf.page_of("BEGINMARK")
+
+
+def _x_of(pdf, page, word) -> float:
+    xs = [x for text, x, _y in pdf.fragments(page) if word in text]
+    assert xs, f"{word!r} isn't on page {page}"
+    return xs[0]
+
+
+@needs_pdf
+def test_pdf_srs_181_bullet_label(list_pdf):
+    """MELLON-PDF-SRS-181: a bullet item prints a bullet in place of its item marker."""
+    pdf, page = list_pdf
+    text = squash(pdf.texts[page])
+    assert "•alphaitem" in text
+    assert "-alphaitem" not in text
+
+
+@needs_pdf
+def test_pdf_srs_182_number_label_as_held(list_pdf):
+    """MELLON-PDF-SRS-182: a numbered item prints its item marker as held, 3 and 4 here, not 1 and 2."""
+    pdf, page = list_pdf
+    text = squash(pdf.texts[page])
+    assert "3.thirditem" in text and "4.fourthitem" in text
+
+
+@needs_pdf
+def test_pdf_srs_183_each_level_indents_further(list_pdf):
+    """MELLON-PDF-SRS-183: an item of list level n+1 starts further right than one of level n."""
+    pdf, page = list_pdf
+    xs = [_x_of(pdf, page, w) for w in ("alphaitem", "betaitem", "gammaitem", "deltaitem")]
+    assert xs == sorted(xs) and len(set(xs)) == 4, xs
+
+
+@needs_pdf
+def test_pdf_srs_180_item_text_hangs_past_the_label(list_pdf):
+    """MELLON-PDF-SRS-180: the item text starts past the label, and its wrapped
+    lines start where the first line's item text starts."""
+    pdf, page = list_pdf
+    frags = pdf.fragments(page)
+    first = [(x, y) for text, x, y in frags if "fourthitem" in text]
+    assert first, "the numbered item isn't on the page"
+    text_x, text_y = first[0]
+    label = [x for text, x, y in frags if text.strip().startswith("4.") and abs(y - text_y) < 1]
+    if label:
+        assert label[0] < text_x
+    wrapped = sorted({round(y, 1): x for text, x, y in frags if "wrapword" in text and y < text_y - 1}.items(), reverse=True)
+    assert wrapped, "the item doesn't wrap"
+    for _y, x in wrapped:
+        assert x == pytest.approx(text_x, abs=1.0)

@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
 
 import html as _html
 
+from .. import textlists
 from ..drawio import qt_svg
 from ..schema import Table
 from ..service import ServiceError
@@ -61,6 +62,7 @@ from .models.objects_grid import (
     OBJ_LINK_STATES_ROLE,
     OBJ_TABLE_ROLE,
 )
+from . import text_lists
 from .theme import ThemeManager
 from .widgets.inline_table import InlineTableWidget
 
@@ -362,6 +364,7 @@ class _GridDescriptionEditor(QTextEdit):
         # text differently from the painted cell. Viewport margins absorb the
         # cell-padding budget instead.
         self.setObjectName("GridDescriptionEditor")
+        text_lists.mark_description_editor(self)
         self.setStyleSheet(
             "QTextEdit#GridDescriptionEditor {"
             " border: 0; padding: 0; border-radius: 0;"
@@ -410,6 +413,26 @@ class _GridDescriptionEditor(QTextEdit):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    # Requirements: MELLON-EDIT-SRS-393
+    def contextMenuEvent(self, event) -> None:  # type: ignore[override]
+        menu = self.createStandardContextMenu(event.pos())
+        text_lists.add_list_actions(menu, self)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
+
+def _description_document(text: str, font, wrap_w: int) -> QTextDocument:
+    """The grid's layout of a description at `wrap_w`: plain text, or with
+    its lists laid out as lists (MELLON-EDIT-SRS-374)."""
+    if textlists.has_list(text):
+        return text_lists.list_document(text, font, wrap_w)
+    doc = QTextDocument()
+    doc.setDocumentMargin(0)
+    doc.setDefaultFont(font)
+    doc.setPlainText(text)
+    doc.setTextWidth(wrap_w)
+    return doc
 
 
 _FIGURE_GAP = 6  # pixels between the description text and the thumbnail
@@ -580,12 +603,7 @@ class MultiLineTextDelegate(QStyledItemDelegate):
         key = (text, wrap_w, font.key())
         height = self._text_heights.get(key)
         if height is None:
-            doc = QTextDocument()
-            doc.setDocumentMargin(0)
-            doc.setDefaultFont(font)
-            doc.setPlainText(text)
-            doc.setTextWidth(wrap_w)
-            height = int(doc.size().height())
+            height = int(_description_document(text, font, wrap_w).size().height())
             if len(self._text_heights) >= _TEXT_HEIGHT_CACHE_LIMIT:
                 self._text_heights.clear()
             self._text_heights[key] = height
@@ -622,21 +640,20 @@ class MultiLineTextDelegate(QStyledItemDelegate):
                 h += pm.height() + _FIGURE_GAP
         return QSize(option.rect.width(), h)
 
-    # Requirements: MELLON-EDIT-SRS-254
+    # Requirements: MELLON-EDIT-SRS-254, MELLON-EDIT-SRS-374
     def paint(self, painter, option, index):
         table = index.data(OBJ_TABLE_ROLE)
         if table is not None:
             self._paint_table(painter, option, index, table)
             return
 
+        # Plain text without a figure is the style's to draw; text with a
+        # list or a figure is laid out here.
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         figure_path = index.data(OBJ_FIGURE_PATH_ROLE)
-        if not figure_path:
-            super().paint(painter, option, index)
-            return
-
         wrap_w = max(option.rect.width() - 2 * _GRID_CELL_PADDING_H, 1)
-        pm = self._thumbnail(str(figure_path), wrap_w)
-        if pm is None:
+        pm = self._thumbnail(str(figure_path), wrap_w) if figure_path else None
+        if pm is None and not textlists.has_list(text):
             super().paint(painter, option, index)
             return
 
@@ -655,19 +672,18 @@ class MultiLineTextDelegate(QStyledItemDelegate):
 
         # Step 2: paint description text via QTextDocument so wrapping matches
         # `sizeHint` and the editor exactly. Top-aligned within the cell.
-        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         text_h = 0
         if text:
-            doc = QTextDocument()
-            doc.setDocumentMargin(0)
-            doc.setDefaultFont(option.font)
-            doc.setPlainText(text)
-            doc.setTextWidth(wrap_w)
+            doc = _description_document(text, option.font, wrap_w)
             text_h = int(doc.size().height())
 
             painter.save()
+            # The style insets text it draws itself by PM_FocusFrameHMargin + 1
+            # (see _GridDescriptionEditor); match it so this text lines up
+            # with the plain descriptions above and below.
+            h_inset = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget) + 1
             painter.translate(
-                option.rect.left() + _GRID_CELL_PADDING_H,
+                option.rect.left() + _GRID_CELL_PADDING_H + h_inset,
                 option.rect.top() + _GRID_CELL_PADDING_V,
             )
             ctx = QAbstractTextDocumentLayout.PaintContext()
@@ -682,6 +698,8 @@ class MultiLineTextDelegate(QStyledItemDelegate):
             doc.documentLayout().draw(painter, ctx)
             painter.restore()
 
+        if pm is None:
+            return
         # Step 3: paint the thumbnail beneath the text.
         gap = _FIGURE_GAP if text_h > 0 else 0
         thumb_x = option.rect.left() + _GRID_CELL_PADDING_H
@@ -740,12 +758,7 @@ class MultiLineTextDelegate(QStyledItemDelegate):
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         text_h = 0
         if text:
-            doc = QTextDocument()
-            doc.setDocumentMargin(0)
-            doc.setDefaultFont(font)
-            doc.setPlainText(text)
-            doc.setTextWidth(wrap_w)
-            text_h = int(doc.size().height())
+            text_h = int(_description_document(text, font, wrap_w).size().height())
         gap = _FIGURE_GAP if text_h > 0 else 0
         thumb_x = rect.left() + _GRID_CELL_PADDING_H
         thumb_y = rect.top() + _GRID_CELL_PADDING_V + text_h + gap
@@ -794,6 +807,16 @@ class MultiLineTextDelegate(QStyledItemDelegate):
         ed._persistent_index = QPersistentModelIndex(index)
         ed.document().contentsChanged.connect(lambda: self._grow(ed))
         return ed
+
+    # Requirements: MELLON-EDIT-SRS-378, MELLON-EDIT-SRS-379, MELLON-EDIT-SRS-380,
+    #   MELLON-EDIT-SRS-381
+    def eventFilter(self, obj, event):  # type: ignore[override]
+        # The view puts this filter on the editor, ahead of the editor's own
+        # key handling, and it takes Tab to move to the next cell: list keys
+        # go first. Outside a list each key keeps its usual meaning.
+        if isinstance(obj, _GridDescriptionEditor) and text_lists.handle_key(obj, event):
+            return True
+        return super().eventFilter(obj, event)
 
     # Requirements: MELLON-GUI-SRS-165
     def _commit_and_close(self, editor) -> None:

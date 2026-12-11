@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-241">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_textlists.py::test_tab_counts_as_two_spaces
+tests/test_textlists.py::test_tab_nests_an_item_and_starts_its_numbering_at_1
+tests/test_textlists.py::test_tab_continues_a_run_at_the_new_level
+tests/test_textlists.py::test_tab_on_the_first_item_changes_nothing
+tests/test_textlists.py::test_tab_goes_at_most_one_level_below_the_item_above
+tests/test_textlists.py::test_tab_stops_at_level_4
+tests/test_textlists.py::test_tab_lines_up_with_siblings_indented_four_spaces
+tests/test_textlists.py::test_shift_tab_lowers_an_item_and_renumbers
+tests/test_textlists.py::test_shift_tab_at_level_1_changes_nothing
+tests/test_textlists.py::test_tab_on_a_selection_moves_each_item
+tests/test_textlists.py::test_tab_outside_a_list_is_not_handled</attr>
+  <description>Change list levels as Tab and Shift+Tab do on bullet and numbered items: the first item, an item one level below the item above, a level 4 item, items indented four spaces, a selection of items, a level 1 item with Shift+Tab, and ordinary lines. Expected: as for Tab and Shift+Tab in a description editor, the list rewritten with two spaces per level so the moved item shows at its new level.</description>
+</object>

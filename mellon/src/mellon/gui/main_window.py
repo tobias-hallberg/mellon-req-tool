@@ -22,6 +22,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QFileDialog,
     QMainWindow,
@@ -56,7 +57,8 @@ from .panels.outline_pane import OutlinePane
 from .panels.right_pane import RightPane
 from .settings import make_settings
 from .theme import ThemeManager, build_theme_menu
-from . import plain
+from . import plain, text_lists
+from ..textlists import BULLET, NUMBERED
 
 
 _GEOMETRY_KEY = "document_editor/geometry"
@@ -695,6 +697,21 @@ class DocumentEditorWindow(QMainWindow):
         tb.addWidget(self._figure_button)
         self._table_button = self._build_table_button()
         tb.addWidget(self._table_button)
+        # MELLON-EDIT-SRS-382, -383, -393: list actions on the description
+        # being typed (the grid's in-place editor or the Inspector's field).
+        self._act_bullets = act(
+            "Bullets", None, lambda: self._toggle_list(BULLET),
+            tip="Turn the selected lines of the description into a bulleted list, or back",
+            icon_name="bullets",
+        )
+        self._act_numbering = act(
+            "Numbering", None, lambda: self._toggle_list(NUMBERED),
+            tip="Turn the selected lines of the description into a numbered list, or back",
+            icon_name="numbering",
+        )
+        tb.addAction(self._act_bullets)
+        tb.addAction(self._act_numbering)
+        QApplication.instance().focusChanged.connect(self._refresh_list_actions)
         self._views_button = self._build_views_button()
         tb.addWidget(self._views_button)
         self._filters_button = self._build_filters_button()
@@ -832,6 +849,7 @@ class DocumentEditorWindow(QMainWindow):
                 a.setEnabled(False)
 
         self._refresh_undo_actions()
+        self._refresh_list_actions()
 
         # Enable "Ack selected" on the banner only when the selection has
         # at least one ackable suspect link AND we're not in read-only mode.
@@ -840,6 +858,27 @@ class DocumentEditorWindow(QMainWindow):
             statuses = self.controller.suspects_for_object(doc_id, obj_id)
             has_ackable = any(s.current_hash is not None for s in statuses)
         self.grid_pane.banner.set_ack_selected_enabled(has_ackable)
+
+    # --- lists in descriptions -----------------------------------------
+
+    def _list_editor(self):
+        """The writable description editor of this window that has the
+        focus, or None."""
+        widget = QApplication.focusWidget()
+        if self._read_only or widget is None or not self.isAncestorOf(widget):
+            return None
+        return text_lists.description_editor(widget)
+
+    # Requirements: MELLON-EDIT-SRS-389
+    def _refresh_list_actions(self, *_args) -> None:
+        enabled = self._list_editor() is not None
+        self._act_bullets.setEnabled(enabled)
+        self._act_numbering.setEnabled(enabled)
+
+    def _toggle_list(self, kind) -> None:
+        editor = self._list_editor()
+        if editor is not None:
+            text_lists.toggle_list(editor, kind)
 
     # --- read-only toggle ----------------------------------------------
 

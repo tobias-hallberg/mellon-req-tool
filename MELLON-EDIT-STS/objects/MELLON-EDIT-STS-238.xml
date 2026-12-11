@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-238">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_gui_lists.py::test_edit_srs_378_enter_continues_a_bullet_list
+tests/test_gui_lists.py::test_edit_srs_378_enter_moves_the_rest_of_the_item_to_a_new_item
+tests/test_gui_lists.py::test_edit_srs_378_enter_keeps_shift_enter_and_ctrl_enter
+tests/test_gui_lists.py::test_edit_srs_378_enter_before_the_item_text_is_a_line_break
+tests/test_gui_lists.py::test_edit_srs_379_enter_in_an_empty_item_ends_the_list
+tests/test_gui_lists.py::test_edit_srs_390_enter_renumbers_the_items_below
+tests/test_gui_lists.py::test_inspector_continues_and_nests_lists</attr>
+  <description>In the grid's description editor and the Inspector's description field, type '- alpha', press Enter and type 'beta'; press Enter in the middle of an item's text, before an item's text, in an empty item, and after the first of three numbered items; save with Ctrl+Enter. Expected: Enter at an item's text starts an item of the same kind and level with the text after the cursor, the next number and the items below renumbered; Enter before the item text is an ordinary line break; Enter in an empty item leaves an empty line; Ctrl+Enter still saves.</description>
+</object>

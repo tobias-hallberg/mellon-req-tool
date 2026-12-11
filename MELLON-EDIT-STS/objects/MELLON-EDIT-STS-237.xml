@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-237">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_gui_lists.py::test_edit_srs_374_item_text_hangs_past_the_label
+tests/test_gui_lists.py::test_edit_srs_375_bullet_label_in_place_of_the_marker
+tests/test_gui_lists.py::test_edit_srs_376_number_shown_as_held
+tests/test_gui_lists.py::test_edit_srs_377_each_level_indents_further
+tests/test_gui_lists.py::test_ordinary_text_is_laid_out_as_plain_text
+tests/test_gui_lists.py::test_grid_paints_a_description_with_a_list_as_a_list</attr>
+  <description>In the grid, show descriptions holding an introduction line, bullet items with '-' and '*', numbered items 3., 7) and 10., items four levels deep, items long enough to wrap, and a description with no list item. Expected: each bullet item shows a bullet in place of its marker, each numbered item its marker as held, each level starts further right, each wrapped line of an item starts where its item text starts, the row is tall enough for each line, and the description with no list item shows as typed.</description>
+</object>

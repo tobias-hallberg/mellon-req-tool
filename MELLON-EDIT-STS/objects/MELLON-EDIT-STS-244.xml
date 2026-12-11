@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-244">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_textlists.py::test_renumber_counts_each_run_from_its_first_number
+tests/test_textlists.py::test_renumber_keeps_the_marker_suffix
+tests/test_textlists.py::test_renumber_starts_a_new_run_after_a_bullet_at_the_same_level
+tests/test_textlists.py::test_renumber_leaves_other_lists_alone
+tests/test_textlists.py::test_renumber_from_the_middle_of_a_list_takes_the_whole_list
+tests/test_textlists.py::test_enter_after_a_numbered_item_numbers_the_next_and_renumbers_the_rest
+tests/test_textlists.py::test_shift_tab_lowers_an_item_and_renumbers</attr>
+  <description>Renumber lists holding runs that start at 3 and at 1, ')' markers, a bullet between numbered items, a blank line between two lists, and a change in the middle of a list. Expected: each numbered run counts on from its first number, a nested run counts on its own, a bullet item starts a new run, and a list that the change doesn't touch is left as it is.</description>
+</object>

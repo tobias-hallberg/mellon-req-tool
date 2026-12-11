@@ -6,6 +6,29 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+### Added
+
+- **Bullet and numbered lists in descriptions.** A description stays plain
+  text: a line starting with `- ` or `* ` is a bullet item, `1. ` or `1) `
+  a numbered item, and indentation nests items up to 4 levels. The grid
+  and the exported PDF show them as lists with hanging indents; a bullet
+  shows `•` in place of its marker and a number prints exactly as stored.
+  In the grid's description editor and the Inspector's description field,
+  Enter continues a list (Enter on an empty item ends it), Tab and
+  Shift+Tab nest an item, and numbered lists renumber themselves. New
+  **Bullets** and **Numbering** toolbar actions, also in the editors'
+  right-click menu, turn the selected lines into a list or back. Each
+  change undoes in one step. Agents write the same markers.
+  `MELLON-EDIT-SRS-373` to `-393`, `MELLON-PDF-SRS-180` to `-183`;
+  `MELLON-PDF-SRS-135` and `-136` leave a bullet item's marker out.
+
+### Fixed
+
+- **The Cancel button shown while a repository opens fits the status bar.**
+  It was a push button whose Windows minimum size is taller than the
+  status bar, so it was cut off and stretched across the bar; it is now a
+  compact button sized to its text.
+
 ## 0.5.2 — 2026-12-10
 
 The Project Explorer stays responsive while it opens a large repository,

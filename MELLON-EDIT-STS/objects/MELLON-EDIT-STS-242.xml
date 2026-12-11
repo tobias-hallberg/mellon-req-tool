@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-STS-242">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">stakeholder: written with the feature (requested on 2026-12-11), from the requirements.</attr>
+  <attr name="automated-tests">tests/test_gui_lists.py::test_edit_srs_389_list_actions_follow_the_description_editor
+tests/test_gui_lists.py::test_edit_srs_382_bullets_button_turns_lines_into_bullet_items
+tests/test_gui_lists.py::test_edit_srs_383_numbering_button_numbers_the_lines
+tests/test_gui_lists.py::test_edit_srs_383_numbering_on_the_cursor_line_alone
+tests/test_gui_lists.py::test_edit_srs_384_switching_kind_keeps_level_and_text
+tests/test_gui_lists.py::test_edit_srs_386_bullets_on_bullet_items_removes_the_markers
+tests/test_gui_lists.py::test_edit_srs_387_numbering_on_numbered_items_removes_the_markers
+tests/test_gui_lists.py::test_edit_srs_388_list_action_on_an_empty_line_starts_an_item
+tests/test_gui_lists.py::test_edit_srs_393_list_actions_in_the_context_menus
+tests/test_gui_lists.py::test_edit_srs_382_context_menu_bullets_acts_on_the_editor</attr>
+  <description>With the description editor open, select lines and press Bullets and Numbering on the toolbar: ordinary lines, a line with leading spaces, bullet items, numbered items, the cursor line alone and an empty line; also choose Bullets from the editor's right-click menu, and look at both actions with no description editor focused, in read-only mode, in the grid's editor and in the Inspector's field. Expected: the lines turn into items of the action's kind at level 1 without leading spaces, items switching kind keep their level and text, lines that are each already of that kind turn back into their item text, an empty line becomes an empty item ready for typing, the editor keeps the focus; both actions are in each description editor's context menu and enabled only while a writable description editor has the focus.</description>
+</object>
