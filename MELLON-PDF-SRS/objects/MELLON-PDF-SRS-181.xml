@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-181">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. As the grid does (MELLON-EDIT-SRS-375). The item marker is markup, so MELLON-PDF-SRS-135 and -136 leave it out.</attr>
+  <description>The exported PDF shall show a bullet as the item label of a bullet item.</description>
+</object>

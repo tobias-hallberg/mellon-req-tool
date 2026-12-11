@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-385">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Leading spaces would otherwise set a list level the user didn't choose; Tab sets the level (MELLON-EDIT-SRS-380).</attr>
+  <description>When the Bullets or Numbering action turns a line that isn't a list item into a list item, the description editor shall give the item list level 1, and the line's text without leading spaces and tabs as item text.</description>
+</object>

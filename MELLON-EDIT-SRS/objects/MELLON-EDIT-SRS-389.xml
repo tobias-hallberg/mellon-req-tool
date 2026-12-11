@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-389">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. The actions change the text being typed, so with no description editor there is nothing for them to change; in read-only mode the window makes no edit (definitions.md).</attr>
+  <description>While no description editor has the focus, or while the Document Editor is in read-only mode, the Document Editor shall disable the Bullets and Numbering actions.</description>
+</object>

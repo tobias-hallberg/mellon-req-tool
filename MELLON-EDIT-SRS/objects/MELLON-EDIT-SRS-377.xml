@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-377">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Sub-steps and sub-conditions read as part of the item above them. Four levels, as a PDF list nests.</attr>
+  <description>The grid shall indent a list item of list level n+1 further than a list item of list level n, for n from 1 to 3.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-374">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Requirements often list conditions, steps or alternatives, which read more clearly as a list than as one paragraph. The description stays plain text, so diffs, merges, search and agents see the item markers as typed; definitions.md has the syntax.</attr>
+  <description>The grid shall show each list item of a description with the item label before the item text, and each wrapped line of the item text starting where the item text's first line starts.</description>
+</object>

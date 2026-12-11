@@ -47,6 +47,15 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Type | The attribute named `type`, which says what kind of object it is, such as `Heading` or `Requirement`. |
 | Heading | An object whose type is `Heading`. Headings structure the outline, and coverage doesn't count them. |
 | Description | An object's main text. On a heading it's the heading's title, and on a table it's the caption. |
+| List item | A line of a description that starts with an item marker, after zero or more spaces and tabs, and has a space after the item marker. |
+| Item marker | The start of a list item: `-` or `*` for a bullet item, or 1 to 9 digits followed by `.` or `)` for a numbered item. |
+| Bullet item | A list item whose item marker is `-` or `*`. |
+| Numbered item | A list item whose item marker is digits followed by `.` or `)`. The digits are the item's number. |
+| Item text | The part of a list item after the item marker and the one space that follows it. |
+| List level | A list item's depth, the smallest of 4, one more than the number of whole pairs of spaces before the item marker (a tab counting as two spaces), and one more than the list level of a list item on the line before. A list item with no list item on the line before has list level 1. |
+| List | Consecutive lines of a description that are each a list item. |
+| Numbered run | The numbered items of one list level in one list that follow one another with no bullet item of that list level, and no list item of a lower list level, between them. |
+| Item label | The mark that the grid and the exported PDF show before a list item's item text in place of the item marker. |
 | Outline | The order and nesting of a document's objects, as a tree. |
 | Sub-object | An object directly below another object in the outline. |
 | Parent object | The object that another object is a sub-object of. Not to be confused with a parent document. |
@@ -217,6 +226,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Read-only mode | A Document Editor state in which the window makes no edit from the user's input. Other programs, such as an agent, can still change the files. |
 | Action | A command that the user starts in a GUI window: from a menu, a toolbar, a button, a context menu, a shortcut, a drag and drop or a paste. Keys that a text field handles itself (Esc, Enter, Ctrl+Enter and the keys that edit text) don't start an action. |
 | Text field | A control in a GUI window that the user types text into. |
+| Description editor | A text field in which the user edits an object's description: the grid's in-place editor for a description, or the Inspector's description field. |
 | Activated, active | A window is active while it receives keyboard input, and is activated when it becomes active. |
 | Shown | A window is shown while it is open and not minimised, whether or not it is active. |
 | Reload | To read a document and its parent documents again from the working copy, in place of the copy that a Document Editor read before. |

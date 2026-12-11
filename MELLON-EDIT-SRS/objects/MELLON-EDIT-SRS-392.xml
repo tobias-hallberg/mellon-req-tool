@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-392">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. One key or action is one change to the user, though renumbering can change several lines. The undo of a text field is MELLON-EDIT-SRS-347's.</attr>
+  <description>When the user undoes in a description editor after an Enter, Tab, Shift+Tab, Bullets or Numbering that changed a list, the description editor shall restore the description editor's text as before that change in one undo step.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-393">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Where the toolbar is out of reach of the text being typed, the context menu is at the cursor.</attr>
+  <description>The Document Editor shall offer the Bullets and Numbering actions in the Document Editor's toolbar and in each description editor's context menu.</description>
+</object>

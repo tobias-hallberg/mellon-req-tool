@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-376">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. The number a reader sees is the number stored, so 'step 3' in a review, a diff or an agent's text names the same item everywhere. The description editor keeps the numbers in order (MELLON-EDIT-SRS-390).</attr>
+  <description>The grid shall show a numbered item's item marker as the item's item label, as the description holds the item marker.</description>
+</object>

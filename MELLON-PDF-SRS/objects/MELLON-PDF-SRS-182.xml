@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-182">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. The number printed is the number stored and shown in the grid (MELLON-EDIT-SRS-376), so a reference to an item's number means the same item in the PDF, the grid and a diff.</attr>
+  <description>The exported PDF shall show a numbered item's item marker as the item's item label, as the description holds the item marker.</description>
+</object>

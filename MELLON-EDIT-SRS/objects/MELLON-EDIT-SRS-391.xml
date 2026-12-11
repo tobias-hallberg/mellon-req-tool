@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-391">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. A new sub-list or a new list counts from 1, as in a word processor.</attr>
+  <description>When a Tab, a Shift+Tab or the Numbering action makes a numbered item the first item of a numbered run, the description editor shall give the item the number 1.</description>
+</object>

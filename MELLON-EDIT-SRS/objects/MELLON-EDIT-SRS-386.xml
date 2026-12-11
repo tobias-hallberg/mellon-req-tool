@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-386">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. The action turns a list back into lines, as a word processor's list button does.</attr>
+  <description>When each line with text that the cursor or selection of a description editor touches is a bullet item, the Bullets action shall replace each such line with the line's item text.</description>
+</object>

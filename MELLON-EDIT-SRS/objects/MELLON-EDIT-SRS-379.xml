@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-379">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. As in a word processor, Enter on an empty item ends the list, so the user leaves a list without deleting its item marker.</attr>
+  <description>When the user presses Enter without a modifier key in a list item that has no item text, the description editor shall replace the list item with an empty line.</description>
+</object>

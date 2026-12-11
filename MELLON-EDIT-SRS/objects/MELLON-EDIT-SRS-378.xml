@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-378">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. As in a word processor, a list continues while the user types it. Enter before the item text stays an ordinary line break, so a line can still be put above an item. Ctrl+Enter still saves (MELLON-GUI-SRS-165).</attr>
+  <description>When the user presses Enter without a modifier key in the item text of a list item that has item text, the description editor shall move the text after the cursor to a new list item of the same kind and list level below.</description>
+</object>

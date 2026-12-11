@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-381">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Shift+Tab undoes a Tab, as in a word processor. Shift+Tab with the cursor on no list item still moves the focus.</attr>
+  <description>When the user presses Shift+Tab while the cursor or selection of a description editor is on list items, the description editor shall lower by 1 the list level of each such list item above list level 1.</description>
+</object>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-EDIT-SRS-380">
+  <attr name="type">Requirement</attr>
+  <attr name="req-type">Interface</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="rationale">stakeholder: requested on 2026-12-11. Tab nests a list item in a word processor. A list item is at most one level deeper than the item before it (definitions.md, list level), so a Tab that can't change the shown level leaves the item as it is. Tab with the cursor on no list item still moves the focus.</attr>
+  <description>When the user presses Tab while the cursor or selection of a description editor is on list items, the description editor shall raise by 1 the list level of each such list item below list level 4 and no deeper than the list item on the line before.</description>
+</object>
