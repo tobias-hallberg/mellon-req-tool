@@ -184,6 +184,12 @@ QStatusBar {{
     font-size: 8pt;
 }}
 QStatusBar::item {{ border: 0; }}
+QStatusBar QToolButton {{
+    border: 1px solid {border_2};
+    padding: 0px 8px;
+    margin: 0px;
+    font-size: 8pt;
+}}
 QSplitter::handle {{ background: {bg_0}; }}
 QSplitter::handle:horizontal {{ width: 4px; }}
 QSplitter::handle:vertical {{ height: 4px; }}

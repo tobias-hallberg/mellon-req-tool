@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QStatusBar,
     QToolBar,
@@ -218,12 +219,20 @@ class ProjectExplorerWindow(QMainWindow):
         progress_layout.setSpacing(4)
         self._open_bar = QProgressBar()
         self._open_bar.setMaximumWidth(160)
+        self._open_bar.setMaximumHeight(14)
         self._open_bar.setTextVisible(False)
         progress_layout.addWidget(self._open_bar)
-        self._cancel_open_button = QPushButton("Cancel")
+        # A tool button sized to its text: a push button's native minimum
+        # (75 x 23 on Windows) is taller than the status bar, which clipped
+        # it, and it stretched to fill the space. theme.py styles it compact.
+        self._cancel_open_button = QToolButton()
+        self._cancel_open_button.setText("Cancel")
+        self._cancel_open_button.setAutoRaise(True)
         self._cancel_open_button.setToolTip("Stop opening the repository")
         self._cancel_open_button.clicked.connect(self.controller.cancel_open)
         progress_layout.addWidget(self._cancel_open_button)
+        for part in (self._open_bar, self._cancel_open_button, self._open_progress):
+            part.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._open_progress.setVisible(False)
         self._status.addPermanentWidget(self._open_progress)
         self._git_cell = plain.label()  # MELLON-VER-SRS-380: a branch name is anyone's text
