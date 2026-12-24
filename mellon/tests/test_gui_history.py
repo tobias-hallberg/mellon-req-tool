@@ -27,10 +27,13 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def window(qtbot, tmp_path: Path, clean_worktree):
+def window(qtbot, tmp_path: Path, clean_worktree, monkeypatch):
     from mellon.gui.main_window import DocumentEditorWindow
+    from mellon.gui.panels import history_tab
     from mellon.service.document import DocumentService
 
+    # Long enough that a read always shows at once, on a busy machine too.
+    monkeypatch.setattr(history_tab, "_GRACE_S", 30)
     dst = tmp_path / "req-test"
     shutil.copytree(REQ_TEST, dst)
     clean_worktree(dst)
@@ -131,6 +134,66 @@ def test_history_tab_view_button_enables_on_row_selection(window) -> None:
     assert not history._view_button.isEnabled()
     history._table.selectRow(0)
     assert history._view_button.isEnabled()
+
+
+# --- HistoryTab reads off the GUI thread -----------------------------------
+
+
+@pytest.fixture
+def held_history(window, monkeypatch):
+    """The History tab's reads wait until the event is set."""
+    import threading
+
+    from mellon.gui.panels import history_tab
+
+    w, _ = window
+    release = threading.Event()
+    real = w.controller.object_history
+
+    def held(doc_id, obj_id, *args, **kwargs):
+        rows = real(doc_id, obj_id, *args, **kwargs)
+        assert release.wait(30)
+        return rows
+
+    monkeypatch.setattr(w.controller, "object_history", held)
+    monkeypatch.setattr(history_tab, "_GRACE_S", 0.01)
+    yield release
+    release.set()
+
+
+def test_slow_history_says_so_and_then_shows(window, held_history, qtbot) -> None:
+    w, _ = window
+    history = w.right_pane.history
+    _show_history_tab(w)
+    w.controller.select_object("VCU3-SyRS", "VCU3-SyRS-42")
+    assert history._stack.currentWidget() is history._loading
+    held_history.set()
+    qtbot.waitUntil(lambda: history._stack.currentWidget() is history._content, timeout=10000)
+    assert history._table.rowCount() == 5
+
+
+def test_selection_made_during_a_slow_read_is_the_one_shown(window, held_history, qtbot) -> None:
+    w, _ = window
+    history = w.right_pane.history
+    _show_history_tab(w)
+    w.controller.select_object("VCU3-SyRS", "VCU3-SyRS-1")
+    w.controller.select_object("VCU3-SyRS", "VCU3-SyRS-42")
+    held_history.set()
+    qtbot.waitUntil(lambda: history._stack.currentWidget() is history._content, timeout=10000)
+    assert history._table.rowCount() == 5  # VCU3-SyRS-1 has fewer
+
+
+def test_commit_made_during_a_slow_read_is_shown(window, held_history, qtbot) -> None:
+    w, _ = window
+    history = w.right_pane.history
+    _show_history_tab(w)
+    w.controller.select_object("VCU3-SyRS", "VCU3-SyRS-42")
+    w.controller.require_service().set_description("VCU3-SyRS", "VCU3-SyRS-42", "Changed.")
+    w.controller.commit_document("VCU3-SyRS", "Commit during a read")
+    held_history.set()
+    column = history.COLUMNS.index("Message")
+    qtbot.waitUntil(lambda: history._stack.currentWidget() is history._content, timeout=10000)
+    assert history._table.item(0, column).text() == "Commit during a read"
 
 
 # --- HistoryTab loads only while visible ----------------------------------

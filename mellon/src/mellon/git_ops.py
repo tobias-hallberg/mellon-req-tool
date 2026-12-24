@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Iterable
@@ -120,6 +121,82 @@ def _entry_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
         return tree[rel].id
     except KeyError:
         return None
+
+
+def subtree_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
+    """The id of the folder at `rel`, without reading it. None if there is no
+    such folder: no path below it can exist, so it counts as empty."""
+    try:
+        entry = tree[rel]
+    except KeyError:
+        return None
+    return entry.id if isinstance(entry, pygit2.Tree) else None
+
+
+# What differs between two folders, by their ids. An id names its contents, so
+# an answer holds for good, in any repository. Bounded by the names it holds.
+_CHANGED_NAMES_LIMIT = 500_000
+_changed_names: dict[tuple[pygit2.Oid | None, pygit2.Oid | None], frozenset[str]] = {}
+_changed_names_held = 0
+_changed_names_lock = threading.Lock()
+
+
+# Requirements: MELLON-TRACE-SRS-58, MELLON-TRACE-SRS-61
+def changed_names(
+    repo: pygit2.Repository, old: pygit2.Oid | None, new: pygit2.Oid | None
+) -> frozenset[str]:
+    """Names of the entries that differ between two folders, given by id.
+
+    Equal ids mean no folder is read. Compares contents only, like
+    `last_commit_for_paths`, so a mode change doesn't count, and without rename
+    detection, so a rename changes both names.
+    """
+    global _changed_names_held
+    if old == new:
+        return frozenset()
+    key = (old, new)
+    with _changed_names_lock:
+        names = _changed_names.get(key)
+    if names is not None:
+        return names
+    if old is None:
+        diff = repo[new].diff_to_tree(swap=True)
+    elif new is None:
+        diff = repo[old].diff_to_tree()
+    else:
+        diff = repo[old].diff_to_tree(repo[new])
+    # A diff recurses, so a change inside a folder named like an object shows
+    # up as a path below that name.
+    names = frozenset(
+        delta.new_file.path.split("/", 1)[0]
+        for delta in diff.deltas
+        if delta.old_file.id != delta.new_file.id
+    )
+    with _changed_names_lock:
+        if _changed_names_held > _CHANGED_NAMES_LIMIT:
+            _changed_names.clear()
+            _changed_names_held = 0
+        if key not in _changed_names:
+            _changed_names[key] = names
+            _changed_names_held += len(names) + 1
+    return names
+
+
+def _differs(
+    repo: pygit2.Repository, old: pygit2.Tree | None, new: pygit2.Tree, rel: str
+) -> bool:
+    """Whether the file at `rel` differs between two commits' trees (`old` is
+    None before the first commit).
+
+    A document's object and figure folders are large, and reading them at every
+    commit made one object's history take seconds. So for those, what changed
+    between two versions of the folder is worked out once for all its files.
+    """
+    folder, _, name = rel.rpartition("/")
+    if folder.rpartition("/")[2] not in ("objects", "figures"):
+        return (_entry_id(old, rel) if old is not None else None) != _entry_id(new, rel)
+    before = subtree_id(old, folder) if old is not None else None
+    return name in changed_names(repo, before, subtree_id(new, folder))
 
 
 def _short(oid: pygit2.Oid) -> str:
@@ -810,13 +887,11 @@ def log_for_path(
     if stop_oid is not None:
         walker.hide(stop_oid)
     for commit_obj in walker:
-        cur_blobs = tuple(_entry_id(commit_obj.tree, p) for p in paths)
-        parent_blobs = [
-            tuple(_entry_id(parent.tree, p) for p in paths)
-            for parent in commit_obj.parents
-        ] or [(None,) * len(paths)]
-
-        if cur_blobs not in parent_blobs:
+        before = [parent.tree for parent in commit_obj.parents] or [None]
+        if all(
+            any(_differs(repo, tree, commit_obj.tree, p) for p in paths)
+            for tree in before
+        ):
             results.append(
                 {
                     "commit_oid": str(commit_obj.id),

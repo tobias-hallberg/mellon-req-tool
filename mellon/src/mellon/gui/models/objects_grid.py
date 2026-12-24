@@ -432,6 +432,26 @@ class ObjectsGridModel(QAbstractTableModel):
             return self._rows[row].obj_id
         return None
 
+    def row_texts(self, row: int, columns: list[str]) -> list[str] | None:
+        """The text each of ``columns`` shows in ``row``, or None when the row
+        shows a table or a figure, which no text can stand in for.
+
+        What ``data`` answers for DisplayRole, in one call for the whole row:
+        fitting the rows' heights asks for every cell of the document.
+        """
+        doc = self._document()
+        obj = doc.objects.get(self._rows[row].obj_id) if doc else None
+        if obj is None or obj.table is not None or obj.figure_path is not None:
+            return None
+        shown = self._rows[row]
+        return [
+            "" if name == "state"
+            else shown.obj_id if name == "id"
+            else shown.heading_or_text if name == "heading_or_text"
+            else obj.attrs.get(name, "")
+            for name in columns
+        ]
+
     def row_for_obj_id(self, obj_id: str) -> int:
         return self._row_by_id.get(obj_id, -1)
 

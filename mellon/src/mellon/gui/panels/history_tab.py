@@ -8,6 +8,10 @@ the selected commit; "Compare with latest…" asks the window (through
 `compare_requested`) to compare the whole document there with the latest
 commit.
 
+History is read on a thread of its own: in a large repository the first
+object's takes seconds. Later ones are quick, as `git_ops` remembers what
+each commit changed.
+
 History is per-file: there's no fall-through to document-level commits when
 no object is selected — the panel just shows its empty-state label.
 """
@@ -32,12 +36,16 @@ from PySide6.QtWidgets import (
 )
 
 from ...service import ServiceError
+from ..background import Job
 from ..controller import RepoController
 from ..dialogs.object_at_commit import ObjectAtCommitDialog
 from .. import plain
 
 
 _HASH_ROLE = Qt.ItemDataRole.UserRole + 1
+# How long to wait for the history before showing LOADING_MESSAGE. Most
+# histories are read well within it, so the table doesn't flicker.
+_GRACE_S = 0.1
 
 
 # Requirements: MELLON-VER-SRS-220
@@ -46,6 +54,7 @@ class HistoryTab(QWidget):
     compare_requested = Signal(str)
 
     EMPTY_MESSAGE = "Select a requirement to view its history."
+    LOADING_MESSAGE = "Reading history…"
 
     COLUMNS = ("Hash", "Issue", "Date", "Author", "Message")
 
@@ -56,6 +65,10 @@ class HistoryTab(QWidget):
         self._current_doc_id: str | None = None
         self._current_obj_id: str | None = None
         self._load_on_show = False
+        # The read in progress. There is at most one: a selection made
+        # meanwhile is read when it ends.
+        self._job: Job | None = None
+        self._read_again = False
 
         self._empty = QLabel(self.EMPTY_MESSAGE)
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -108,10 +121,15 @@ class HistoryTab(QWidget):
         content_layout.addLayout(toolbar)
         content_layout.addWidget(self._table)
 
+        self._loading = QLabel(self.LOADING_MESSAGE)
+        self._loading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._loading.setStyleSheet("color: palette(mid); padding: 24px;")
+
         self._stack = QStackedWidget()
         self._stack.addWidget(self._empty)        # 0
         self._stack.addWidget(self._content)      # 1
         self._stack.addWidget(self._error_label)  # 2
+        self._stack.addWidget(self._loading)      # 3
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -126,6 +144,7 @@ class HistoryTab(QWidget):
     # --- controller signals -----------------------------------------------
 
     def _on_repo_loaded(self, *_args) -> None:
+        self._read_again = self._job is not None
         self._current_doc_id = None
         self._current_obj_id = None
         self._table.setRowCount(0)
@@ -156,6 +175,7 @@ class HistoryTab(QWidget):
         Walking history is slow on a large repo and selecting an object is
         frequent, so while the tab is hidden this waits until it is shown.
         """
+        self._read_again = self._job is not None
         if not self.isVisible():
             self._load_on_show = True
             return
@@ -167,10 +187,55 @@ class HistoryTab(QWidget):
             self._compare_button.setEnabled(False)
             return
 
-        commits = self._controller.object_history(
-            self._current_doc_id, self._current_obj_id
-        )
+        if self._job is None:
+            self._start_reading()
+        if self._job is not None:
+            self._stack.setCurrentWidget(self._loading)
+            self._view_button.setEnabled(False)
+            self._compare_button.setEnabled(False)
 
+    def _start_reading(self) -> None:
+        doc_id, obj_id = self._current_doc_id, self._current_obj_id
+        try:
+            folder = self._controller.folder(doc_id)
+        except (ServiceError, KeyError):
+            self._show([])
+            return
+        controller = self._controller
+        box: list[list[dict]] = []
+
+        def read(_report) -> list[dict]:
+            commits = controller.object_history(doc_id, obj_id, folder=folder)
+            box.append(commits)
+            return commits
+
+        job = Job(read)
+        job.signals.finished.connect(self._on_read)
+        job.signals.failed.connect(self._on_read_failed)
+        self._job = job
+        job.start()
+        if job.wait(_GRACE_S) and box:
+            job.cancel()  # its signal is on the way, and no longer needed
+            self._job = None
+            self._show(box[0])
+
+    def _on_read(self, job: Job, commits: list[dict]) -> None:
+        if job is not self._job:
+            return
+        self._job = None
+        if self._read_again:  # another object, or a new commit
+            self.refresh()
+        else:
+            self._show(commits)
+
+    def _on_read_failed(self, job: Job, error: Exception) -> None:
+        if job is not self._job:
+            return
+        self._job = None
+        self._show([])
+        raise error  # for the error log, as any unexpected error
+
+    def _show(self, commits: list[dict]) -> None:
         if not commits:
             self._table.setRowCount(0)
             self._error_label.setText(

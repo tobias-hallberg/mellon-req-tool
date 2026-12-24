@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 
 
 # Default labels for "system" attributes that DOORS conventions name
@@ -379,7 +380,7 @@ class Metadata:
     date: str = ""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)  # no slots: `_links_by_target` is kept on the instance
 class Document:
     """A whole document: manifest + objects + outgoing links."""
 
@@ -437,9 +438,20 @@ class Document:
 
     def incoming_links(self, target_id: str) -> list[tuple[str, Link]]:
         """Same-document incoming links to `target_id`, as (source_id, link) pairs."""
-        out: list[tuple[str, Link]] = []
+        return self.links_to(self.id, target_id)
+
+    def links_to(self, target_doc: str, target_id: str) -> list[tuple[str, Link]]:
+        """This document's links to one object, as (source_id, link) pairs."""
+        return list(self._links_by_target.get((target_doc, target_id), ()))
+
+    @cached_property
+    def _links_by_target(self) -> dict[tuple[str, str], list[tuple[str, Link]]]:
+        """Built on first use: asking for every object's incoming links, as a
+        filter does, would otherwise read every link once per object."""
+        out: dict[tuple[str, str], list[tuple[str, Link]]] = {}
         for source_id, link_list in self.links.items():
             for link in link_list:
-                if link.target_doc == self.id and link.target_id == target_id:
-                    out.append((source_id, link))
+                out.setdefault((link.target_doc, link.target_id), []).append(
+                    (source_id, link)
+                )
         return out

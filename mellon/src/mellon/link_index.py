@@ -27,7 +27,13 @@ from pathlib import Path
 
 import pygit2
 
-from .git_ops import _replace_file, _short, last_commit_for_paths
+from .git_ops import (
+    _replace_file,
+    _short,
+    changed_names,
+    last_commit_for_paths,
+    subtree_id,
+)
 
 _INDEX_FILE = "mellon-link-index.json"
 _FORMAT_VERSION = 1
@@ -167,14 +173,14 @@ def _walk(
                 answers[unit] = short if unit in present else None
             continue
 
-        objects_id = _subtree_id(commit.tree, objects_rel)
-        figures_id = _subtree_id(commit.tree, figures_rel)
+        objects_id = subtree_id(commit.tree, objects_rel)
+        figures_id = subtree_id(commit.tree, figures_rel)
         for parent in commit.parents:
             changed = _changed_units(
-                repo, _subtree_id(parent.tree, objects_rel), objects_id, ".xml"
+                repo, subtree_id(parent.tree, objects_rel), objects_id, ".xml"
             )
             changed |= _changed_units(
-                repo, _subtree_id(parent.tree, figures_rel), figures_id, ".svg"
+                repo, subtree_id(parent.tree, figures_rel), figures_id, ".svg"
             )
             stay = units & changed
             units -= stay
@@ -192,19 +198,9 @@ def _walk(
     return answers, visited
 
 
-def _subtree_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
-    """The id of the folder at `rel`, without reading it. None if there is no
-    such folder: no path below it can exist, so it counts as empty."""
-    try:
-        entry = tree[rel]
-    except KeyError:
-        return None
-    return entry.id if isinstance(entry, pygit2.Tree) else None
-
-
 def _names(repo: pygit2.Repository, tree: pygit2.Tree, rel: str, suffix: str) -> set[str]:
     """Stems of the `suffix` entries directly in the folder at `rel`."""
-    folder = _subtree_id(tree, rel)
+    folder = subtree_id(tree, rel)
     if folder is None:
         return set()
     return {
@@ -214,36 +210,18 @@ def _names(repo: pygit2.Repository, tree: pygit2.Tree, rel: str, suffix: str) ->
     }
 
 
-# Requirements: MELLON-TRACE-SRS-58, MELLON-TRACE-SRS-61
 def _changed_units(
     repo: pygit2.Repository,
     old: pygit2.Oid | None,
     new: pygit2.Oid | None,
     suffix: str,
 ) -> set[str]:
-    """Stems of the `suffix` entries that differ between two folders.
-
-    Equal ids mean no folder is read. Compares contents only, like
-    `last_commit_for_paths`, so a mode change doesn't count, and without rename
-    detection, so a rename changes both names.
-    """
-    if old == new:
-        return set()
-    if old is None:
-        diff = repo[new].diff_to_tree(swap=True)
-    elif new is None:
-        diff = repo[old].diff_to_tree()
-    else:
-        diff = repo[old].diff_to_tree(repo[new])
-    out: set[str] = set()
-    for delta in diff.deltas:
-        if delta.old_file.id != delta.new_file.id:
-            # A diff recurses, so a change inside a folder named like an
-            # object shows up as a path below that name.
-            name = delta.new_file.path.split("/", 1)[0]
-            if name.endswith(suffix):
-                out.add(name[: -len(suffix)])
-    return out
+    """Stems of the `suffix` entries that differ between two folders."""
+    return {
+        name[: -len(suffix)]
+        for name in changed_names(repo, old, new)
+        if name.endswith(suffix)
+    }
 
 
 def _load(gitdir: str) -> None:

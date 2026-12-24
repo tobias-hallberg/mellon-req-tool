@@ -175,7 +175,10 @@ def test_opening_again_raises_the_same_dialog(qtbot, window) -> None:
     assert window.open_compare() is first
 
 
-def test_history_tab_compares_a_commit_with_the_latest(qtbot, window, repo) -> None:
+def test_history_tab_compares_a_commit_with_the_latest(qtbot, window, repo, monkeypatch) -> None:
+    from mellon.gui.panels import history_tab
+
+    monkeypatch.setattr(history_tab, "_GRACE_S", 30)
     history = window.right_pane.history
     window.right_pane._tabs.setCurrentWidget(history)
     window.show()

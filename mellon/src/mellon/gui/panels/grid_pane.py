@@ -14,6 +14,7 @@ from PySide6.QtCore import (
     QEvent,
     QModelIndex,
     QPoint,
+    QRect,
     QSortFilterProxyModel,
     Qt,
     QTimer,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QStackedWidget,
+    QStyleOptionViewItem,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -156,6 +158,10 @@ class _ObjectsProxy(QSortFilterProxyModel):
         return False
 
 
+# Enough for every text cell of a large document, at a few column widths.
+_CELL_HEIGHT_CACHE_LIMIT = 100_000
+
+
 class _OutlineTableView(QTableView):
     """QTableView that treats Tab / Shift+Tab as indent / outdent requests.
 
@@ -178,6 +184,69 @@ class _OutlineTableView(QTableView):
         # which the close that follows the commit leaves open.
         self.commit_refused = False
         self._kept_editor: QWidget | None = None
+        # Cell heights by column name, column width and text; and, while all
+        # rows are being fitted, the columns shown.
+        self._cell_heights: dict[tuple[str, int, str], int] = {}
+        self._cell_font_key = ""
+        self._fit_columns: list[tuple[int, str, int]] | None = None
+
+    def resizeRowsToContents(self) -> None:
+        self._fit_columns = self._shown_columns()
+        try:
+            super().resizeRowsToContents()
+        finally:
+            self._fit_columns = None
+
+    def _shown_columns(self) -> list[tuple[int, str, int]]:
+        """(index, name, width) of each column that is shown."""
+        source = self.model().sourceModel()
+        return [
+            (i, name, self.columnWidth(i))
+            for i, name in enumerate(source.columns)
+            if not self.isColumnHidden(i)
+        ]
+
+    # Requirements: MELLON-GUI-SRS-67, MELLON-GUI-SRS-172
+    def sizeHintForRow(self, row: int) -> int:  # type: ignore[override]
+        """The height the row needs, as Qt works it out, but remembered by text.
+
+        Qt asks the model for every role of every cell and lays out each text
+        again, which took seconds for a large document on each reload. A text
+        already measured in a column of the same width isn't measured again.
+        """
+        proxy = self.model()
+        if not isinstance(proxy, _ObjectsProxy):
+            return super().sizeHintForRow(row)
+        source = proxy.mapToSource(proxy.index(row, 0)).row()
+        editing = (
+            self.state() == QTableView.State.EditingState
+            and self.currentIndex().row() == row
+        )
+        if source < 0 or editing:
+            return super().sizeHintForRow(row)
+        columns = self._fit_columns or self._shown_columns()
+        texts = proxy.sourceModel().row_texts(source, [name for _, name, _ in columns])
+        if texts is None:
+            return super().sizeHintForRow(row)
+        font_key = self.font().key()
+        if font_key != self._cell_font_key:
+            self._cell_heights.clear()
+            self._cell_font_key = font_key
+        height = 0
+        for (col, name, width), text in zip(columns, texts, strict=True):
+            key = (name, width, text)
+            known = self._cell_heights.get(key)
+            if known is None:
+                option = QStyleOptionViewItem()
+                self.initViewItemOption(option)
+                option.rect = QRect(0, 0, width, self.rowHeight(row))
+                index = proxy.index(row, col)
+                known = self.itemDelegateForIndex(index).sizeHint(option, index).height()
+                if len(self._cell_heights) >= _CELL_HEIGHT_CACHE_LIMIT:
+                    self._cell_heights.clear()
+                self._cell_heights[key] = known
+            height = max(height, known)
+        return height
 
     def edit(self, index, trigger=None, event=None):  # type: ignore[override]
         if trigger is None:  # the public edit(index) slot
@@ -1230,6 +1299,7 @@ class GridPane(QWidget):
         gets an `AttrDelegate`, which looks up the manifest schema at editor
         creation time, so it works for any kind without further branching.
         """
+        self._delegate_columns = self._model.columns
         for col_index in range(self._model.columnCount()):
             attr_name = self._model.column_name(col_index)
             if attr_name == "state":
@@ -1259,7 +1329,8 @@ class GridPane(QWidget):
         different document, so anything that's keyed off column position
         (delegates, hidden state, visual order) has to be redone.
         """
-        self._install_delegates()
+        if self._delegate_columns != self._model.columns:
+            self._install_delegates()
         doc_id = self._controller.current_doc_id()
         if doc_id:
             self._apply_hidden_columns(self._load_hidden_columns(doc_id))

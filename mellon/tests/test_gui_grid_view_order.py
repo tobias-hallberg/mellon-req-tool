@@ -414,3 +414,49 @@ def test_gui_srs_66_attribute_columns_headed_by_label(gui_gui, repo):
     h = gui_gui.headers(ed)
     assert "Priority level" in h and "status" in h and "Type" in h, h
     assert "Priority" not in h and "Status" not in h
+
+
+# --- row heights ------------------------------------------------------------
+
+
+def _heights_are_qts(table) -> bool:
+    from PySide6.QtWidgets import QTableView
+
+    rows = range(table.model().rowCount())
+    assert len(rows) > 0
+    return [table.rowHeight(r) for r in rows] == [
+        max(QTableView.sizeHintForRow(table, r), table.verticalHeader().minimumSectionSize())
+        for r in rows
+    ]
+
+
+def test_row_heights_equal_qts_own_at_any_column_width(window):
+    """The table keeps the heights it has measured; they are the ones Qt's own
+    measuring of every cell gives, also after a column and the text change."""
+    w, _ = window
+    table = w.grid_pane.table
+    for width in (420, 160, 90):
+        for column in range(2, table.model().columnCount()):
+            table.setColumnWidth(column, width)
+        table.resizeRowsToContents()
+        assert _heights_are_qts(table)
+    model = w.grid_pane._model
+    row, column = 2, model.column_index("heading_or_text")
+    w._set_read_only(False)
+    before = table.rowHeight(row)
+    assert model.setData(model.index(row, column), "A much longer text. " * 40)
+    assert table.rowHeight(row) > before
+    assert _heights_are_qts(table)
+
+
+def test_hidden_column_adds_no_row_height(window):
+    w, _ = window
+    table = w.grid_pane.table
+    model = w.grid_pane._model
+    names = w.grid_pane.all_user_attribute_names()
+    w.grid_pane.apply_visible_attrs(set(names))
+    for name in names:
+        table.setColumnWidth(model.column_index(name), 40)
+    w.grid_pane.apply_visible_attrs(set())
+    table.resizeRowsToContents()
+    assert _heights_are_qts(table)

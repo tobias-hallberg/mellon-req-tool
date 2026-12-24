@@ -441,6 +441,32 @@ def test_log_for_path_several_paths_as_one_unit(tmp_git: Path) -> None:
     ]
 
 
+def test_log_for_path_later_lookups_read_no_folder(tmp_git: Path) -> None:
+    """What each commit changed in a folder is kept, for every object in it."""
+    for text in ("one", "two", "three"):
+        _write(tmp_git, "DOC/objects/A.xml", text)
+        _write(tmp_git, "DOC/objects/B.xml", "same")
+        commit(tmp_git, text)
+    repo = pygit2.Repository(str(tmp_git))
+    assert len(log_for_path(repo, "DOC/objects/A.xml")) == 3
+
+    diffs: list[object] = []
+
+    class Counting:
+        def __init__(self, repo):
+            self._repo = repo
+
+        def __getattr__(self, name):
+            return getattr(self._repo, name)
+
+        def __getitem__(self, oid):
+            diffs.append(oid)
+            return self._repo[oid]
+
+    assert [e["message"] for e in log_for_path(Counting(repo), "DOC/objects/B.xml")] == ["one"]
+    assert diffs == []
+
+
 # --- last_commit_for_paths ----------------------------------------------
 
 
