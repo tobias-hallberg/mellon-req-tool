@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-GUI-SRS" next-object-number="247">
+<document id="MELLON-GUI-SRS" next-object-number="248">
   <metadata>
     <title>Mellon Software Requirements: GUI and Installation</title>
     <author>Tobias Hallberg</author>
@@ -100,6 +100,7 @@
         <ref id="MELLON-GUI-SRS-48"/>
         <ref id="MELLON-GUI-SRS-49"/>
         <ref id="MELLON-GUI-SRS-50"/>
+        <ref id="MELLON-GUI-SRS-247"/>
       </ref>
       <ref id="MELLON-GUI-SRS-51">
         <ref id="MELLON-GUI-SRS-52"/>

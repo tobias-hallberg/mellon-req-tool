@@ -898,7 +898,8 @@ def test_field_edit_updates_outline_label(srs):
     w, _ = srs
     outline = w.outline_pane._outline_model
     _set(w, "VCU3-SRS-15", "heading_or_text", "First line\nsecond line")
-    assert outline._items["VCU3-SRS-15"].text() == "VCU3-SRS-15: First line"
+    assert outline._items["VCU3-SRS-15"].text() == "15: First line"
+    assert outline._items["VCU3-SRS-15"].toolTip() == "VCU3-SRS-15: First line"
 
 
 def test_type_change_renumbers_chapters_like_a_rebuild(srs):

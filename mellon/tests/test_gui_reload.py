@@ -931,7 +931,7 @@ def test_gui_srs_99_controls(gui_gui, repo, case):
 
 
 def _outline_text(gui_gui, ed, oid) -> str:
-    hits = [text for text, _, _ in gui_gui.outline_items(ed) if text.startswith(f"{oid}:")]
+    hits = [text for text, _, _ in gui_gui.outline_items(ed) if text.startswith(f"{oid.rsplit('-', 1)[1]}:")]
     assert len(hits) == 1, f"{oid} isn't one outline-pane item"
     return hits[0]
 

@@ -532,7 +532,7 @@ def _drag_grid_row(gui_gui, ed):
 def _drag_outline_row(gui_gui, ed):
     view = ed.outline_pane.outline_view
     view.expandAll()
-    items = {text.split(":")[0]: idx for text, _, idx in gui_gui.outline_items(ed)}
+    items = {str(idx.data(Qt.ItemDataRole.ToolTipRole)).split(":")[0]: idx for _, _, idx in gui_gui.outline_items(ed)}
     mime = view.model().mimeData([items["VCU3-SRS-2"]])
     _drop(view, mime, view.visualRect(items["VCU3-SRS-15"]).center())
 

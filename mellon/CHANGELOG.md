@@ -58,6 +58,8 @@ The GUI is easier to read, and faster in large documents.
 - **The Inspector shows long text attributes on several lines,** up to 8, and
   then scrolls. Enter starts a new line; Ctrl+Enter, or leaving the field,
   saves. The headings above the object are named by their text, not their id.
+- **The outline pane** shows object numbers instead of whole ids, so more of
+  each text fits; the tooltip has the full id.
 - **The History tab** puts the commit message first and shows it whole, and
   leaves out the Issue column when no commit has one.
 - **The trace view** shows the first line of each object's description.

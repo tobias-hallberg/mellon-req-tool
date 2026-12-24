@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-247">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Quality</attr>
+  <attr name="rationale">analysis: with IDs as long as Mellon's own, the pane had room for the ID and two words of the text. Every ID in the pane starts with the same document ID, which the window's title shows. Built on 2026-12-24.</attr>
+  <description>The outline pane should show each object other than a heading by its object number, followed by the first line of the object's description.</description>
+</object>

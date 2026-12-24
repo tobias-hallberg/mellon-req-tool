@@ -3,7 +3,9 @@
 Mirrors `Document.outline` one-to-one. Each item stores its object id in
 `UserRole + 1`. Heading rows (objects with `type == "Heading"`) are labeled with
 a dotted chapter number derived from the outline tree (e.g. "1", "1.2"); other
-rows are labeled `<ref_id>: <first-line-of-description>`.
+rows are labeled `<object number>: <first-line-of-description>`. The document
+ID that every object ID starts with is in the window's title; repeated on each
+row, it would push the text out of a narrow pane. The tooltip has the full ID.
 """
 
 from __future__ import annotations
@@ -92,6 +94,7 @@ class OutlineModel(QStandardItemModel):
         if chapter_no is not None:
             title = obj.description.strip() if obj and obj.description else ""
             label = f"{chapter_no}  {title}" if title else chapter_no
+            tip = f"{ref_id}: {title}" if title else ref_id
             # QStandardItem.font() on a fresh item returns a default QFont
             # with pointSize=-1, which trips Qt's setPointSize warning when
             # the view repaints. Inherit from the application font instead.
@@ -102,13 +105,15 @@ class OutlineModel(QStandardItemModel):
             first_line = ""
             if obj and obj.description:
                 first_line = obj.description.splitlines()[0]
-            label = f"{ref_id}" + (f": {first_line}" if first_line else "")
+            number = ref_id.removeprefix(f"{doc.id}-")
+            label = f"{number}: {first_line}" if first_line else ref_id
+            tip = f"{ref_id}: {first_line}" if first_line else ref_id
             item.setData(None, Qt.ItemDataRole.FontRole)
         if item.text() != label:
             item.setText(label)
-            item.setToolTip(plain.text(label))  # the pane is often too narrow
+            item.setToolTip(plain.text(tip))
 
-    # Requirements: MELLON-GUI-SRS-47
+    # Requirements: MELLON-GUI-SRS-47, MELLON-GUI-SRS-247
     def _item_for(self, node: OutlineNode, doc: Document) -> QStandardItem:
         item = QStandardItem()
         self._set_label(item, node.ref_id, doc)

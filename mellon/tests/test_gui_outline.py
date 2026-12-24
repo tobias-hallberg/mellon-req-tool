@@ -415,11 +415,11 @@ from tests.gui_support import SRS, _description, _outline  # noqa: E402
 
 
 def _outline_oid(gui, ed, repo, doc, idx) -> str:
-    """The object an outline-pane item shows: `<id>: text`, or a heading's number and title."""
+    """The object an outline-pane item shows: `<object number>: text`, or a heading's number and title."""
     text = str(idx.model().data(idx))
-    m = re.match(rf"^({re.escape(doc)}-\d+):", text)
+    m = re.match(r"^(\d+):", text)
     if m:
-        return m.group(1)
+        return f"{doc}-{m.group(1)}"
     title = re.sub(r"^[\d.]+\s+", "", text).strip()
     hits = [oid for oid, _ in _outline(repo, doc) if _description(repo, doc, oid).splitlines()[0].strip() == title]
     assert len(hits) == 1, f"outline item {text!r} matches {hits}"

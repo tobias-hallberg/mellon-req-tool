@@ -508,7 +508,7 @@ class Gui:
     def outline_index(self, ed, repo, doc, oid):
         first_line = _description(repo, doc, oid).splitlines()[0]
         for text, _, idx in self.outline_items(ed):
-            if text.startswith(f"{oid}:") or text.rstrip().endswith(first_line):
+            if text.startswith(f"{oid.rsplit('-', 1)[1]}:") or text.rstrip().endswith(first_line):
                 return idx
         raise AssertionError(f"{oid} not in the outline pane")
 
