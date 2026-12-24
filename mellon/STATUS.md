@@ -106,8 +106,8 @@ resolve relative paths against the repo root:
 
 - `set_figure` reads the SVG at `source_path`.
 - `export_document` writes the PDF to `out_path`, which must end in `.pdf`
-  and must not be inside `.git`. Its `rev` defaults to the doc's current
-  issue tag, and `""` suppresses it. Figures are rendered with draw.io
+  and must not be inside `.git`. `rev` is a label shown beside the
+  issue, and may not name a commit. draw.io figures are rendered with draw.io
   desktop; the result lists `unrendered_figures` (plus `drawio_found: false`
   when draw.io isn't installed). The PDF isn't committed.
 
@@ -263,11 +263,14 @@ panes, and pane sizes are saved per document:
   or "No requirements match the current filter." [Clear filters].
 - **Right:** `RightPane` tabs:
   - **Inspector:** attributes, description, and outgoing and incoming links.
+    A text attribute has a field of up to 8 lines (`TextField`): Enter
+    starts a new line, Ctrl+Enter or focus-out saves.
     A suspect outgoing link has an Ack button in a writable window.
     Right-click an outgoing link for Jump, and for Remove when the window is
     writable.
   - **History:** the git log of the selected object's file, with "View at
-    this commit…". It loads only while the tab is visible.
+    this commit…". It loads only while the tab is visible, on another thread
+    (`Job`), with "Reading history…" when that takes more than 0.1 s.
 
 **Editing**
 
@@ -288,7 +291,10 @@ panes, and pane sizes are saved per document:
   doesn't fit is refused with a status-bar message.
 - Before any action (New, Delete, Link, Commit, …), text that was typed but
   not committed is saved first (`flush_pending_edits`).
-- Description rows grow to fit (no ellipsis).
+- Description rows grow to fit (no ellipsis). `_OutlineTableView` measures
+  rows itself and remembers each text's height, with the same result as Qt's.
+- Columns the user never sized get a width that suits the document
+  (`_apply_default_widths`): the id column fits the longest id.
 
 **Shortcuts and actions**
 
@@ -533,23 +539,38 @@ A table is structured content on one object: `<table>` inside
 
 - **Library:** `mellon.export.pdf(doc, *, folder=None, attrs=..., rev=None,
   unrendered=None) -> bytes`.
-  Jinja2 renders LaTeX with `((* *))` / `((( )))` delimiters, using the
-  bundled `templates/syrs/main.tex.j2` + `syrs.cls`, and tectonic compiles it.
+  `build_content` turns the document into plain data, and `typeset` hands
+  that as JSON to the bundled Typst template
+  (`templates/document/document.typ`). Typst runs in the process, from the
+  `typst` package, so there is no program to find, no cache and no network.
+  The document's text reaches the template as strings, never as markup.
+- **Speed:** 1,000 objects take about 1.4 s and 5,000 about 6 s for the
+  first export of a session, and a tenth of that when repeated
+  ([SCALING.md](SCALING.md)). Typst releases the GIL, so the GUI and other
+  threads keep running.
+- **Layout:** a cover page; contents of three heading levels; then the
+  objects. The font is IBM Plex Sans, in the package
+  (`templates/document/fonts/`), so a PDF looks the same on every computer.
+  Characters it lacks come from the computer's fonts. An object id in the
+  text links to the object when the PDF shows it. PDFs are tagged for
+  screen readers.
 - **Outline-aware:**
-  - heading objects become the class's `\syrssection` … `\syrsparagraph` by
-    depth (section to paragraph level; `\subparagraph` below depth 4)
-  - other objects render as a `requirement` block with an `\attrs{…}` row
-    (default attributes `type`, `status`, `priority`, `verification-method`)
-  - tables become `longtable`
-  - figures (given the doc `folder`) are rendered by draw.io desktop in one
-    batch run (`drawio.export_pdfs`; plain SVGs are wrapped as a picture in a
-    one-cell diagram) to cropped vector PDFs, placed next to the .tex and
-    printed by `\syrsfigure` — scaled down to fit, numbered, captioned with the
-    description on ordinary objects (replacing the `\shall` row) and with
+  - heading objects become numbered sections at every depth (1, 1.1, 1.1.1)
+  - other objects show their id, their text with its line breaks, and a line
+    of attributes by label (default `type`, `status`, `priority`,
+    `verification-method`); a long value gets a paragraph of its own.
+    Sub-objects of an object are indented under it
+  - tables are numbered, with merged cells and repeated header rows
+  - figures (given the doc `folder`): a plain SVG goes to Typst as it is, once
+    a trial shows that Typst draws it (`_draws_itself`; it refuses one that
+    refers to other files or addresses). draw.io desktop renders the others
+    in one batch run (`drawio.export_pdfs`) to cropped vector PDFs. All are scaled down to fit, numbered, captioned with the
+    description on ordinary objects (in place of the text) and with
     "Figure N" alone on headings and tables. A figure that didn't render
     (draw.io wrote no whole PDF for it: none, empty or cut off), or every
     figure when draw.io is missing, prints a placeholder line and is
-    reported through the `unrendered` out-list. draw.io isn't started for a
+    reported through the `unrendered` out-list. A figure with several pages
+    prints its first one and is reported through `cut`. draw.io isn't started for a
     document without figures.
 - **Traceability section:** with `parents` (doc id → `Document`, from
   `DocumentService.parent_documents`), a document that declares parents ends
@@ -557,28 +578,31 @@ A table is structured content on one object: `<table>` inside
   "Links to …", a link table (object id | parent ids) with one row per
   non-heading object; then "Uncovered objects in …" per parent: the ids no
   object links to (`coverage_report`'s direct, headings-excluded rule), or a
-  note when that parent didn't load. The section turns off XeTeX glyph
-  metrics (`\tracetablesetup`): in tectonic's later passes some 9 pt words in
-  table cells came out 14 pt tall and spread their lines apart.
-- **Suspect-link check before export:** the PDF shows no link states. The
-  GUI's Export scans the document's outgoing links first and, if any are
-  suspect or broken, warns with **Export anyway** / **Cancel** (default)
-  before the save dialog. MCP `export_document` exports anyway and returns
-  them in `suspect_links`. Without git there is nothing to check.
-- **Cover, running header and PDF title/author** come from `doc.id`,
-  `metadata.title` / `author` / `date` and `rev`. Empty fields are left off
+  note when that parent didn't load.
+- **The document's state** (`export.ExportStatus`, worked out by
+  `DocumentService.export_status`): the cover shows the issue, its date and
+  the latest commit. A box on it says what a reader must know: changed since
+  the issue, uncommitted changes in the document or a parent, links to
+  review, validation errors, missing figures, and what Mellon couldn't check.
+  Page headers repeat the first two, and the Traceability section marks each
+  link that isn't OK. Only files the on-disk format defines count as
+  uncommitted (`git_ops.uncommitted_documents`).
+- **Check before export:** the GUI warns about links to review, uncommitted
+  changes and validation errors, with **Export anyway** / **Cancel**
+  (default), before the save dialog. MCP `export_document` exports anyway and
+  returns `cover_notes` and `suspect_links`. Both refuse while a merge or
+  another git operation is in progress.
+- **Cover, running header and PDF title/author** also come from `doc.id`,
+  `metadata.title` / `author` / `date` and MCP's revision label `rev`, which
+  may not name a commit. Empty fields are left off
   the cover and the running header, and there are no hard-coded placeholders
   (an empty title isn't replaced by the document ID). Only the PDF Title
   property falls back to the document ID.
 - **Surfaces:** MCP `export_document` and the GUI's Export (`Ctrl+E`, in a
   background thread).
-- **tectonic lookup:** `MELLON_TECTONIC`, then `<exe-dir>/tools` (frozen
-  build), then the absolute `PATH` entries (`programs.which`). Nothing inside
-  the repository or directly in the start folder, other than
-  `MELLON_TECTONIC`'s program; draw.io is found the same way.
-  - `<tectonic-dir>/tectonic-cache` is used as `TECTONIC_CACHE_DIR` when that
-    variable is unset.
-  - tectonic runs with no console window, a 300 s timeout and UTF-8 decoding.
+- **draw.io lookup:** `MELLON_DRAWIO`, the standard install folders, then the
+  absolute `PATH` entries (`programs.which`). Nothing inside the repository
+  or directly in the start folder, other than `MELLON_DRAWIO`'s program.
 
 ### Issue tags
 
@@ -664,11 +688,9 @@ git, Inno Setup 6.3+ and internet access. The script:
    6.22.3.
 2. Runs PyInstaller with `mellon.spec`, an onedir build. `mellon.exe` is
    windowed and `mellon-mcp.exe` is a console exe.
-3. Downloads tectonic 0.17.0, with a SHA-256 check, into `tools\`.
-4. Pre-warms `tools\tectonic-cache` by exporting the `req-test` documents,
-   with their Traceability sections.
-5. Copies `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `TEAM.md`.
-6. Runs `iscc` on `mellon.iss`.
+3. Exports a `req-test` document with the frozen MCP server, as a check.
+4. Copies `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `TEAM.md`.
+5. Runs `iscc` on `mellon.iss`.
 
 The **Installer** workflow (`.github/workflows/installer.yml`) runs the script
 on a Windows runner, on demand or for a `v<version>` tag. It installs the
@@ -709,10 +731,9 @@ Mellon's own specification (see [Mellon's own specification](#mellons-own-specif
 They cover the library, git_ops, MCP read/write/git, and the GUI (smoke,
 edits, outline, links, suspect, polish, theme, filter, reload, commit,
 export, tables, figures, app). They also cover the filter engine, coverage,
-search, diff, schema kinds, the rules engine, issue tags, LaTeX export and
+search, diff, schema kinds, the rules engine, issue tags, PDF export and
 the draw.io integration (`test_drawio.py`, which fakes the draw.io process).
 
-- PDF compilation tests are skipped when `tectonic` is missing.
 - GUI tests run headless with `QT_QPA_PLATFORM=offscreen`.
 - `MELLON_REQUIRE_FIXTURE=1` makes a missing fixture an error instead of a
   skip. CI sets it.
@@ -834,7 +855,8 @@ src/mellon/
   editor.py      all mutations; atomic LF writes, write journal (all-or-nothing
                  operations, undo data), text sanitiser, _child_path guard
   git_ops.py     pygit2 wrappers: discover_repo, check_repo_root, last_commit_for_path(s),
-                 commit, discard_paths, show_blob_at, blob_id_at, log_for_path,
+                 commit, discard_paths, show_blob_at, blob_id_at, log_for_path
+                 (what each commit changed is kept in .git/mellon-changes.json),
                  head_summary, dirty_paths_under, current_issue, create_issue_tag
   check.py       mellon-check: pass/fail gate over load errors, validation, link states
   suspects.py    scan_document, scan_repo, ack_all
@@ -851,12 +873,12 @@ src/mellon/
                  default_versions, word_diff
   merge.py       resolve a conflicted git merge of documents: pending, plan, resolve
                  (id clashes renumbered, link sets, outline merge, mine/theirs picks)
-  export.py      LaTeX/PDF export: render_latex, build_pdf, pdf, unrendered_figures (tectonic)
+  export.py      PDF export: build_content, typeset, pdf, unrendered_figures (Typst)
   drawio.py      draw.io desktop: find_drawio, is_drawio_svg, BLANK_DRAWIO_SVG, open_in_drawio,
                  qt_svg (QtSvg-friendly rewrite), export_pdfs (batch CLI render)
-  programs.py    which, allowed: find the PDF program and draw.io in absolute PATH entries,
+  programs.py    which, allowed: find draw.io in absolute PATH entries,
                  never inside the repository or directly in the start folder
-  templates/syrs/  main.tex.j2 (incl. the Traceability section) + syrs.cls
+  templates/document/  document.typ (the PDF's layout) + fonts/ (IBM Plex Sans)
   mcp/
     server.py    FastMCP stdio server; 47 tools: read (14) / write (27) / git+review (6)
     serialize.py dataclass → JSON-serializable dict helpers
@@ -892,10 +914,9 @@ src/mellon/
                                    FigureViewDialog, MergeDialog, CompareDialog, AboutDialog
 
 packaging/       build.ps1, mellon.spec, mellon.iss, launch_gui.py, launch_mcp.py,
-                 THIRD-PARTY-NOTICES.txt
+                 smoke_export.py, THIRD-PARTY-NOTICES.txt
 benchmarks/      scale benchmarks: gen_repo, bench_core, bench_gui, bench_export, run_all
 tests/           one file per module; conftest.py holds the fixture + a test git identity
-tools/           (gitignored) a place to keep a tectonic binary; point MELLON_TECTONIC at it
 CHANGELOG.md     per-release changes
 TEAM.md          team routine (also shipped in the installer)
 INSTALL.md       installer + MCP client config + dev env setup

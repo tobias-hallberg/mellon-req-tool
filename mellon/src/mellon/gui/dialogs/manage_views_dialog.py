@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -60,6 +61,10 @@ class ManageViewsDialog(QDialog):
         buttons.accepted.connect(self.accept)
 
         layout = QVBoxLayout(self)
+        self._none = QLabel("This document has no saved views. Make one from the Views menu.")
+        self._none.setStyleSheet("color: palette(mid);")
+        self._none.setWordWrap(True)
+        layout.addWidget(self._none)
         layout.addLayout(body)
         layout.addWidget(buttons)
 
@@ -93,6 +98,7 @@ class ManageViewsDialog(QDialog):
         return {v.name for v in doc.views if v.slug != slug}
 
     def _update_buttons(self) -> None:
+        self._none.setVisible(self._list.count() == 0)
         has_selection = self._selected_slug() is not None
         self._rename_btn.setEnabled(has_selection)
         self._delete_btn.setEnabled(has_selection)

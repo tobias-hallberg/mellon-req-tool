@@ -132,6 +132,31 @@ def test_commit_dialog_shows_suspect_warning(qtbot):
     assert "suspect" in text
 
 
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_commit_dialog_warnings_stand_out_from_the_dialog(qtbot, theme):
+    """At least 3:1, as MELLON-GUI-SRS-131 asks of link-state marks."""
+    import re as _re
+
+    from PySide6.QtGui import QColor
+
+    from mellon.gui.theme import TOKENS, ThemeManager, warning_style
+
+    def luminance(name):
+        c = QColor(name)
+        rgb = (c.redF(), c.greenF(), c.blueF())
+        r, g, b = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    before = ThemeManager.instance().current_choice()
+    ThemeManager.instance().apply(theme, persist=False)
+    try:
+        colour = _re.search(r"color: (#\w+)", warning_style())[1]
+    finally:
+        ThemeManager.instance().apply(before, persist=False)
+    hi, lo = sorted((luminance(colour), luminance(TOKENS[theme]["bg_1"])), reverse=True)
+    assert (hi + 0.05) / (lo + 0.05) >= 3
+
+
 def test_commit_dialog_shows_parent_warning(qtbot):
     from mellon.gui.dialogs.commit_dialog import CommitDialog
     from mellon.service import DocCommitPreview

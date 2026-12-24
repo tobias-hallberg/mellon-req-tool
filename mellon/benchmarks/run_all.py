@@ -5,7 +5,7 @@ Usage (from mellon/): uv run --no-sync python benchmarks/run_all.py OUT_DIR [--e
 Each size gets a fresh repo in OUT_DIR. Results land in OUT_DIR/<N>.<bench>.txt.
 bench_core runs first and starts with no link index on disk, so it measures the
 first-ever scan; bench_gui then opens a window with that index in place.
---export also times PDF export; it needs tectonic (see export.py for the lookup).
+--export also times PDF export.
 """
 
 import shutil

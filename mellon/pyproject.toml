@@ -10,13 +10,15 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "jinja2>=3.1,<4",
     "lxml>=6.1.0,<7",
     # mcp 2.x removed `mcp.server.fastmcp`; stay on 1.x until the server is ported.
     "mcp>=1.27,<2",
     "pygit2>=1.19.2,<2",
     # Only QtCore/QtGui/QtWidgets/QtSvg are used — Essentials avoids ~450 MB of add-ons.
     "pyside6-essentials>=6.11,<7",
+    # Typesets the exported PDF, in process. Its layout engine changes between
+    # minor versions, so a new one needs a look at the exported pages.
+    "typst>=0.15.2,<0.16",
 ]
 
 [project.urls]

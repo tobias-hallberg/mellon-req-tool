@@ -35,6 +35,7 @@ class NewViewDialog(QDialog):
         pre_checked: set[str],
         existing_names: set[str],
         parent: QWidget | None = None,
+        labels: dict[str, str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("New view")
@@ -46,7 +47,8 @@ class NewViewDialog(QDialog):
 
         self._list = QListWidget()
         for attr in attributes:
-            item = QListWidgetItem(attr)
+            item = QListWidgetItem((labels or {}).get(attr, attr))
+            item.setData(Qt.ItemDataRole.UserRole, attr)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
                 Qt.CheckState.Checked if attr in pre_checked
@@ -100,5 +102,5 @@ class NewViewDialog(QDialog):
         for row in range(self._list.count()):
             item = self._list.item(row)
             if item.checkState() == Qt.CheckState.Checked:
-                out.append(item.text())
+                out.append(item.data(Qt.ItemDataRole.UserRole))
         return out

@@ -535,14 +535,12 @@ from xml.sax.saxutils import escape as _xml_escape  # noqa: E402
 
 from mellon.drawio import find_drawio, is_drawio_svg  # noqa: E402
 from tests.pdf_support import (  # noqa: E402
-    PDF_PROGRAM,
     Pdf,
     _body,
     drawing,
     git_commit_all,
     horizontal_rules,
     mcp_export,
-    needs_pdf,
     obj,
     plain_svg,
     squash,
@@ -584,7 +582,7 @@ def drawio_svg(*pages: tuple[str, str], width: int = 160, height: int = 60) -> b
 
 
 # ==========================================================================
-# Figures (draw.io desktop and the PDF program)
+# Figures (draw.io desktop)
 # ==========================================================================
 
 FIGURE_CAPTIONS = {
@@ -598,8 +596,6 @@ FIGURE_CAPTIONS = {
 
 @pytest.fixture(scope="module")
 def figures_export(tmp_path_factory):
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     if DRAWIO is None:
         pytest.skip("draw.io desktop wasn't found: install it or set MELLON_DRAWIO")
     root = tmp_path_factory.mktemp("figures") / "repo"
@@ -620,7 +616,6 @@ def figures_export(tmp_path_factory):
     return res, Pdf(out)
 
 
-@needs_pdf
 @needs_drawio
 def test_pdf_srs_149_figures_drawn_when_figure_program_found(figures_export):
     """MELLON-PDF-SRS-149: with the figure program found and able to draw them,
@@ -645,7 +640,6 @@ def _captions(pdf: Pdf) -> list[tuple[int, str]]:
     return out
 
 
-@needs_pdf
 @needs_drawio
 def test_pdf_srs_150_drawn_figures_numbered_from_1_in_order(figures_export):
     """MELLON-PDF-SRS-150: drawn figures are numbered from 1 in the order they
@@ -655,7 +649,6 @@ def test_pdf_srs_150_drawn_figures_numbered_from_1_in_order(figures_export):
     assert numbers == list(range(1, len(FIGURE_CAPTIONS) + 1)), list(zip(numbers, FIGURE_CAPTIONS))
 
 
-@needs_pdf
 @needs_drawio
 def test_pdf_srs_152_figure_captioned_with_the_description_shown_once(figures_export):
     """MELLON-PDF-SRS-152: on a requirement, the figure is shown in place of the
@@ -682,7 +675,6 @@ def _text_area(pdf: Pdf, index: int) -> tuple[float, float, float, float]:
     return left, bottom, right, top
 
 
-@needs_pdf
 @needs_drawio
 @pytest.mark.parametrize("oid, ratio", [("DOC-4", 3.0), ("DOC-5", 1 / 3)], ids=["wide", "tall"])
 def test_pdf_srs_154_large_figure_scaled_to_fit_keeping_proportions(figures_export, oid, ratio):
@@ -705,7 +697,6 @@ def test_pdf_srs_154_large_figure_scaled_to_fit_keeping_proportions(figures_expo
     assert abs(placed - ratio) / ratio < 0.02, f"placed with proportions {placed:.3f}, figure {ratio:.3f}"
 
 
-@needs_pdf
 @needs_drawio
 def test_pdf_srs_156_multipage_drawio_figure_draws_its_first_page(figures_export):
     """MELLON-PDF-SRS-156: of a draw.io figure whose diagram has two figure
@@ -731,3 +722,18 @@ def test_store_srs_132_only_an_mxfile_root_in_an_svg_is_a_drawio_figure(data) ->
     root svg element has a content attribute whose value is XML with an mxfile root
     element; these aren't."""
     assert not drawio.is_drawio_svg(data)
+
+
+def test_page_count(tmp_path) -> None:
+    from mellon.drawio import page_count
+
+    def count(content: str) -> int:
+        path = tmp_path / "figure.svg"
+        path.write_bytes(_svg_with_content(content))
+        return page_count(path)
+
+    page = "<diagram><mxGraphModel/></diagram>"
+    assert count(f"<mxfile>{page}</mxfile>") == 1
+    assert count(f"<mxfile>{page * 3}</mxfile>") == 3
+    assert count("<mxGraphModel/>") == count("") == 1
+    assert page_count(tmp_path / "no-such.svg") == 1

@@ -18,11 +18,14 @@ Scope:
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
+import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 import pygit2
 
@@ -122,6 +125,152 @@ def _entry_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
         return None
 
 
+def subtree_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
+    """The id of the folder at `rel`, without reading it. None if there is no
+    such folder: no path below it can exist, so it counts as empty."""
+    try:
+        entry = tree[rel]
+    except KeyError:
+        return None
+    return entry.id if isinstance(entry, pygit2.Tree) else None
+
+
+# What differs between two folders, by their ids, per git directory. An id names
+# its contents, so an answer holds for good. Bounded by the names it holds.
+_CHANGED_NAMES_LIMIT = 500_000
+_Changes = dict[tuple[pygit2.Oid | None, pygit2.Oid | None], frozenset[str]]
+_changed_names: dict[str, _Changes] = {}
+_changed_names_held = 0
+_changed_names_lock = threading.Lock()
+
+# The first history in a large repository takes seconds, so its answers are
+# also kept in the git directory, for the next process.
+_CHANGES_FILE = "mellon-changes.json"
+_CHANGES_VERSION = 1
+# Fewer new answers are quick to work out again, and not worth a disk write.
+_SAVE_AFTER_CHANGES = 200
+# An import changes thousands of names in one commit. There are few of those,
+# so they are worked out again instead of making the file large.
+_SAVED_NAMES_LIMIT = 500
+_changes_saved: dict[str, int] = {}  # git directory → answers on disk
+
+
+def _load_changes(gitdir: str) -> None:
+    """Read the kept answers, once per process. Anything unusable is skipped:
+    it only costs the time to work it out again."""
+    global _changed_names_held
+    with _changed_names_lock:
+        if gitdir in _changes_saved:
+            return
+        _changes_saved[gitdir] = 0
+        known = _changed_names.setdefault(gitdir, {})
+        try:
+            data = json.loads((Path(gitdir) / _CHANGES_FILE).read_bytes())
+            if data["version"] != _CHANGES_VERSION:
+                return
+            for old, new, names in data["changes"]:
+                if not all(isinstance(name, str) for name in names):
+                    continue
+                key = (
+                    pygit2.Oid(hex=old) if old else None,
+                    pygit2.Oid(hex=new) if new else None,
+                )
+                if key not in known:
+                    known[key] = frozenset(names)
+                    _changed_names_held += len(names) + 1
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        _changes_saved[gitdir] = len(known)
+
+
+def _save_changes(gitdir: str) -> None:
+    """Write the answers when there are enough new ones. A failure only costs
+    the next process the time to work them out."""
+    with _changed_names_lock:
+        known = dict(_changed_names.get(gitdir, {}))
+        if len(known) - _changes_saved.get(gitdir, 0) < _SAVE_AFTER_CHANGES:
+            return
+        _changes_saved[gitdir] = len(known)
+    changes = [
+        (str(old) if old else None, str(new) if new else None, sorted(names))
+        for (old, new), names in known.items()
+        if len(names) <= _SAVED_NAMES_LIMIT
+    ]
+    data = json.dumps({"version": _CHANGES_VERSION, "changes": changes})
+    with contextlib.suppress(OSError):
+        _replace_file(Path(gitdir) / _CHANGES_FILE, data.encode("utf-8"))
+
+
+def forget_changes() -> None:
+    """Drop what this process knows about past commits, so that the next
+    question reads git. For the CI gate, which shouldn't trust kept answers."""
+    global _changed_names_held
+    with _changed_names_lock:
+        _changed_names.clear()
+        _changes_saved.clear()
+        _changed_names_held = 0
+
+
+# Requirements: MELLON-TRACE-SRS-58, MELLON-TRACE-SRS-61
+def changed_names(
+    repo: pygit2.Repository, old: pygit2.Oid | None, new: pygit2.Oid | None
+) -> frozenset[str]:
+    """Names of the entries that differ between two folders, given by id.
+
+    Equal ids mean no folder is read. Compares contents only, like
+    `last_commit_for_paths`, so a mode change doesn't count, and without rename
+    detection, so a rename changes both names.
+    """
+    global _changed_names_held
+    if old == new:
+        return frozenset()
+    key = (old, new)
+    with _changed_names_lock:
+        names = _changed_names.get(repo.path, {}).get(key)
+    if names is not None:
+        return names
+    if old is None:
+        diff = repo[new].diff_to_tree(swap=True)
+    elif new is None:
+        diff = repo[old].diff_to_tree()
+    else:
+        diff = repo[old].diff_to_tree(repo[new])
+    # A diff recurses, so a change inside a folder named like an object shows
+    # up as a path below that name.
+    names = frozenset(
+        delta.new_file.path.split("/", 1)[0]
+        for delta in diff.deltas
+        if delta.old_file.id != delta.new_file.id
+    )
+    with _changed_names_lock:
+        if _changed_names_held > _CHANGED_NAMES_LIMIT:
+            _changed_names.clear()
+            _changes_saved.update(dict.fromkeys(_changes_saved, 0))
+            _changed_names_held = 0
+        known = _changed_names.setdefault(repo.path, {})
+        if key not in known:
+            known[key] = names
+            _changed_names_held += len(names) + 1
+    return names
+
+
+def _differs(
+    repo: pygit2.Repository, old: pygit2.Tree | None, new: pygit2.Tree, rel: str
+) -> bool:
+    """Whether the file at `rel` differs between two commits' trees (`old` is
+    None before the first commit).
+
+    A document's object and figure folders are large, and reading them at every
+    commit made one object's history take seconds. So for those, what changed
+    between two versions of the folder is worked out once for all its files.
+    """
+    folder, _, name = rel.rpartition("/")
+    if folder.rpartition("/")[2] not in ("objects", "figures"):
+        return (_entry_id(old, rel) if old is not None else None) != _entry_id(new, rel)
+    before = subtree_id(old, folder) if old is not None else None
+    return name in changed_names(repo, before, subtree_id(new, folder))
+
+
 def _short(oid: pygit2.Oid) -> str:
     return str(oid)[:SHORT_HASH_LEN]
 
@@ -173,14 +322,19 @@ def _sequencer_in_progress(repo: pygit2.Repository) -> bool:
     return bool(words) and words[0] in ("pick", "p", "revert")
 
 
-# Requirements: MELLON-VER-SRS-117, MELLON-VER-SRS-118, MELLON-VER-SRS-120
-def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
-    """Raise GitError while a merge (or rebase, cherry-pick, ...) is unfinished."""
-    if (
+def operation_in_progress(repo: pygit2.Repository) -> bool:
+    """True while a merge (or rebase, cherry-pick, ...) is unfinished."""
+    return (
         repo.state() != pygit2.GIT_REPOSITORY_STATE_NONE
         or repo.index.conflicts is not None
         or _sequencer_in_progress(repo)
-    ):
+    )
+
+
+# Requirements: MELLON-VER-SRS-117, MELLON-VER-SRS-118, MELLON-VER-SRS-120
+def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
+    """Raise GitError while a merge (or rebase, cherry-pick, ...) is unfinished."""
+    if operation_in_progress(repo):
         raise GitError(
             "a merge (or another git operation) is in progress; "
             f"finish the merge in your git client, then {then}"
@@ -763,6 +917,44 @@ def dirty_paths_under(
     return out
 
 
+# The files the on-disk format defines, by their path in a document's folder.
+_DOCUMENT_FILE_RE = re.compile(
+    r"(?:objects|links|views|filters)/[^/]+\.xml|figures/[^/]+\.svg"
+)
+_DOCUMENT_DIRS = ("", "objects/", "links/", "views/", "filters/", "figures/")
+
+
+# Requirements: MELLON-PDF-SRS-90, MELLON-PDF-SRS-91
+def uncommitted_documents(
+    repo: pygit2.Repository, folders: Mapping[str, str]
+) -> set[str]:
+    """The documents of `folders` (id → repo-relative folder) that have an
+    uncommitted document file.
+
+    Unlike `dirty_paths_under`, only files that the on-disk format defines
+    count, so a backup or a PDF in the folder doesn't, and such a file counts
+    even when git ignores it: no commit holds it.
+    """
+    out: set[str] = set()
+    for path, flags in repo.status(ignored=True).items():
+        ignored = bool(flags & pygit2.GIT_STATUS_IGNORED)
+        if not (ignored or flags & _UNCOMMITTED_MASK) or is_side_file(path):
+            continue
+        for doc_id, folder in folders.items():
+            if ignored and path.endswith("/"):  # a whole folder, not listed further
+                hit = path in {f"{folder}/{d}" for d in _DOCUMENT_DIRS} or (
+                    f"{folder}/".startswith(path)
+                )
+            else:
+                name = path[len(folder) + 1:] if path.startswith(f"{folder}/") else ""
+                hit = name in (f"{doc_id}.xml", f"{doc_id}.rules.xml") or bool(
+                    _DOCUMENT_FILE_RE.fullmatch(name)
+                )
+            if hit:
+                out.add(doc_id)
+    return out
+
+
 # Requirements: MELLON-TRACE-SRS-117, MELLON-VER-SRS-62, MELLON-VER-SRS-217, MELLON-VER-SRS-222
 def log_for_path(
     repo: pygit2.Repository,
@@ -805,18 +997,17 @@ def log_for_path(
         return []
 
     paths = [rel_path] if isinstance(rel_path, str) else list(rel_path)
+    _load_changes(repo.path)
     results: list[dict] = []
     walker = repo.walk(head_oid, pygit2.GIT_SORT_TOPOLOGICAL)
     if stop_oid is not None:
         walker.hide(stop_oid)
     for commit_obj in walker:
-        cur_blobs = tuple(_entry_id(commit_obj.tree, p) for p in paths)
-        parent_blobs = [
-            tuple(_entry_id(parent.tree, p) for p in paths)
-            for parent in commit_obj.parents
-        ] or [(None,) * len(paths)]
-
-        if cur_blobs not in parent_blobs:
+        before = [parent.tree for parent in commit_obj.parents] or [None]
+        if all(
+            any(_differs(repo, tree, commit_obj.tree, p) for p in paths)
+            for tree in before
+        ):
             results.append(
                 {
                     "commit_oid": str(commit_obj.id),
@@ -830,6 +1021,7 @@ def log_for_path(
             if len(results) >= max_entries:
                 break
 
+    _save_changes(repo.path)
     return results
 
 
@@ -953,6 +1145,42 @@ def issue_tags(
         out.append((_issue_key(issue_str), issue_str, tag_name, target_commit.id))
     out.sort(key=lambda t: t[0], reverse=True)
     return [(issue, name, oid) for _key, issue, name, oid in out]
+
+
+# Requirements: MELLON-PDF-SRS-88
+def commit_date(repo: pygit2.Repository, oid: pygit2.Oid) -> str:
+    """The committer date of `oid` as YYYY-MM-DD, in the committer's own time
+    zone, so that it reads the same on every computer."""
+    who = repo[oid].peel(pygit2.Commit).committer
+    zone = timezone(timedelta(minutes=who.offset))
+    return datetime.fromtimestamp(who.time, zone).strftime("%Y-%m-%d")
+
+
+# Requirements: MELLON-PDF-SRS-89
+def document_changed_since(
+    repo: pygit2.Repository, doc_id: str, oid: pygit2.Oid
+) -> bool:
+    """True when a file in `doc_id`'s folder differs between the commit `oid`
+    and HEAD. Moving the folder changes no file in it."""
+    trees = (repo[oid].peel(pygit2.Commit).tree, repo.head.peel(pygit2.Commit).tree)
+    if trees[0].id == trees[1].id:
+        return False
+    folders = [tree_doc_folder(repo, tree, doc_id) for tree in trees]
+    before, after = (
+        subtree_id(tree, folder) if folder else None
+        for tree, folder in zip(trees, folders)
+    )
+    return before is None or before != after
+
+
+# Requirements: MELLON-PDF-SRS-87
+def names_a_commit(repo: pygit2.Repository, text: str) -> bool:
+    """True when git's revision syntax resolves `text` to a commit."""
+    try:
+        repo.revparse_single(text).peel(pygit2.Commit)
+    except (pygit2.GitError, KeyError, ValueError):
+        return False
+    return True
 
 
 def issue_tags_by_commit(repo: pygit2.Repository, doc_id: str) -> dict[str, str]:

@@ -6,6 +6,74 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+PDF export is new: a proper layout, and a few seconds instead of minutes.
+The GUI is easier to read, and faster in large documents.
+
+### Changed
+
+- **PDF export is redesigned.** `MELLON-PDF-SRS`, Accepted on 2026-12-24.
+  - A plain cover page, a contents list of three heading levels, and a header
+    and footer on each page. Every heading level is numbered.
+  - Objects show their text with the line breaks as typed, and their
+    attributes by label. Sub-objects are indented under their object.
+  - Tables are numbered and captioned above. Wide tables wrap inside the page
+    instead of running off it.
+  - An object id in the text links to that object. The PDF is tagged for
+    screen readers, and names the Mellon version that made it.
+  - The font comes with Mellon (IBM Plex Sans), so a PDF looks the same on
+    every computer. Before, it used the computer's fonts, and with some of
+    them a search for an object id found nothing.
+  - Nothing is hyphenated, and a word that is too long breaks instead of
+    leaving the page.
+- **A PDF says when it is a draft.** The cover shows the issue with its date,
+  and the latest commit. A box on the cover tells the reader about changes
+  since the issue, uncommitted changes, suspect and broken links, validation
+  errors and missing figures; each page header repeats the first two. The
+  Traceability section marks each link that isn't OK.
+- **The GUI's warning before an export** also covers uncommitted changes and
+  validation errors. An export is refused during a merge.
+- **MCP `export_document`:** `rev` is a label shown beside the issue instead
+  of in place of it, and a `rev` that names a commit is refused. The result
+  has two new fields, `issue` and `cover_notes`, and `cut_figures` when a
+  figure shows only one of its pages.
+- **PDF export is more than 100 times faster.** 1,000 objects take 1.4 s, not
+  268 s (Linux, 4 CPUs), and 5,000 objects, which used to time out, 6.5 s.
+- **PDF export needs no other program.** Typst, a typesetter that comes as a
+  Python package, replaces LaTeX and tectonic. No TeX files are downloaded,
+  the installer no longer brings `tools\tectonic.exe`, and the setting
+  `MELLON_TECTONIC` is gone.
+- **A plain SVG figure prints without draw.io.** Only figures made with
+  draw.io still need draw.io desktop.
+- **MCP `export_document`** returns `error_type` `ExportError` where it
+  returned `TectonicError`.
+- **Large documents respond faster.** At 5,000 objects (Linux, 4 CPUs,
+  offscreen): reload (F5) 1.7 s → 0.5 s, a new object 2.1 s → 0.9 s, opening
+  another window 3.3 s → 2.7 s, and a filter on incoming links 1.9 s →
+  0.01 s.
+- **The History tab no longer blocks the window.** It reads on another thread
+  and says *Reading history…* meanwhile. In a document of 5,000 objects and
+  5,000 commits the first history takes about 15 s and later ones 0.2 s, also
+  after a restart, because the answers are kept in `.git/mellon-changes.json`; every one
+  used to take 5–8 s, with the window frozen.
+- **The grid is easier to read.** Object ids are shown in full, each row's
+  text starts at the top of the row, and columns get a width that suits the
+  document until you set one.
+- **The Inspector shows long text attributes on several lines,** up to 8, and
+  then scrolls. Enter starts a new line; Ctrl+Enter, or leaving the field,
+  saves. The headings above the object are named by their text, not their id.
+- **The outline pane** shows object numbers instead of whole ids, so more of
+  each text fits; the tooltip has the full id.
+- **The History tab** puts the commit message first and shows it whole, and
+  leaves out the Issue column when no commit has one.
+- **The trace view** shows the first line of each object's description.
+- Every platform gets the same widget style.
+
+### Fixed
+
+- Warnings in the commit dialog could hardly be read in the light theme.
+- A box in the document map cut off its object counts when it showed coverage,
+  had many object types or used a tall font. Boxes now grow to fit.
+
 ## 0.5.2 — 2026-12-10
 
 The Project Explorer stays responsive while it opens a large repository,

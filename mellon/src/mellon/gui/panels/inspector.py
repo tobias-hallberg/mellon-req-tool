@@ -1,8 +1,8 @@
 """Inspector tab content for the right pane.
 
 Editable widgets are always shown when the window isn't read-only. Each field
-auto-commits as it loses focus (`editingFinished` for QLineEdit, focus-out
-event for the description QTextEdit) or when its value changes (QComboBox,
+auto-commits as it loses focus (`editingFinished` for QLineEdit and
+`TextField`, focus-out event for the description QTextEdit) or when its value changes (QComboBox,
 for enum and boolean attributes). An integer, real or date that doesn't fit
 its kind is refused rather than saved.
 On read-only the same fields render as plain QLabels.
@@ -13,7 +13,7 @@ widget is just the tab content (header row + scrollable form + links).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QComboBox,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QTextEdit,
@@ -42,6 +43,82 @@ from ..delegates import misfit_message
 from ..models.objects_grid import STALE_EDIT_MESSAGE
 from ..theme import ThemeManager
 from .. import plain
+
+
+class TextField(QPlainTextEdit):
+    """A text attribute's field: as high as its text needs, up to a limit.
+
+    A rationale or a list of test IDs is often longer than one line. Keys work
+    as in the description: Enter starts a new line, and the text is saved when
+    the field loses focus or on Ctrl+Enter.
+    """
+
+    MAX_LINES = 8
+
+    editingFinished = Signal()
+
+    def __init__(self, value: str) -> None:
+        super().__init__(value)
+        self.setTabChangesFocus(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Queued: a height set while the text is being laid out leaves the
+        # lines as wide as they were without a scroll bar.
+        self.document().documentLayout().documentSizeChanged.connect(
+            self._fit, Qt.ConnectionType.QueuedConnection
+        )
+        self._fit()
+
+    # The QLineEdit names, so that both kinds of field are handled alike.
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, value: str) -> None:
+        self.setPlainText(value)
+        self._fit()
+
+    def _fit(self, *_args) -> None:
+        # The layout of a plain-text document counts its height in lines.
+        lines = max(int(self.document().size().height()), 1)
+        shown = min(lines, self.MAX_LINES)
+        margins = self.contentsMargins()
+        height = (
+            shown * self.fontMetrics().lineSpacing()
+            + int(2 * self.document().documentMargin())
+            + margins.top() + margins.bottom()
+            + 2  # else a rounded line height brings out the scroll bar
+        )
+        if self.height() != height or self.minimumHeight() != height:
+            self.setFixedHeight(height)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            QTimer.singleShot(0, self, self._fit)
+
+    def focusOutEvent(self, event) -> None:  # type: ignore[override]
+        super().focusOutEvent(event)
+        self.editingFinished.emit()
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if (
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self.editingFinished.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class LinkList(QListWidget):
+    """A list as high as its rows need, up to a limit."""
+
+    MAX_HEIGHT = 180
+
+    def fit(self) -> None:
+        rows = sum(self.sizeHintForRow(i) for i in range(self.count()))
+        self.setFixedHeight(min(rows + 2 * self.frameWidth() + 4, self.MAX_HEIGHT))
 
 
 class Inspector(QWidget):
@@ -92,8 +169,9 @@ class Inspector(QWidget):
         self._attrs_wrap = QWidget()
         self._attrs_wrap.setLayout(self._attrs_form)
 
+        self._description_label = QLabel("Description:")
         self._description = QTextEdit()
-        self._description.setMinimumHeight(180)
+        self._description.setMinimumHeight(120)
         self._description.setMinimumWidth(0)
         self._description.setAcceptRichText(False)
         self._description.setTabChangesFocus(True)
@@ -102,7 +180,7 @@ class Inspector(QWidget):
 
         self._outgoing_label = QLabel("Outgoing links:")
         self._outgoing_label.setStyleSheet("font-weight: 600; margin-top: 8px;")
-        self._outgoing = QListWidget()
+        self._outgoing = LinkList()
         self._outgoing.setMinimumWidth(0)
         self._outgoing.setResizeMode(QListView.ResizeMode.Adjust)
         self._outgoing.itemActivated.connect(self._on_link_activated)
@@ -111,7 +189,7 @@ class Inspector(QWidget):
 
         self._incoming_label = QLabel("Incoming links:")
         self._incoming_label.setStyleSheet("font-weight: 600; margin-top: 8px;")
-        self._incoming = QListWidget()
+        self._incoming = LinkList()
         self._incoming.setMinimumWidth(0)
         self._incoming.setResizeMode(QListView.ResizeMode.Adjust)
         self._incoming.itemActivated.connect(self._on_link_activated)
@@ -123,13 +201,12 @@ class Inspector(QWidget):
         layout.addWidget(self._breadcrumb)
         layout.addWidget(self._attrs_wrap)
         layout.addSpacing(12)
-        layout.addWidget(QLabel("Description:"))
-        layout.addWidget(self._description)
+        layout.addWidget(self._description_label)
+        layout.addWidget(self._description, 1)  # takes the room the rest leaves
         layout.addWidget(self._outgoing_label)
         layout.addWidget(self._outgoing)
         layout.addWidget(self._incoming_label)
         layout.addWidget(self._incoming)
-        layout.addStretch(1)
 
         self._set_empty_state(True)
 
@@ -151,6 +228,7 @@ class Inspector(QWidget):
             self._header,
             self._breadcrumb,
             self._attrs_wrap,
+            self._description_label,
             self._description,
             self._outgoing_label,
             self._outgoing,
@@ -186,9 +264,9 @@ class Inspector(QWidget):
         self._set_empty_state(False)
 
         self._id_label.setText(obj_id)
-        self._breadcrumb.setText(
-            " › ".join(view.outline_path) if view.outline_path else ""
-        )
+        above = self._headings_above(doc_id, view.outline_path)
+        self._breadcrumb.setText(" › ".join(above))
+        self._breadcrumb.setVisible(bool(above))
 
         self._original_attrs = dict(view.object.attrs)
         self._original_description = view.object.description or ""
@@ -199,6 +277,17 @@ class Inspector(QWidget):
 
         # Links are read-only in slice 2.
         self._populate_links(view)
+
+    def _headings_above(self, doc_id: str, path: tuple[str, ...] | None) -> list[str]:
+        """What the objects above the shown one in the outline say, shortened;
+        the ID of one that says nothing."""
+        objects = self._controller.document(doc_id).objects
+        out = []
+        for obj_id in (path or ())[:-1]:
+            obj = objects.get(obj_id)
+            text = (obj.description or "").strip().split("\n", 1)[0] if obj else ""
+            out.append(f"{text[:47]}…" if len(text) > 48 else text or obj_id)
+        return out
 
     def refresh_links(self) -> None:
         """Re-read the shown object's link states (after HEAD moved) without
@@ -264,7 +353,8 @@ class Inspector(QWidget):
                 self._attrs_form.addRow(plain.form_label(label_text, cb), cb)
                 self._attr_widgets[name] = cb
             else:
-                le = QLineEdit(value)
+                typed = schema is not None and schema.kind in ("integer", "real", "date")
+                le = QLineEdit(value) if typed else TextField(value)
                 le.editingFinished.connect(
                     lambda n=name, w=le: self._commit_attr(n, w)
                 )
@@ -293,6 +383,8 @@ class Inspector(QWidget):
                 self._incoming.addItem(item)
         else:
             self._incoming.addItem(QListWidgetItem("(none)"))
+        self._outgoing.fit()
+        self._incoming.fit()
 
     # Requirements: MELLON-GUI-SRS-122, MELLON-TRACE-SRS-90, MELLON-TRACE-SRS-135
     def _add_outgoing_row(self, status) -> None:
@@ -453,7 +545,7 @@ class Inspector(QWidget):
         locked = self._read_only or self._stale
         self._description.setReadOnly(locked)
         for widget in self._attr_widgets.values():
-            if isinstance(widget, QLineEdit):
+            if isinstance(widget, (QLineEdit, TextField)):
                 widget.setReadOnly(locked)
             elif isinstance(widget, QComboBox):
                 widget.setEnabled(not locked)
@@ -479,7 +571,7 @@ class Inspector(QWidget):
         description. Their commits fire on focus-out, which never happens when
         an action is triggered by a shortcut or toolbar button."""
         for name, widget in list(self._attr_widgets.items()):
-            if isinstance(widget, QLineEdit):
+            if isinstance(widget, (QLineEdit, TextField)):
                 self._commit_attr(name, widget)
         self._commit_description()
 
@@ -494,7 +586,7 @@ class Inspector(QWidget):
         try:
             if isinstance(widget, QComboBox):
                 new_value = widget.currentText()
-            elif isinstance(widget, QLineEdit):
+            elif isinstance(widget, (QLineEdit, TextField)):
                 new_value = widget.text()
             else:
                 return
@@ -520,7 +612,7 @@ class Inspector(QWidget):
         schema = self._controller.document(doc_id).attribute(name)
         problem = misfit_message(schema, new_value) if schema is not None else None
         if problem:
-            if isinstance(widget, QLineEdit):
+            if isinstance(widget, (QLineEdit, TextField)):
                 widget.setText(self._original_attrs.get(name, ""))
             self._controller.edit_failed.emit(doc_id, obj_id, name, problem)
             return

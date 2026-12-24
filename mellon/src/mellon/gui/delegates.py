@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
     QFont,
+    QFontMetrics,
     QPainter,
     QPalette,
     QPen,
@@ -71,6 +72,13 @@ from .widgets.inline_table import InlineTableWidget
 # different widths and the row would visibly reflow on edit-open).
 _GRID_CELL_PADDING_H = 8
 _GRID_CELL_PADDING_V = 4
+
+ID_FONT_FAMILIES = ["JetBrains Mono", "Consolas", "Menlo", "monospace"]
+
+
+def first_line_height(option) -> int:
+    """Height of a grid cell that holds one line of text."""
+    return QFontMetrics(option.font).height() + 2 * _GRID_CELL_PADDING_V + 2
 
 
 class AttrDelegate(QStyledItemDelegate):
@@ -199,8 +207,9 @@ class IdColumnDelegate(QStyledItemDelegate):
     """Render the ID column as a coloured pill: blue when the object's
     on-disk file matches HEAD, yellow when it has working-tree changes.
 
-    The pill fills the cell with a 2 px inset so row selection still shows
-    as a frame around it. Border is a darker shade of the same hue.
+    The pill is one line high, at the top of the cell where the row's text
+    starts, with a 2 px inset so row selection still shows around it. Border
+    is a darker shade of the same hue.
     """
 
     _PILL_INSET = 2.5  # half-pixel offsets keep the 1 px stroke crisp
@@ -209,8 +218,13 @@ class IdColumnDelegate(QStyledItemDelegate):
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         f = QFont(option.font)
-        f.setFamilies(["JetBrains Mono", "Consolas", "Menlo", "monospace"])
+        f.setFamilies(ID_FONT_FAMILIES)
         option.font = f
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(size.height(), first_line_height(option)))
+        return size
 
     def paint(self, painter, option, index):
         is_dirty = bool(index.data(OBJ_DIRTY_ROLE))
@@ -225,12 +239,12 @@ class IdColumnDelegate(QStyledItemDelegate):
 
         painter.save()
         if option.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(
-                option.rect,
-                option.palette.brush(QPalette.ColorRole.Highlight),
-            )
+            # As the style sheet paints the row's other selected cells.
+            painter.fillRect(option.rect, QColor(tokens["bg_selected_strong"]))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(option.rect).adjusted(
+        line = QRect(option.rect)
+        line.setHeight(min(line.height(), first_line_height(option)))
+        rect = QRectF(line).adjusted(
             self._PILL_INSET,
             self._PILL_INSET,
             -self._PILL_INSET,
@@ -245,10 +259,10 @@ class IdColumnDelegate(QStyledItemDelegate):
         text = index.data(Qt.ItemDataRole.DisplayRole)
         if text:
             f = QFont(option.font)
-            f.setFamilies(["JetBrains Mono", "Consolas", "Menlo", "monospace"])
+            f.setFamilies(ID_FONT_FAMILIES)
             painter.setFont(f)
             painter.setPen(text_color)
-            inner = option.rect.adjusted(
+            inner = line.adjusted(
                 _GRID_CELL_PADDING_H, 0, -_GRID_CELL_PADDING_H, 0
             )
             painter.drawText(
@@ -294,7 +308,8 @@ class StateGutterDelegate(QStyledItemDelegate):
 
         rect = option.rect
         cx = rect.center().x() + 0.5
-        cy = rect.center().y() + 0.5
+        # Beside the first line of the row's text, as the ID.
+        cy = rect.top() + min(rect.height(), first_line_height(option)) / 2
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

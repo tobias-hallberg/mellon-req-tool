@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-96">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: both ways to export.</attr>
+  <attr name="automated-tests">tests/test_gui_export.py::test_export_is_refused_during_a_merge
+tests/test_service.py::test_export_status_refuses_during_a_merge</attr>
+  <description>Start an export, in the Document Editor and in the service that the MCP server uses, while a merge is in progress. Expected: the export is refused with the reason, before any dialog.</description>
+</object>

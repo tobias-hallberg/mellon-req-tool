@@ -20,8 +20,7 @@ Mellon is one software item at level `High`, and so is every part of it.
   agent ─── MCP server (mellon-mcp), stdio ──┤
   CI ────── mellon-check ────────────────────┼── DocumentService ── library ──┬── files in the work tree
   scripts ─ library (import mellon) ─────────┘                                ├── git repository (pygit2)
-                                                                               ├── draw.io desktop (subprocess)
-                                                                               └── tectonic (subprocess)
+                                                                               └── draw.io desktop (subprocess)
   external git client ── same work tree and .git (pull, push, merge, commit)
 ```
 
@@ -44,12 +43,12 @@ Each component exists for a feature area of the specification ([specification.md
 | Validator | `validator.py` | Structural checks and the rules engine, with stable error codes. | CHECK |
 | Compare | `diff.py` | Changes in one document between two versions (refs or the working copy). | VER |
 | Merge | `merge.py` | Resolves a git merge that stopped with conflicts in documents: renumbers clashing ids, merges per field, writes the result, marks it resolved. | VER |
-| Export | `export.py`, `templates/syrs/`, `drawio.py` | LaTeX via Jinja2, compiled by tectonic; figures rendered by draw.io. `drawio.py` uses only the standard library and lxml, so the frozen MCP server (built without Qt) can use it. | PDF, EDIT (figures) |
+| Export | `export.py`, `templates/document/`, `drawio.py` | JSON handed to a Typst template, typeset in the process; figures rendered by draw.io. `drawio.py` uses only the standard library and lxml, so the frozen MCP server (built without Qt) can use it. | PDF, EDIT (figures) |
 | Service | `service/document.py`, `cache.py`, `errors.py`, `results.py` | The one façade the GUI, MCP server and `mellon-check` call. Maps library errors to `ServiceError` + `ErrorCode`, enforces read-only, keeps the optional cache (GUI only), records each write call's files for undo. | all |
 | MCP server | `mcp/server.py`, `mcp/serialize.py` | 47 tools over stdio (14 read, 27 write, 6 git/review/export); `--read-only`; optional auto-commit. | MCP, plus each tool's feature area |
 | GUI | `gui/` | Project Explorer, Document Editor windows, dialogs, theme, settings, error log. | GUI, plus each feature's area |
 | Gate | `check.py` | `mellon-check`: exit 0, 1 or 2 over load errors, validation and link states, computed from scratch. | CHECK |
-| Packaging | `mellon/packaging/` | Windows installer: PyInstaller onedir, tectonic with a pre-filled TeX cache, Inno Setup. | GUI (installation) |
+| Packaging | `mellon/packaging/` | Windows installer: PyInstaller onedir, Inno Setup. | GUI (installation) |
 
 **Layering.** Adapters (GUI, MCP, `check.py`) call `DocumentService`; the service calls the library; the library never imports the service, Qt or MCP. The exceptions are listed under [Size and coupling](#size-and-coupling-a5).
 
@@ -63,6 +62,7 @@ Each component exists for a feature area of the specification ([specification.md
 | `suspects.write_ack` | `links/<id>.xml` | yes, through `editor._write_tree` |
 | GUI commit dialog | manifest put back after a failed commit (`main_window.py`) | no; an atomic write through `Journal.restore` |
 | `link_index._save` | `.git/mellon-link-index.json` | no (a cache) |
+| `git_ops._save_changes` | `.git/mellon-changes.json` | no (a cache) |
 
 ## Interfaces (A2)
 
@@ -71,12 +71,12 @@ Each component exists for a feature area of the specification ([specification.md
 | **Document files** (work tree) | Manifest, objects, links, figures, views, filters, rules; UTF-8 XML with LF, 2-space indent; format in `USAGE.md`. | Mellon owns the format. Mellon, the user's git client, draw.io and hand edits all write the files. | A file that doesn't parse makes its document a load error (file, line, message, conflict-marker hint). Writes go to `.<name>.<pid>.tmp` then `os.replace`, retried 5 times at 50 ms when Windows reports the file busy; there is no flush to disk (`fsync`). A multi-file operation is rolled back from an in-memory journal if it raises. |
 | **Git repository** via pygit2 | History, trees and blobs (suspect hashes, compare, history, merge), status (dirty files), index, commits, tags, merge state. | The user's git repository. Mellon reads all of it and writes commits, index entries and tags; the external git client does the rest. | Refusals raise `GitError` → `ServiceError(GIT)`: merge or other operation in progress, `index.lock` present, no identity, tip moved during a commit. A refused commit commits nothing; paths may be left staged. |
 | **Link index** `.git/mellon-link-index.json` | `{version: 1, docs: {doc: {commit, hashes: {obj_id: short hash or null}}}}` | Mellon (cache). Each process keeps its own copy in memory. | Unreadable or wrong-version file is ignored (costs a history walk). Written after a walk of 50 commits or more, atomically; a failed write is ignored. Entries that parse are trusted without a check. `mellon-check` ignores the file. |
+| **Changes** `.git/mellon-changes.json` | `{version: 1, changes: [[old folder id, new folder id, [file names]]]}` | Mellon (cache). Each process keeps its own copy in memory. | Written after a history lookup that worked out 200 answers or more, atomically; a failed write is ignored. An unusable file is ignored. Folder ids name contents, so an entry never goes stale; entries that parse are trusted. `mellon-check` ignores the file. |
 | **MCP** (stdio, JSON-RPC) | 47 tools; results `{ok, affected_files, message, error?, error_type?}` for writes; read shapes in `STATUS.md`. | Mellon defines the tools; the agent's client starts the server. | Root refused at start → exit 2. A missing document is a JSON-RPC error; other failures are `ok: false` with a stable `error_type`. Read-only is enforced at each write tool and again in the service. Tools run one at a time on the event loop (see [Concurrency](#concurrency-and-shared-resources-a9)). |
 | **GUI** | Windows, dialogs, banners, status bar. | Mellon. | Expected failures show in the status bar for a few seconds, or in a dialog. Uncaught exceptions go to the error log and a rate-limited dialog (one per 10 s). |
 | **`mellon-check`** CLI | `--repo-root`; one line per problem on stdout; exit 0, 1, 2. | Mellon. | Root refused → exit 2. `ServiceError` → exit 2. A repo with no documents exits 0. |
 | **Library API** | Names exported from `mellon/__init__.py` (table in `USAGE.md`). | Mellon. Used by tests, benchmarks and scripts. | Raises `EditorError`, `LoaderError`, `GitError`. Not versioned separately. |
 | **draw.io desktop** | GUI: opens `figures/<id>.svg` detached; draw.io saves in place. Export: one batch CLI run to PDFs in a temp folder. | The user installs it; any version. | Not found → figures can't be edited and print as placeholders, listed in `unrendered`. Export run limited to 300 s. Version not checked. |
-| **tectonic** | LaTeX in, PDF out, in a temp folder. | Bundled 0.17.0 in the installer (SHA-256 checked at build); otherwise the user's. | Not found or not runnable → `TectonicError`. Limited to 300 s; the timeout message suggests a network problem even when the document is just large (`SCALING.md`). |
 | **QSettings** | Theme, window geometry, splitter and pane sizes, active view, column widths and order, hidden columns, active filter, last export folder. | GUI. Per user: registry on Windows (`HKCU\Software\mellon\mellon`). | Keyed by document id only, not by repository. A missing or bad value falls back to a default. |
 | **Environment and options** | See [Configuration and variants](#configuration-and-variants-a13). | User, client, installer. | See there. |
 | **Error log and stderr** | GUI: `%LOCALAPPDATA%\mellon\mellon\logs\mellon-gui.log`, temp folder fallback. MCP: stderr. | Mellon. | A failed log write is ignored. |
@@ -102,7 +102,7 @@ Each flow from an input to its outputs. "Service" is `DocumentService`.
 | **Discard** | Menu → confirm → `discard_paths(folder)`: refuses during a merge or with `index.lock`; plans from `repo.status()`; writes the index, then restores or deletes files → cache dropped, document reloaded. |
 | **Undo / redo** | `Ctrl+Z` → pending text written → `service.undo_changes(journal)` → refused if any file differs from the step's after-bytes; otherwise before-bytes written → cache dropped → reload. |
 | **External change** | Window activation, each write through the window's service, and the commit (before and after the Commit dialog) → content digests of the document's folder and its parents' folders (cached per path by mtime and size, re-read within 2 s of the mtime; editor side files left out) → differ → "Changed on disk" banner, the write refused until F5. The window's own writes move the digests on. A figure rewritten in place is let through on activation. HEAD moved → link states re-read. Undo and redo check their own step's files instead. |
-| **Export** | GUI: `Ctrl+E` → pending text written → document and parents snapshotted → link scan → warning if suspect or broken → save dialog → `_ExportJob` on the thread pool: Jinja2 → draw.io batch (300 s) → tectonic (300 s) in temp folders → PDF bytes written to the target. The document as on disk, uncommitted edits included, labelled with the current issue. MCP: same, synchronous, suspect links returned, not blocking. |
+| **Export** | GUI: `Ctrl+E` → pending text written → document and parents snapshotted → link scan → warning if suspect or broken → save dialog → `_ExportJob` on the thread pool: draw.io batch (300 s) → content as JSON → Typst, in the process → PDF bytes written to the target. The document as on disk, uncommitted edits included, labelled with the current issue. MCP: same, synchronous, suspect links returned, not blocking. |
 | **`mellon-check`** | Root check → `link_index.from_scratch` → read-only service → `validate_repo` (collects load errors) → `scan_suspects(None)` → print → exit code. |
 
 ## Modes (A6)
@@ -121,13 +121,13 @@ Each flow from an input to its outputs. "Service" is `DocumentService`.
 | Unborn HEAD (no commits) | New repository | First commit | Every link to an object on disk SUSPECT ("never reviewed") and not ackable; links to missing objects BROKEN; discard refused. |
 | Exporting | Export started | Job ends | Export action disabled in that window; quitting waits for the job. |
 | MCP read-write / read-only | `--read-only` at start | Restart | Read-only refuses the 27 write tools, `commit_changes` and `export_document`. Fixed for the process. |
-| draw.io or tectonic missing | Not found at use | Installed | Figure editing off and placeholders in the PDF; export fails without tectonic. |
+| draw.io missing | Not found at use | Installed | Figure editing off and placeholders in the PDF. |
 
 ## Startup, shutdown and crashes (A7)
 
 **Startup order.**
 
-- **GUI:** parse arguments → `QApplication` and its names → error log hook → font, theme (from QSettings) → Project Explorer → if a path was given, `open_repo` (root check, load every document). Nothing else is assumed ready; draw.io and tectonic are looked up when used.
+- **GUI:** parse arguments → `QApplication` and its names → error log hook → font, theme (from QSettings) → Project Explorer → if a path was given, `open_repo` (root check, load every document). Nothing else is assumed ready; draw.io is looked up when used.
 - **MCP:** parse arguments → logging to stderr → root (`--repo-root`, else `CLAUDE_PROJECT_DIR`, else the current directory) → `check_repo_root` → `discover_documents` (an empty repo only warns) → service → serve. The root is not re-checked later.
 - **`mellon-check`:** root, root check, then the check from scratch.
 
@@ -152,12 +152,12 @@ Each flow from an input to its outputs. "Service" is `DocumentService`.
 
 **Inside a GUI process.** One main thread does all model, cache and file work. A global `QThreadPool` runs two kinds of job:
 
-- **Export** gets an immutable snapshot of the document and its parents, then reads figures from disk and runs draw.io and tectonic.
+- **Export** gets an immutable snapshot of the document and its parents, then reads figures from disk, runs draw.io, and typesets. Typst releases the GIL, so the windows stay responsive.
 - **Compare** opens its own pygit2 repository and parses bytes without the loader's parse cache.
 
 Neither touches `RepoCache` or the loader's cache. `link_index` keeps its memory under a lock. All Document Editor windows of one repository share **one** `DocumentService` and `RepoCache`; each window has its own controller, fingerprint and undo history.
 
-**Inside the MCP server.** FastMCP 1.x calls the synchronous tool functions on its event loop, so tools run one at a time. A long `export_document` (up to about 600 s with draw.io and tectonic) blocks every other call.
+**Inside the MCP server.** FastMCP 1.x calls the synchronous tool functions on its event loop, so tools run one at a time. A long `export_document` (up to about 300 s when draw.io hangs) blocks every other call.
 
 **Between processes.** A GUI, one or more MCP servers (one per client session), an external git client and draw.io work on the same work tree and `.git`. There are no Mellon locks.
 
@@ -167,7 +167,7 @@ Neither touches `RepoCache` or the loader's cache. `link_index` keeps its memory
 | git index | libgit2 and git. | `index.lock` checked before commit and discard. |
 | Branch ref | Commits from several processes. | `create_commit` with the HEAD read at the start is refused if the tip moved. Tags are created at the HEAD read afterwards. |
 | Tags | Created by Mellon and git clients. | Creating an existing name is refused. |
-| `.git/mellon-link-index.json` | Read once per process, rewritten after long walks. | Atomic replace; last writer wins, which only costs a walk. |
+| `.git/mellon-link-index.json`, `.git/mellon-changes.json` | Read once per process, rewritten after long walks. | Atomic replace; last writer wins, which only costs a walk. |
 | Loader parse cache | Process memory, keyed by path, mtime and size. | Files changed in the last 2 s aren't kept, as in git. |
 | libgit2 object cache | Process-wide, 256 MB by default. | None; see `SCALING.md` on the cliff it caused. |
 
@@ -178,7 +178,7 @@ From `SCALING.md` (one Windows machine, antivirus on, often under load; syntheti
 | Budget | Measured | Limit or target | Margin |
 |---|---|---|---|
 | Objects per document | — | 1,000 recommended; not enforced | — |
-| PDF export | 101 s at 1,000; 191 s at 2,000; times out at 5,000 | tectonic 300 s, draw.io 300 s | about 3× at 1,000 on that machine |
+| PDF export | 1.4 s at 1,000; 6.5 s at 5,000 (Linux, 4 CPUs; not yet measured on the reference machine) | draw.io 300 s; typesetting has no limit | large at 1,000 |
 | Suspect scan, first ever | 4-13 s at 5,000 | ≤ 10 s | not met under load |
 | Link states after one commit | 0.05-0.15 s at 5,000 | ≤ 0.2 s | met |
 | Open window (index on disk) | 5.3-6.4 s at 5,000 | ≤ 5 s | not met |
@@ -201,8 +201,8 @@ Write endurance, power and heat don't apply. Measuring: `benchmarks/run_all.py`.
 
 | Variant | Contents | Differences |
 |---|---|---|
-| Windows installer | `mellon.exe` (windowed GUI), `mellon-mcp.exe` (console, no Qt), tectonic 0.17.0 with a TeX cache, per-user install | No `mellon-check`. Exact locked dependencies. GUI has no console: `--version` only from `mellon-mcp.exe`. |
-| Source checkout (`uv sync`, `uv run`) | All three commands | Locked dependencies. tectonic from `MELLON_TECTONIC` or `PATH`, never from inside the repository. |
+| Windows installer | `mellon.exe` (windowed GUI), `mellon-mcp.exe` (console, no Qt), per-user install | No `mellon-check`. Exact locked dependencies. GUI has no console: `--version` only from `mellon-mcp.exe`. |
+| Source checkout (`uv sync`, `uv run`) | All three commands | Locked dependencies. |
 | `uv tool install` | All three commands on `PATH` | Resolves dependencies within the `pyproject.toml` bounds, **not** `uv.lock`, so versions can differ from those tested. CI has a wheel smoke job for this. |
 | Platforms | Windows (installer, CI), Ubuntu (CI) | macOS: `TBD`, not in CI. |
 
@@ -214,7 +214,6 @@ Write endurance, power and heat don't apply. Measuring: `benchmarks/run_all.py`.
 | `CLAUDE_PROJECT_DIR` | MCP, check | As above; set by Claude Code | Falls back to the current directory; a wrong folder that is still a valid root is served without warning. |
 | `--read-only` | MCP | flag | — |
 | `--log-level` | MCP | DEBUG, INFO, WARNING, ERROR | argparse refuses. |
-| `MELLON_TECTONIC` | export | path to a tectonic binary | Used as is; a bad path fails at export. |
 | `TECTONIC_CACHE_DIR` | export | folder | Overrides the bundled cache; an empty cache needs internet. |
 | `MELLON_DRAWIO` | figures, export | path to draw.io | Used as is; a bad path fails at use. |
 | `ProgramFiles`, `LOCALAPPDATA` | draw.io lookup | Windows folders | Skipped if unset. |
@@ -234,8 +233,7 @@ Old data: an `<issue>` element in a manifest is ignored; acks recorded on a merg
 | lxml | 6.1.0 (`<7`) | Parsing; byte-stable output (`etree.indent`, header, LF) | Unit tests; written bytes compared in tests | First edit of a hand-written file re-indents it | A change in output bytes rewrites files on the next edit, so links to them go SUSPECT. |
 | PySide6-Essentials | 6.11.0 (`<7`) | Widgets, QtSvg, QSettings, thread pool, paths | Rung 3 offscreen tests | QtSvg (SVG Tiny) can't draw draw.io's colours and HTML labels; `drawio.qt_svg` rewrites them | GUI only; the MCP exe has no Qt. |
 | mcp (FastMCP) | 1.27.0 (`<2`) | stdio JSON-RPC, tool schemas from signatures | MCP tests call the tools | 2.x removed FastMCP; server version set through a private attribute (`mcp._mcp_server.version`) | A change in how sync tools run would change concurrency. |
-| Jinja2 | 3.1.6 (`<4`) | LaTeX templates with `((* *))` delimiters | Export tests | Text is escaped by `escape_latex` | PDF content. |
-| tectonic | 0.17.0 bundled; any on `PATH` | LaTeX → PDF | Compile tests skip without tectonic; CI doesn't install it. The installer build compiles the fixture documents. | 300 s timeout with a misleading network message; glyph metric problem worked around in the Traceability tables | Export fails or differs. |
+| typst | 0.15.2 (`<0.16`) | PDF export: template → PDF, in the process | Export tests read the PDFs, on both CI systems. The installer build exports one with the frozen server. | Text goes in as JSON strings, never as markup. A crash in it (a Rust panic) is caught and reported | Export fails or looks different: a minor version may change the layout, so the bound is tight. |
 | draw.io desktop | any; not checked | Editing figures; rendering them in the PDF | Faked in tests | A multi-page diagram exports page 1; empty diagrams don't render | Placeholders and a notice. |
 | PyInstaller | 6.22.3 | Frozen onedir build | Installer workflow installs and runs `--version` | Copies DLLs from `PATH`; the build trims `PATH` | Installer only. |
 | Inno Setup | 6.3+ | Installer | Installer workflow | Older 6.x reject `x64compatible` | Installer only. |
@@ -254,7 +252,7 @@ Old data: an `<issue>` element in a manifest is ignored; acks recorded on a merg
 
 - Library functions take paths or models and return values; the editor writes plain files. Tests run them on temporary repositories and the `req-test` fixture.
 - The service runs without Qt. The GUI runs offscreen with pytest-qt. MCP tools are plain Python functions that tests call directly after setting `_State`. `check.main(argv)` returns the exit code.
-- draw.io is faked. tectonic is optional, so PDF compilation is skipped where it is missing, including CI.
+- draw.io is faked. The PDF tests read real PDFs, in CI too.
 - **Harder to test:** module-level state (`mcp.server._State`, the loader's parse caches, `link_index`'s memory and `_use_disk`, the editor's journal stack), which tests must reset; behaviour tied to time (the loader's 2 s window, commit times in `merge`); staleness, which needs a window activation event; and anything across processes or a crash mid-write.
 
 ## Size and coupling (A5)
@@ -276,7 +274,7 @@ Values and decisions this page couldn't determine. Each needs an answer from a p
 1. Power loss during a write: can a file end up empty or partly written without a flush? Should writes be flushed?
 2. Memory use at 1,000 and 5,000 objects, and a budget.
 3. Performance with many documents in one repository.
-4. Size of `.git/mellon-link-index.json` and of the GUI error log, and whether either needs a limit.
+4. Size of `.git/mellon-link-index.json` and `.git/mellon-changes.json`, and of the GUI error log, and whether either needs a limit.
 5. Which draw.io versions work.
 6. Whether macOS is supported.
 7. Whether editing should be refused while a merge is in progress (open question Q4).

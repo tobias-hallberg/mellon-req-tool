@@ -6,7 +6,6 @@ How Mellon behaves as documents grow, why, and what is left to do. The numbers c
 
 Keep a document to 1,000 objects or fewer, counting headings and information text. A larger specification is better split into components, each with its own set of documents. Nothing enforces this.
 
-- **PDF export sets the limit.** A document has to be issued, and export took 101 s at 1,000 objects and 191 s at 2,000, against tectonic's fixed 300 s timeout. At 5,000 it hits the timeout. 1,000 leaves room for a slower machine or a busy one.
 - **Everything else is comfortable at 1,000.** Field edits and link checks stay fast up to 5,000. Opening, reloading and structural edits take several seconds at 5,000; see the tables below.
 - **Beyond the measurements:** a document much larger than this is hard to review as one piece, and it usually covers several components anyway.
 
@@ -123,15 +122,28 @@ Files are compared by blob id before anything is parsed, so the cost follows how
 
 Costs are at 5,000 objects.
 
-**Model resets.** Create, delete, move, undo and F5 still reset the grid model, 3.5–4.6 s under load. Most of that is Qt measuring every cell of every row, about 295,000 Python `data()` calls. The text-height cache already removed the description layout. Either measure rows in one pass of our own, or move structural edits to row inserts and removes.
+**Done after 0.5.2,** measured old → new on another machine (4 CPUs, Linux, offscreen) and not yet on the reference machine:
 
-**Reverse-link index.** The has-incoming filter scans every link in the repo for each object: 5–14 s depending on load. An active filter like that also re-runs after each field edit, which would undo the fast edit path.
+| At 5,000 objects | Old → new |
+|---|---|
+| F5 reload | 1.7 s → 0.5 s |
+| New object | 2.1 s → 0.9 s |
+| Open window, second in process | 3.3 s → 2.7 s |
+| Has-incoming filter | 1.9 s → 0.01 s |
+| History of an object, 5,000 commits: first | 5–8 s, window frozen → 13–16 s, window responds; 0.2 s in later sessions |
+| History of an object, 5,000 commits: later | 5–8 s → 0.2 s |
 
-**History walks.** `log_for_path` walks history until it finds 10 changes. With the History tab visible, selecting an object costs about 4.8 s when the object rarely changes (measured before this work). MCP `inspect_object` with history took 15 s under load. `link_index` shows how to avoid reading the large tree for every commit.
+- **Row heights** are measured by the grid itself, which remembers the height of each text at each width. Qt used to measure every cell of every row, about 295,000 Python `data()` calls.
+- **Incoming links** come from an index that each document keeps of its own links by target.
+- **History** keeps which files each commit changed, so only the first lookup reads the large trees.
+
+**Model resets.** Create, delete, move, undo and F5 still reset the grid model. Row inserts and removes would avoid that.
+
+**First history.** The first history in a very large repository reads every commit's trees, once per clone: the answers are kept in `.git/mellon-changes.json` (0.4 MB for 5,000 commits).
 
 **MCP.** The parse cache removed most of the cost of re-reading documents: `set_attribute` 4.9 s → 0.2 s, `trace` 10 s → 0.4 s, `show_object` 8.9 s → 0.4 s. The whole `outline` is 1 MB of JSON, too much for an agent to use, so it now takes `root` and `depth` and an agent can read one section at a time. The other reads have no pagination.
 
-**PDF export.** 58–126 s at 500 objects with the machine busy. On a mostly idle machine, with the installer's tectonic and TeX cache, it took 101 s at 1,000 and 191 s at 2,000, so it grows about linearly. At 5,000 it hits tectonic's fixed 300 s timeout, whose error message wrongly suggests a network problem. Whether it finishes at all without the timeout is unknown. This work didn't change it.
+**PDF export** was the slowest step until Typst replaced tectonic: 101 s at 1,000 objects and 191 s at 2,000 on the reference machine, and never finished at 5,000. On another machine (4 CPUs, Linux), tectonic took 268 s at 1,000 and Typst takes 1.4 s, 6.5 s at 5,000, and a tenth of that for the next export in the same session. Not yet measured on the reference machine.
 
 **Batch editor primitives.** Each editor call loads the document and writes its files on its own, so a bulk operation repeats that work.
 

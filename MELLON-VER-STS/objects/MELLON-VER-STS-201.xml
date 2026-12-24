@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-VER-STS-201">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: what the user does during a slow read must not leave old rows on screen.</attr>
+  <attr name="automated-tests">tests/test_gui_history.py::test_slow_history_says_so_and_then_shows
+tests/test_gui_history.py::test_selection_made_during_a_slow_read_is_the_one_shown
+tests/test_gui_history.py::test_commit_made_during_a_slow_read_is_shown</attr>
+  <description>Hold back the reading of an object's history and show the History tab. Expect the tab to say that it reads the history while the Document Editor responds. Select another object, and in a second run commit a change, before the history arrives. Expect the history of the object selected last, with the new commit.</description>
+</object>

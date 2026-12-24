@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-TRACE-SRS" next-object-number="246">
+<document id="MELLON-TRACE-SRS" next-object-number="247">
   <metadata>
     <title>Mellon Software Requirements: Links and Traceability</title>
     <author>Tobias Hallberg</author>
@@ -229,6 +229,7 @@
         <ref id="MELLON-TRACE-SRS-178"/>
         <ref id="MELLON-TRACE-SRS-179"/>
         <ref id="MELLON-TRACE-SRS-180"/>
+        <ref id="MELLON-TRACE-SRS-246"/>
       </ref>
     </ref>
     <ref id="MELLON-TRACE-SRS-181">

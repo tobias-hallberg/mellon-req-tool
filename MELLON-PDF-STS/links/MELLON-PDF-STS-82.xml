@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-PDF-STS-82">
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-121" type="verifies" ack="ba82a62"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-123" type="verifies" ack="ba82a62"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-124" type="verifies" ack="ba82a62"/>
+</links>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-137">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: one line, several lines and more than the limit.</attr>
+  <attr name="automated-tests">tests/test_gui_edits.py::test_inspector_text_field_grows_with_its_text_up_to_a_limit
+tests/test_gui_edits.py::test_inspector_text_field_saves_several_lines_on_ctrl_enter</attr>
+  <description>Put one, three and 100 lines in a text attribute's field in the Inspector. Expect the field to be higher for three lines than for one, and no higher than 8 lines need for 100. Type two lines with Enter between them and press Ctrl+Enter. Expect both lines saved.</description>
+</object>

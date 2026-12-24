@@ -11,6 +11,7 @@ with its documents list and opens documents (`document_selected`,
 from __future__ import annotations
 
 import html
+import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -41,7 +42,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...docmap import DocumentMap, MapBox, MapLayout, MapLine, PlacedLine, layout
+from ...docmap import (
+    DocumentMap,
+    Geometry,
+    MapBox,
+    MapLayout,
+    MapLine,
+    PlacedLine,
+    layout,
+)
 from ..theme import ThemeManager
 
 MIN_FIT_SCALE = 0.7
@@ -66,6 +75,39 @@ def _counts_text(box: MapBox) -> str:
 
 
 # --- items --------------------------------------------------------------------
+
+_PAD = 10.0  # between a box's border and its text
+
+
+def _box_fonts(base: QFont) -> tuple[QFont, QFont]:
+    """The fonts of a box's ID and of its small text, for the map's font."""
+    bold = QFont(base)
+    bold.setBold(True)
+    small = QFont(base)
+    small.setPointSizeF(max(base.pointSizeF() - 1, 7))
+    return bold, small
+
+
+def _counts_top(base: QFont) -> float:
+    """Where a box's object counts start: below its ID and its title."""
+    bold, _small = _box_fonts(base)
+    return _PAD + QFontMetricsF(bold).height() + 2 + QFontMetricsF(base).height() + 3
+
+
+# Requirements: MELLON-TRACE-SRS-204, MELLON-TRACE-SRS-240
+def _box_height(dmap: DocumentMap, base: QFont) -> float:
+    """The height that shows every box's counts whole, above its coverage."""
+    standard = Geometry()
+    fm = QFontMetricsF(_box_fonts(base)[1])
+    room = QRectF(0, 0, standard.box_width - 2 * _PAD, 10_000)
+    height = standard.box_height
+    for box in dmap.boxes:
+        if box.failed:
+            continue
+        counts = fm.boundingRect(room, int(Qt.TextFlag.TextWordWrap), _counts_text(box))
+        below = 4 if box.coverage_percent is None else fm.height() + 1 + _PAD
+        height = max(height, _counts_top(base) + counts.height() + below)
+    return math.ceil(height)
 
 
 class BoxItem(QGraphicsObject):
@@ -122,13 +164,10 @@ class BoxItem(QGraphicsObject):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(self._rect.adjusted(-3, -3, 3, 3), 8, 8)
 
-        pad = 10.0
+        pad = _PAD
         w = self._rect.width() - 2 * pad
         base = QFont(self._view.font())
-        bold = QFont(base)
-        bold.setBold(True)
-        small = QFont(base)
-        small.setPointSizeF(max(base.pointSizeF() - 1, 7))
+        bold, small = _box_fonts(base)
 
         # Top line: id, then OPEN tag and suspect badge on the right.
         right = self._rect.width() - pad
@@ -173,11 +212,12 @@ class BoxItem(QGraphicsObject):
             Qt.AlignmentFlag.AlignLeft,
             fm.elidedText(box.title or "(no title)", Qt.TextElideMode.ElideRight, w),
         )
-        y += fm.height() + 3
+        y = _counts_top(base)
         p.setFont(small)
         # MELLON-TRACE-SRS-240, -222: the combined coverage by the child
         # documents, in the bottom right corner.
         pct = box.coverage_percent
+        bottom = self._rect.height() - 4
         if self._view.show_coverage and pct is not None:
             text = _combined_text(box)
             tw = fm_small.horizontalAdvance(text) + 8
@@ -192,10 +232,11 @@ class BoxItem(QGraphicsObject):
             p.drawRoundedRect(r, 3, 3)
             p.setPen(QColor(t[token]))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
-            w -= tw + 4
+            # On the last line, below the counts' first one.
+            bottom = r.top()
         p.setPen(QColor(t["fg_2"]))
         p.drawText(
-            QRectF(pad, y, w, self._rect.height() - y - 4),
+            QRectF(pad, y, w, bottom - y),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
             _counts_text(box),
         )
@@ -441,7 +482,7 @@ class MapView(QGraphicsView):
     def set_map(self, dmap: DocumentMap) -> None:
         focused = self._focused
         self.dmap = dmap
-        self.placed = layout(dmap)
+        self.placed = layout(dmap, Geometry(box_height=_box_height(dmap, self.font())))
         scene = self.scene()
         self.boxes, self.lines, self.labels = {}, {}, {}
         self._hovered = self._focused = None

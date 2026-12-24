@@ -51,6 +51,10 @@ SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">'
     '<rect x="1" y="1" width="38" height="18" fill="none" stroke="black"/></svg>\n'
 )
+# A draw.io figure, so that an export starts draw.io.
+DRAWIO_SVG = SVG.replace(
+    "<svg ", '<svg content="&lt;mxfile&gt;&lt;diagram/&gt;&lt;/mxfile&gt;" ', 1
+)
 
 
 TABLE_XML = """  <table>
@@ -157,23 +161,15 @@ with open(pathlib.Path(log_dir) / (mode + ".log"), "a", encoding="utf-8") as log
 if "--version" in args or "-V" in args:
     print(mode + " 99.0.0", flush=True)
     sys.exit(0)
-if mode == "tectonic":
-    outdir = option(args, "-o", "--outdir")
-    for arg in args:
-        if arg.endswith(".tex"):
-            tex = pathlib.Path(arg)
-            target = pathlib.Path(outdir) if outdir else tex.parent
-            write_pdf(target / (tex.stem + ".pdf"))
-else:
-    output = option(args, "-o", "--output")
-    sources = [pathlib.Path(a) for a in args
-               if not a.startswith("-") and a != output and pathlib.Path(a).exists()]
-    for source in sources:
-        for svg in (sorted(source.glob("*.svg")) if source.is_dir() else [source]):
-            if output and output.lower().endswith(".pdf") and not source.is_dir():
-                write_pdf(output)
-            else:
-                write_pdf(pathlib.Path(output or svg.parent) / (svg.stem + ".pdf"))
+output = option(args, "-o", "--output")
+sources = [pathlib.Path(a) for a in args
+           if not a.startswith("-") and a != output and pathlib.Path(a).exists()]
+for source in sources:
+    for svg in (sorted(source.glob("*.svg")) if source.is_dir() else [source]):
+        if output and output.lower().endswith(".pdf") and not source.is_dir():
+            write_pdf(output)
+        else:
+            write_pdf(pathlib.Path(output or svg.parent) / (svg.stem + ".pdf"))
 sys.exit(0)
 '''
 
@@ -193,7 +189,7 @@ def child_env(home: Path, **extra: str | None) -> dict[str, str]:
         k: v
         for k, v in os.environ.items()
         if not k.startswith("GIT_")
-        and k not in ("CLAUDE_PROJECT_DIR", "MELLON_TECTONIC", "MELLON_DRAWIO")
+        and k not in ("CLAUDE_PROJECT_DIR", "MELLON_DRAWIO")
     }
     env.update(
         HOME=str(home),
@@ -313,13 +309,13 @@ def norm_text(text: str) -> str:
 
 
 def standin_programs(folder: Path, log_dir: Path) -> dict[str, str]:
-    """Write the stand-in typesetter and draw.io; return their env variables."""
+    """Write the stand-in draw.io; return its env variable."""
     folder.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
     script = folder / "standin.py"
     write_lf(script, STANDIN_SCRIPT)
     paths = {}
-    for mode in ("tectonic", "drawio"):
+    for mode in ("drawio",):
         if WINDOWS:
             prog = folder / f"{mode}.cmd"
             prog.write_text(
@@ -332,7 +328,7 @@ def standin_programs(folder: Path, log_dir: Path) -> dict[str, str]:
             write_lf(prog, f'#!/bin/sh\nexec "{sys.executable}" "{script}" {mode} "{log_dir}" "$@"\n')
             prog.chmod(0o755)
         paths[mode] = str(prog)
-    return {"MELLON_TECTONIC": paths["tectonic"], "MELLON_DRAWIO": paths["drawio"]}
+    return {"MELLON_DRAWIO": paths["drawio"]}
 
 
 # ---------------------------------------------------------------------------
@@ -646,7 +642,7 @@ def rich_template(tmp_path_factory, plain_template, ident_home) -> Path:
     """req-test plus a committed figure on VCU3-SRS-13 and table on VCU3-SRS-16."""
     dst = clone_of(plain_template, tmp_path_factory.mktemp("rich") / "repo")
     env = child_env(ident_home)
-    write_lf(dst / "VCU3-SRS" / "figures" / "VCU3-SRS-13.svg", SVG)
+    write_lf(dst / "VCU3-SRS" / "figures" / "VCU3-SRS-13.svg", DRAWIO_SVG)
     obj = dst / "VCU3-SRS" / "objects" / "VCU3-SRS-16.xml"
     write_lf(obj, obj.read_text(encoding="utf-8").replace("</object>", TABLE_XML + "</object>"))
     git(dst, "add", "-A", env=env)

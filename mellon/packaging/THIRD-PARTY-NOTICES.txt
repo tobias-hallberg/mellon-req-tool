@@ -28,10 +28,6 @@ lxml, libxml2, libxslt
     BSD-3-Clause (lxml), MIT (libxml2, libxslt)
     https://lxml.de/
 
-Jinja2, MarkupSafe
-    BSD-3-Clause
-    https://palletsprojects.com/
-
 MCP Python SDK (mcp)
     MIT
     https://github.com/modelcontextprotocol/python-sdk
@@ -44,11 +40,13 @@ OpenSSL (bundled with the Python runtime)
     Apache License 2.0
     https://www.openssl.org/
 
-Tectonic (tools\tectonic.exe)
-    MIT
-    https://tectonic-typesetting.github.io/
+Typst and typst-py (PDF export)
+    Apache License 2.0
+    https://typst.app/  https://github.com/messense/typst-py
+    Typst's own fonts are part of it, under free licences (OFL, GUST Font
+    License, Bitstream Vera).
 
-TeX resources in tools\tectonic-cache\ (LaTeX packages and fonts from the
-Tectonic bundle, e.g. Latin Modern)
-    Various free licences (LPPL, GUST Font License, OFL and others), as
-    recorded in each file's header and on https://ctan.org/
+IBM Plex Sans (the font of exported PDFs)
+    SIL Open Font License 1.1, (C) IBM Corp., Reserved Font Name "Plex"
+    https://github.com/IBM/plex
+    Licence text in _internal\mellon\templates\document\fonts\OFL.txt

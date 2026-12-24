@@ -440,7 +440,7 @@ def _close(w) -> None:
 
 
 def _block_external_programs(monkeypatch) -> list:
-    """Stub what could start another program (draw.io, tectonic, a viewer); record each attempt."""
+    """Stub what could start another program (draw.io, a viewer); record each attempt."""
     QtCore, QtGui, QtWidgets, QtTest = _qt()
     attempts = []
 
@@ -594,7 +594,6 @@ from tests.pdf_support import (  # noqa: E402
     gui,  # noqa: F401, F811 -- fixture
     id_positions,
     obj,
-    pdf_standin,
     write_doc,
 )
 
@@ -604,7 +603,6 @@ def test_pdf_srs_45_warning_before_save_dialog_for_a_broken_link(gui, tmp_path, 
     link problem is a broken outgoing link, the export warning is shown before
     the save dialog, and it is about that link."""
     root = _linked_repo(tmp_path / "repo", broken=True)
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.warning_choice = "export"
     gui.export(win, None)
@@ -618,7 +616,6 @@ def test_pdf_srs_45_no_warning_when_every_link_is_ok(gui, tmp_path, monkeypatch)
     """MELLON-PDF-SRS-45, other side: a document whose outgoing links are all OK
     goes straight to the save dialog, with no export warning."""
     root = _linked_repo(tmp_path / "repo", broken=False)
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.export(win, None)
     assert gui.kinds()[:1] == ["save"], f"expected the save dialog first: {gui.kinds()}"
@@ -644,7 +641,6 @@ def test_pdf_srs_49_warning_lists_at_most_10_links(gui, tmp_path, monkeypatch, c
     """MELLON-PDF-SRS-49: the export warning lists at most 10 of the document's
     suspect and broken outgoing links: all of them up to 10, and 10 of 11 or 25."""
     root, targets = _many_suspects_repo(tmp_path / "repo", count)
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.warning_choice = "cancel"
     gui.export(win, None)
@@ -666,7 +662,6 @@ def _suspect_repo(root: Path) -> Path:
 def test_pdf_srs_52_warning_offers_export_anyway_and_cancel(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-52: the export warning offers Export anyway and Cancel."""
     root = _suspect_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.warning_choice = "cancel"
     gui.export(win, None)
@@ -679,7 +674,6 @@ def test_pdf_srs_52_warning_offers_export_anyway_and_cancel(gui, tmp_path, monke
 def test_pdf_srs_52_cancel_is_the_default_button(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-52: Cancel is the export warning's default button."""
     root = _suspect_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.warning_choice = "cancel"
     gui.export(win, None)
@@ -690,7 +684,6 @@ def test_pdf_srs_52_enter_on_the_warning_ends_the_export(gui, tmp_path, monkeypa
     """MELLON-PDF-SRS-52 (with MELLON-PDF-SRS-37): pressing Enter on the export
     warning presses Cancel: the export ends with no save dialog and no file."""
     root = _suspect_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     out_dir = tmp_path / "exports"
     out_dir.mkdir()
     win = gui.open(root, "DOC")
@@ -704,7 +697,6 @@ def test_pdf_srs_52_export_anyway_goes_on_to_the_save_dialog(gui, tmp_path, monk
     """MELLON-PDF-SRS-52 (with MELLON-PDF-SRS-22): Export anyway goes on to the
     save dialog."""
     root = _suspect_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.warning_choice = "export"
     gui.export(win, None)

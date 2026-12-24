@@ -32,7 +32,7 @@ Mellon commits but never pulls, pushes, or merges. Sync with an external git cli
 
 Keep each document to **1,000 objects** or fewer, counting headings and information text. Split a larger specification into components, each with its own set of documents. An object can only link within its own document or to a declared parent, so requirements the components share belong in a common parent document.
 
-Nothing enforces the limit, and larger documents still work, more slowly. PDF export took 191 s at 2,000 objects against tectonic's 300 s timeout, and at 5,000 it doesn't finish. Opening or reloading a 5,000-object document takes several seconds. [SCALING.md](SCALING.md) has the numbers.
+Nothing enforces the limit, and larger documents still work, more slowly. Opening or reloading a 5,000-object document takes several seconds. [SCALING.md](SCALING.md) has the numbers.
 
 ## On-disk format
 
@@ -431,28 +431,27 @@ The History tab's **Compare with latest…** compares the whole document at the 
 **PDF export (Ctrl+E).** Export renders the document as it is on disk, including uncommitted edits.
 
 - **Cover and header:** they come from the manifest metadata. The revision label is the current issue.
-- **Attributes shown:** `type`, `status`, `priority`, and `verification-method`, when the object has them.
+- **Contents and headings:** the contents list three levels of headings with their page numbers. Every level is numbered.
+- **Objects:** each shows its id, its text with the line breaks as typed, and its attributes: `type`, `status`, `priority` and `verification-method`, when the object has them, by their labels. Sub-objects are indented under their object. An object id in the text is a link when the PDF shows that object.
+- **Tables:** captioned **Table N:** *description*, above the table. Header rows repeat on every page.
 - **Background job:** the export runs in the background, so the window stays usable.
-- **Figures:** draw.io desktop renders every attached figure to a cropped vector PDF in one run, and each prints as a numbered figure, scaled down to fit when it is large:
-  - On an ordinary object, the figure replaces the requirement text inside the card and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
+- **Figures:** each attached figure prints as a numbered vector figure, scaled down to fit when it is large:
+  - On an ordinary object, the figure replaces the text and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
   - On a heading or a table object, the figure follows the heading or the table, captioned **Figure N** only, since the description already prints there.
-  - A plain SVG (not made with draw.io) renders too.
-  - A figure draw.io can't render (an empty diagram, or one it writes no whole PDF for) or every figure when draw.io isn't installed prints a placeholder line instead, and a dialog lists the affected objects.
+  - draw.io desktop renders the figures made with draw.io, in one run. A plain SVG needs no draw.io.
+  - A draw.io figure with several pages prints its first page; a dialog and the cover say so.
+  - A figure that can't be drawn (an empty diagram, one that refers to other files, or each draw.io figure when draw.io isn't installed) prints a placeholder line instead, and a dialog lists the affected objects.
 - **Traceability:** a document that declares parent documents (Properties, Parents tab) ends with a numbered **Traceability** section on a new page. MCP `export_document` produces the same PDF.
   - A summary: how many objects link to a parent, the count of links in each state, and per parent how many of its objects are covered.
   - **Links to** *parents*: a link table with one row per object in outline order, headings excluded: the object id and each parent object it links to. An object without such a link shows *none*. The column heads repeat on every page.
-- **Suspect links are checked first.** The PDF shows no link states, so before the save dialog Export checks the document's outgoing links. If any are suspect or broken, a warning lists them (the first 10) with **Export anyway** and **Cancel** (the default). MCP `export_document` exports regardless and returns them in `suspect_links`.
+  - A link that isn't OK has its state beside it.
   - **Uncovered objects in** *parent*, per parent: the ids of its objects (headings excluded) that no object in this document links to. A parent that fails to load is named instead.
+- **What state the document is in:** the cover shows the issue with its date, or that there is none, and the latest commit. A box on the cover tells the reader about changes since the issue, uncommitted changes in the document or a parent, links to review, validation errors and missing figures. The page headers repeat the first two.
+- **You are warned first.** Before the save dialog, a warning names links that are suspect, broken or unknown (the first 10), uncommitted changes and validation errors, with **Export anyway** and **Cancel** (the default). MCP `export_document` exports regardless and returns `cover_notes` and `suspect_links`. Neither exports while a merge is in progress.
 
-Figures need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
+Figures made with draw.io need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
 
-Export needs the `tectonic` binary. Mellon looks for it in this order:
-
-1. `MELLON_TECTONIC`.
-2. `<exe-dir>\tools\` in the installed build, which ships tectonic and a pre-filled TeX cache so that export works offline.
-3. `PATH`.
-
-Apart from `MELLON_TECTONIC`, a program inside the repository being exported, or directly in the folder Mellon was started in, is never used, and a relative `PATH` entry is skipped: a program committed to a repository must not run on the machine of whoever exports it.
+Apart from draw.io for its own figures, export needs no other program, and it works offline.
 
 **Preferences.** The GUI remembers the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. They live in one INI file per user, never in the registry:
 
@@ -509,7 +508,7 @@ Composite tools that save AI clients many calls:
   - Without `commit_message`, commits stay explicit through `commit_changes`.
 - **Paths:**
   - `set_figure` reads `source_path`, and a relative path resolves against the repo root.
-  - `export_document` writes `out_path`. That path must end in `.pdf` and must not be inside `.git/`. Figures are rendered through draw.io desktop, as in the GUI. The tool returns `unrendered_figures` when figures were left out, plus `drawio_found: false` when draw.io isn't installed. A document with parents ends with the Traceability section, as in the GUI. The document's suspect and broken outgoing links come back in `suspect_links` (same entries as `suspects`); they don't stop the export.
+  - `export_document` writes `out_path`. That path must end in `.pdf` and must not be inside `.git/`. `rev` is a label shown beside the issue; one that names a commit is refused. The tool returns `unrendered_figures` when figures were left out, plus `drawio_found: false` when draw.io isn't installed. A document with parents ends with the Traceability section, as in the GUI. The document's suspect and broken outgoing links come back in `suspect_links` (same entries as `suspects`); they don't stop the export.
 
 Naming notes:
 
@@ -617,7 +616,7 @@ A document's issue is a lightweight git tag named `<doc-id>-issue-<n>`, for exam
 
 - **Format:** dot-separated numbers. Comparison is per component, so `1.10` is higher than `1.9`.
 - **Current issue:** the highest `<doc-id>-issue-*` tag reachable from HEAD. Tags that exist only on other branches don't count.
-- **Where it shows:** in the commit dialog, in the `current_issue` field of MCP `list_documents` / `show_document`, as the revision on the PDF cover, and as the versions the Compare dialog offers and opens with.
+- **Where it shows:** in the commit dialog, in the `current_issue` field of MCP `list_documents` / `show_document`, with its date on the PDF cover, and as the versions the Compare dialog offers and opens with.
 
 **Commit dialog fields:**
 
@@ -706,7 +705,7 @@ The two-commit structure is enforced by git: a commit can't contain its own hash
 
 The current hash follows git's history simplification. It is the same commit that `git log -1 --format=%h -- <object.xml> <figure.svg>` reports from HEAD, except that a commit changing only a file's mode doesn't count.
 
-Mellon keeps these answers in `.git/mellon-link-index.json`, so a new process needn't walk history again. It's a cache that is never committed, and deleting it is always safe: the next scan just takes longer. `mellon-check` ignores it and computes everything from scratch.
+Mellon keeps these answers in `.git/mellon-link-index.json`, so a new process needn't walk history again. It's a cache that is never committed, and deleting it is always safe: the next scan just takes longer. `mellon-check` ignores it and computes everything from scratch. The same goes for `.git/mellon-changes.json`, which the History tab keeps in large repositories: which files each commit changed.
 
 - **Merge commits keep acks valid.** Branch commits keep their hashes through a merge, whether fast-forward or `--no-ff`. A merge commit counts as a change only when its result differs from every parent, for example a conflict resolution that produced new text. Links to that object then turn SUSPECT, which is correct.
 - **Squash merges, rebases, and cherry-picks invalidate acks.** They create new commits with new hashes, so acks recorded on the branch no longer match, and those links read SUSPECT after the merge. Re-ack on the target branch. For this reason the team routine is merge commits only (see [TEAM.md](TEAM.md)).

@@ -134,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     # Before anything reads a preference.
     migrate_native_settings()
 
+    # One look on every platform: the native styles ignore parts of the theme
+    # (a dark window with light check boxes, say).
+    app.setStyle("Fusion")
     font = QFont()
     font.setFamilies(["Inter", "Segoe UI", "system-ui", "sans-serif"])
     font.setPointSize(10)
@@ -153,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     rc = app.exec()
     # A PDF export still running (the app was quit mid-export) finishes now,
     # while the interpreter and its temp folder are intact; left to Python's
-    # exit, the temp folder is deleted under tectonic and the PDF is lost.
+    # exit, the temp folder is deleted under the export and the PDF is lost.
     QThreadPool.globalInstance().waitForDone()
     return rc
 

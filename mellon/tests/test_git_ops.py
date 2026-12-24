@@ -7,6 +7,7 @@ real commit history lives in test_mcp_git.py.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -439,6 +440,32 @@ def test_log_for_path_several_paths_as_one_unit(tmp_git: Path) -> None:
         "edit A",
         "add A",
     ]
+
+
+def test_log_for_path_later_lookups_read_no_folder(tmp_git: Path) -> None:
+    """What each commit changed in a folder is kept, for every object in it."""
+    for text in ("one", "two", "three"):
+        _write(tmp_git, "DOC/objects/A.xml", text)
+        _write(tmp_git, "DOC/objects/B.xml", "same")
+        commit(tmp_git, text)
+    repo = pygit2.Repository(str(tmp_git))
+    assert len(log_for_path(repo, "DOC/objects/A.xml")) == 3
+
+    diffs: list[object] = []
+
+    class Counting:
+        def __init__(self, repo):
+            self._repo = repo
+
+        def __getattr__(self, name):
+            return getattr(self._repo, name)
+
+        def __getitem__(self, oid):
+            diffs.append(oid)
+            return self._repo[oid]
+
+    assert [e["message"] for e in log_for_path(Counting(repo), "DOC/objects/B.xml")] == ["one"]
+    assert diffs == []
 
 
 # --- last_commit_for_paths ----------------------------------------------
@@ -1233,3 +1260,91 @@ def test_store_srs_12_bare_repository_is_outside_a_work_tree(tmp_path):
     assert "work tree" in reason, reason
     assert str(tmp_path) + ")" not in reason, reason
 
+
+
+# --- answers about past commits kept on disk ----------------------------------
+
+
+@pytest.fixture
+def kept_changes(tmp_path, monkeypatch):
+    """A repository of 6 commits that each change DOC-1, one of which also adds
+    many objects; a history lookup keeps its answers after 3 new ones."""
+    from tests.pdf_support import SIG
+
+    from mellon import git_ops
+
+    monkeypatch.setattr(git_ops, "_SAVE_AFTER_CHANGES", 3)
+    monkeypatch.setattr(git_ops, "_SAVED_NAMES_LIMIT", 5)
+    git_ops.forget_changes()
+    repo = pygit2.init_repository(str(tmp_path / "repo"))
+    objects = tmp_path / "repo" / "DOC" / "objects"
+    objects.mkdir(parents=True)
+    for n in range(6):
+        (objects / "DOC-1.xml").write_text(f"version {n}")
+        if n == 2:
+            for extra in range(10, 20):
+                (objects / f"DOC-{extra}.xml").write_text("x")
+        repo.index.add_all()
+        parents = [] if repo.head_is_unborn else [repo.head.target]
+        repo.create_commit("HEAD", SIG, SIG, f"c{n}", repo.index.write_tree(), parents)
+    yield repo, tmp_path / "repo" / ".git" / "mellon-changes.json"
+    git_ops.forget_changes()
+
+
+def _history(repo, name="DOC-1"):
+    from mellon.git_ops import log_for_path
+
+    return [e["message"] for e in log_for_path(repo, f"DOC/objects/{name}.xml")]
+
+
+def test_history_answers_are_kept_for_the_next_process(kept_changes, monkeypatch):
+    from mellon import git_ops
+
+    repo, file = kept_changes
+    expected = [f"c{n}" for n in range(5, -1, -1)]
+    assert _history(repo) == expected
+    data = json.loads(file.read_text())
+    assert all(len(names) <= 5 for _old, _new, names in data["changes"])
+
+    git_ops.forget_changes()  # as in a new process
+    git_ops._load_changes(repo.path)
+    known = git_ops._changed_names[repo.path]
+    assert len(known) == len(data["changes"]) == 5  # not the commit with 11 names
+    assert _history(repo) == expected
+    assert _history(repo, "DOC-12") == ["c2"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"{", b"[]", b'{"version": 9, "changes": []}', b'{"version": 1}',
+     b'{"version": 1, "changes": [["zz", null, ["DOC-1.xml"]]]}',
+     b'{"version": 1, "changes": [[1, 2]]}'],
+)
+def test_unusable_kept_answers_are_skipped(kept_changes, content):
+    repo, file = kept_changes
+    file.write_bytes(content)
+    assert len(_history(repo)) == 6
+
+
+def test_the_ci_gate_ignores_kept_answers(kept_changes):
+    from mellon import git_ops
+    from mellon.link_index import current_hashes, from_scratch
+
+    repo, file = kept_changes
+    _history(repo)
+    data = json.loads(file.read_text())
+    data["changes"] = [[old, new, []] for old, new, _names in data["changes"]]  # wrong
+    file.write_text(json.dumps(data))
+    git_ops.forget_changes()
+    assert _history(repo) != [f"c{n}" for n in range(5, -1, -1)], "precondition: file is read"
+    with from_scratch():
+        assert current_hashes(repo, "DOC")["DOC-1"] == str(repo.head.target)[:7]
+
+
+def test_a_short_history_writes_no_file(tmp_path, kept_changes, monkeypatch):
+    from mellon import git_ops
+
+    repo, file = kept_changes
+    monkeypatch.setattr(git_ops, "_SAVE_AFTER_CHANGES", 200)
+    _history(repo)
+    assert not file.exists()

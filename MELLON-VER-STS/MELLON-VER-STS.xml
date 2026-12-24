@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-VER-STS" next-object-number="201">
+<document id="MELLON-VER-STS" next-object-number="202">
   <metadata>
     <title>Mellon Software Test Specification: Versions</title>
     <author>Tobias Hallberg</author>
@@ -121,6 +121,7 @@
         <ref id="MELLON-VER-STS-126"/>
         <ref id="MELLON-VER-STS-127"/>
         <ref id="MELLON-VER-STS-128"/>
+        <ref id="MELLON-VER-STS-201"/>
       </ref>
       <ref id="MELLON-VER-STS-73">
         <ref id="MELLON-VER-STS-129"/>

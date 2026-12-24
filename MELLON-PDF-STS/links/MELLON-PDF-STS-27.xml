@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <links source="MELLON-PDF-STS-27">
   <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-45" type="verifies" ack="034ecfd"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-46" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-47" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-48" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-53" type="verifies" ack="12aae94"/>
 </links>

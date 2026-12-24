@@ -1908,3 +1908,130 @@ def test_store_srs_27_document_unreadable_after_an_edit_stays_listed(tmp_path, m
     errors: list = []
     docs = svc.get_all_documents(load_errors=errors)
     assert "DOC" in docs or [e.doc_id for e in errors] == ["DOC"], (list(docs), errors)
+
+
+# --- export_status -------------------------------------------------------------
+
+
+@pytest.fixture
+def status_repo(tmp_path):
+    """SYS and its child SW, committed, with SW at issue 1."""
+    from tests.pdf_support import git_commit_all, obj, tag_issue, write_doc
+
+    root = tmp_path / "repo"
+    write_doc(root, "SYS", [obj("SYS-1", "Parent text.")])
+    write_doc(root, "SW", [obj("SW-1", "Child text.")], parents=["SYS"])
+    tag_issue(root, "SW", "1", git_commit_all(root, "first"))
+    return root
+
+
+def _export_status(root, doc_id="SW"):
+    return DocumentService(root).export_status(doc_id)
+
+
+def test_export_status_of_a_committed_issue(status_repo):
+    import pygit2
+
+    status = _export_status(status_repo)
+    head = str(pygit2.Repository(str(status_repo)).head.target)
+    assert status.issue == "1" and head.startswith(status.commit) and len(status.commit) >= 7
+    assert status.changed_since_issue is False
+    assert status.uncommitted is False and status.uncommitted_parents == ()
+    assert not status.link_states and status.validation_errors == 0
+
+
+def test_export_status_issue_date_is_the_committers_own_day(status_repo):
+    """23:30 on 1 March in UTC-5 is 2 March in UTC."""
+    import pygit2
+
+    from tests.pdf_support import tag_issue
+
+    repo = pygit2.Repository(str(status_repo))
+    author = pygit2.Signature("a", "a@example.invalid", 1_600_000_000, 0)
+    committer = pygit2.Signature("c", "c@example.invalid", 1_772_425_800, -300)
+    oid = repo.create_commit(
+        "HEAD", author, committer, "late", repo.head.peel().tree.id, [repo.head.target]
+    )
+    tag_issue(status_repo, "SW", "2", oid)
+    status = _export_status(status_repo)
+    assert (status.issue, status.issue_date) == ("2", "2026-03-01")
+
+
+def test_export_status_changed_since_issue_looks_at_the_document_only(status_repo):
+    from tests.pdf_support import git_commit_all, obj, write_doc
+
+    write_doc(status_repo, "SYS", [obj("SYS-1", "Parent text, revised.")])
+    git_commit_all(status_repo, "parent")
+    assert _export_status(status_repo).changed_since_issue is False
+    (status_repo / "group").mkdir()
+    (status_repo / "SW").rename(status_repo / "group" / "SW")
+    git_commit_all(status_repo, "move")
+    assert _export_status(status_repo).changed_since_issue is False
+    (status_repo / "group" / "SW" / "objects" / "SW-1.xml").write_text(
+        '<object id="SW-1"><attr name="type">Requirement</attr>'
+        "<description>Revised.</description></object>"
+    )
+    git_commit_all(status_repo, "child")
+    assert _export_status(status_repo).changed_since_issue is True
+
+
+def test_export_status_counts_document_files_only(status_repo):
+    """A PDF, a backup or a draw.io side file isn't a draft; an object file is,
+    even one that git ignores."""
+    folder = status_repo / "SW"
+    (folder / "figures").mkdir(exist_ok=True)
+    for name in ("SW.pdf", "objects/SW-1.xml.bak", "figures/.$SW-1.svg.bkp", "objects/notes.txt"):
+        (folder / name).write_text("x")
+    assert _export_status(status_repo).uncommitted is False
+    (status_repo / ".git" / "info").mkdir(exist_ok=True)
+    (status_repo / ".git" / "info" / "exclude").write_text("filters/\n")
+    (folder / "filters").mkdir()
+    (folder / "filters" / "mine.xml").write_text("x")
+    from mellon.git_ops import discover_repo, uncommitted_documents
+
+    repo, _ = discover_repo(status_repo)
+    assert uncommitted_documents(repo, {"SW": "SW", "SYS": "SYS"}) == {"SW"}
+
+
+@pytest.mark.parametrize("how", ["edited", "deleted"])
+def test_export_status_names_an_uncommitted_parent(status_repo, how):
+    import shutil
+
+    if how == "deleted":
+        shutil.rmtree(status_repo / "SYS")
+    else:
+        path = status_repo / "SYS" / "objects" / "SYS-1.xml"
+        path.write_text(path.read_text().replace("Parent", "PARENT"))
+    status = _export_status(status_repo)
+    assert status.uncommitted is False and status.uncommitted_parents == ("SYS",)
+
+
+def test_export_status_without_a_commit(tmp_path):
+    import pygit2
+
+    from tests.pdf_support import obj, write_doc
+
+    write_doc(tmp_path, "SW", [obj("SW-1", "Text.")])
+    pygit2.init_repository(str(tmp_path))
+    status = _export_status(tmp_path)
+    assert (status.commit, status.issue, status.uncommitted) == ("", "", True)
+    assert status.changed_since_issue is False
+
+
+def test_export_status_marks_what_it_could_not_check(status_repo, monkeypatch):
+    from mellon.git_ops import GitError
+    from mellon.service import document
+
+    def fail(*_a, **_k):
+        raise GitError("unreadable")
+
+    monkeypatch.setattr(document, "discover_repo", fail)
+    status = _export_status(status_repo)
+    assert status.uncommitted is None and status.uncommitted_parents is None
+    assert status.changed_since_issue is None
+
+
+def test_export_status_refuses_during_a_merge(status_repo):
+    (status_repo / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
+    with pytest.raises(ServiceError, match="in progress"):
+        _export_status(status_repo)

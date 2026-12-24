@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-136">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: the default must not undo the user's own width.</attr>
+  <attr name="automated-tests">tests/test_gui_grid_view_order.py::test_every_id_is_shown_in_full_and_long_text_gets_a_wide_column
+tests/test_gui_grid_view_order.py::test_a_width_the_user_sets_is_kept_over_the_default
+tests/test_gui_grid_view_order.py::test_reload_keeps_an_id_column_the_user_sized</attr>
+  <description>Open a document whose columns the user never sized. Expect the ID column to be wide enough for the longest object ID. Set the width of the ID column and of an attribute column and reload. Expect both widths as set.</description>
+</object>

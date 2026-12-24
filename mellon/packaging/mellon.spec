@@ -15,7 +15,7 @@ SLIM = os.environ.get("MELLON_PYI_SLIM", "1") != "0"
 # Optional .ico rendered from the branding SVG by build.ps1.
 ICON = os.environ.get("MELLON_ICON") or None
 
-# templates/syrs/*, gui/icons/*.svg, gui/branding/*.svg, py.typed, plus the
+# templates/document/* (with its fonts), gui/icons/*.svg, gui/branding/*.svg, py.typed, plus the
 # dist-info so importlib.metadata.version("mellon") resolves __version__.
 datas = collect_data_files("mellon") + copy_metadata("mellon")
 # pygit2._libgit2 is a compiled cffi module; its C-level import of

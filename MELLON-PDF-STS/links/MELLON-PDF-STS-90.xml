@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<links source="MELLON-PDF-STS-90">
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-89" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-90" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-91" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-94" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-95" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-102" type="verifies" ack="12aae94"/>
+  <link target-doc="MELLON-PDF-SRS" target-id="MELLON-PDF-SRS-103" type="verifies" ack="12aae94"/>
+</links>

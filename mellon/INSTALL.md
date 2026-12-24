@@ -29,11 +29,11 @@ GPL-3.0-or-later, © Tobias Hallberg.
 - **A clone of your requirements repository** on a local disk (not
   OneDrive or a network drive). It must be a full clone, not a shallow one.
 - **draw.io desktop** (<https://www.drawio.com/>), if you draw or export
-  figures. Mellon opens figures in it for editing, and PDF export uses it to
+  draw.io figures. Other SVG figures need nothing. Mellon opens figures in it for editing, and PDF export uses it to
   render them. The standard per-machine or per-user install is found
   automatically; anywhere else, set `MELLON_DRAWIO` to the path of
   `draw.io.exe`. Without it, Mellon still works: figures can't be edited from
-  Mellon and print as a placeholder line in PDFs.
+  Mellon, and draw.io figures print as a placeholder line in PDFs.
 
 ### Run the installer
 
@@ -57,7 +57,6 @@ What gets installed in `%LOCALAPPDATA%\Programs\Mellon`:
 |---|---|
 | `mellon.exe` | The GUI |
 | `mellon-mcp.exe` | The MCP server, a console program that your MCP client starts |
-| `tools\tectonic.exe`, `tools\tectonic-cache\` | Tectonic 0.17.0 and a pre-filled TeX cache, for PDF export |
 | `_internal\` | Python runtime, Qt and the other libraries |
 | `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `TEAM.md` | Licence texts and the team routine |
 
@@ -184,12 +183,9 @@ client collects that output.
 
 ### PDF export
 
-**Export** (Ctrl+E) in a Document Editor works offline. Mellon runs the bundled
-`tools\tectonic.exe` with the pre-filled `tools\tectonic-cache`. The export runs
-in the background, so the window stays usable while it works. Two environment
-variables override this setup: `MELLON_TECTONIC` (a different tectonic binary)
-and `TECTONIC_CACHE_DIR` (a different cache, which then needs internet for the
-first export). Figures are rendered by draw.io desktop (see [Before you
+**Export** (Ctrl+E) in a Document Editor works offline and needs no other
+program. It runs in the background, so the window stays usable while it works.
+draw.io figures are rendered by draw.io desktop (see [Before you
 install](#before-you-install)), which works offline too.
 
 ---
@@ -218,8 +214,6 @@ tests on Windows and Ubuntu; macOS is not covered by CI.
     libxcb-cursor0 libfontconfig1 libdbus-1-3
   ```
 
-- **tectonic** (optional, only for PDF export): see [PDF export
-  (tectonic)](#pdf-export-tectonic).
 - **draw.io desktop** (optional, for editing figures and rendering them in
   PDFs): found via `MELLON_DRAWIO`, the standard Windows install folders, or
   `drawio` / `draw.io` on `PATH`. The tests never run it.
@@ -250,7 +244,7 @@ Dependencies (bounds in `pyproject.toml`, exact versions in `uv.lock`):
 |---|---|---|
 | `lxml` | `>=6.1.0,<7` | Reading and writing XML |
 | `pygit2` | `>=1.19.2,<2` | Git (libgit2): commits, history, suspect links |
-| `jinja2` | `>=3.1,<4` | LaTeX templates for PDF export |
+| `typst` | `>=0.15.2,<0.16` | Typesetting for PDF export |
 | `mcp` | `>=1.27,<2` | MCP server (FastMCP; mcp 2.x removed it) |
 | `pyside6-essentials` | `>=6.11,<7` | GUI (QtCore, QtGui, QtWidgets, QtSvg only) |
 | `pytest`, `pytest-qt` (dev) | `>=9.0.3`, `>=4.4` | Tests |
@@ -273,7 +267,6 @@ uv run pytest
   make a missing fixture an error instead; CI does this.
 - On a machine without a display, run
   `QT_QPA_PLATFORM=offscreen uv run pytest`.
-- The PDF compile tests skip when tectonic can't be found.
 - The full suite takes several minutes.
 
 ### Run the apps
@@ -303,25 +296,6 @@ uv tool uninstall mellon
 - If the commands are not found, run `uv tool update-shell`.
 - To register with Claude Code, run this inside a requirements clone:
   `claude mcp add mellon -- mellon-mcp`.
-- PDF export from a tool install needs tectonic on `PATH` or `MELLON_TECTONIC`.
-
-### PDF export (tectonic)
-
-Mellon compiles PDFs with [tectonic](https://github.com/tectonic-typesetting/tectonic/releases).
-The installer ships version 0.17.0. Get a prebuilt binary from the releases
-page, or run `brew install tectonic` on macOS. Mellon looks for tectonic in this
-order:
-
-1. `MELLON_TECTONIC`: the full path to the binary.
-2. Frozen (installed) build only: `tools\tectonic.exe` next to the exe.
-3. `PATH`.
-
-Apart from `MELLON_TECTONIC`, a program inside the repository being exported, or directly in the folder Mellon was started in, is never used, and a relative `PATH` entry is skipped: a program committed to a repository must not run on the machine of whoever exports it. In a source checkout, set `MELLON_TECTONIC` or put tectonic on `PATH`.
-
-If a `tectonic-cache` folder sits next to the binary, Mellon uses it as
-`TECTONIC_CACHE_DIR`, unless you have set that variable yourself. Otherwise
-tectonic uses its own per-user cache, and the first export needs internet to
-download the TeX files.
 
 ### Environments created before 0.2
 
@@ -354,8 +328,7 @@ does not sign anything.
   reject. The script expects
   `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`. If it is somewhere else, pass
   `-Iscc <path to ISCC.exe>`.
-- Internet access to PyPI, the tectonic GitHub release and tectonic's TeX bundle
-  server.
+- Internet access to PyPI.
 - The release version set in `pyproject.toml` (`version`). The installer and its
   `AppVersion` take their version from it.
 
@@ -388,19 +361,17 @@ it from there for a quick test. Every run deletes and recreates `build\`.
    Qt. The software-OpenGL DLL and Qt's translations are dropped; set
    `MELLON_PYI_SLIM=0` to keep them. The script then runs
    `mellon-mcp.exe --version` as a smoke test.
-5. Downloads tectonic 0.17.0 (Windows x64 zip) from GitHub, checks its SHA-256
-   and unpacks it into `tools\`.
-6. Pre-warms `tools\tectonic-cache`: it clones `req-test.bundle` and exports
-   every fixture document to PDF with that tectonic, then compiles one line of
-   20 pt roman text for the font a page break inside a section heading needs.
-   This cache is what lets installed copies export offline.
-7. Copies `LICENSE`, `packaging\THIRD-PARTY-NOTICES.txt` and `TEAM.md` into the
+5. Exports a document of `req-test.bundle` to PDF with the frozen
+   `mellon-mcp.exe` (`packaging\smoke_export.py`), to check that the
+   typesetter, the template and its font are in the bundle.
+6. Copies `LICENSE`, `packaging\THIRD-PARTY-NOTICES.txt` and `TEAM.md` into the
    bundle.
-8. Runs Inno Setup on `packaging\mellon.iss`. The installer it produces:
+7. Runs Inno Setup on `packaging\mellon.iss`. The installer it produces:
    - installs per user to `%LOCALAPPDATA%\Programs\Mellon`, with no admin rights
      and no folder choice;
    - adds a Start-menu entry;
-   - removes the old `_internal\` on upgrade;
+   - removes the old `_internal\` on upgrade, and the `tools\` folder with the
+     separate typesetter that versions up to 0.5 brought;
    - leaves `PATH` unchanged.
 
    Never change the `AppId` in `mellon.iss`, because upgrades are matched on it.
@@ -459,8 +430,6 @@ them. Prefer a clean machine or VM for release builds.
 | Amber **Changed on disk** banner, and edits are refused | The files changed under the window (a pull, another window, the MCP server). Press F5 to reload. |
 | Claude Code shows `mellon` as failed | Usually Claude Code was started outside the clone's root, or the clone is shallow. To see the reason, run the server by hand from the clone's root (cmd): `"%LOCALAPPDATA%\Programs\Mellon\mellon-mcp.exe" --repo-root .`. It either prints the problem and exits, or logs `mellon-mcp serving …` and waits (press Ctrl+C). |
 | Setup can't replace files, or asks you to close applications | `mellon.exe` or `mellon-mcp.exe` is still running. Close Mellon, Claude Code and Claude Desktop, then run Setup again. |
-| PDF export: "tectonic binary not found" | Happens in developer and uv tool installs only. Install tectonic, or set `MELLON_TECTONIC` (see [PDF export (tectonic)](#pdf-export-tectonic)). |
-| PDF export: "The TeX support files aren't cached yet and couldn't be downloaded" | The cache in use is empty. Connect to the internet for one export. |
 | Linux: `Could not load the Qt platform plugin "xcb"` | Install the Qt runtime libraries from [Prerequisites](#prerequisites). |
 | `uv sync` in the outer folder says there is no `pyproject.toml` | `cd mellon` first; the Python project is one level down. |
 | `uv` not found right after installing it | Open a new shell. |

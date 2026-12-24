@@ -82,6 +82,9 @@ class LinkPicker(QDialog):
         self._list = QListView()
         self._list.setModel(self._proxy)
         self._list.setSelectionMode(QListView.SelectionMode.SingleSelection)
+        # Long texts end in "…" instead of making the list scroll sideways.
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._list.doubleClicked.connect(lambda _ix: self.accept())
         self._search.textChanged.connect(self._on_search_changed)
 

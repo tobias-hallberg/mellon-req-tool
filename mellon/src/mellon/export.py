@@ -1,34 +1,37 @@
-"""LaTeX/PDF export.
+"""PDF export.
 
-End-to-end pipeline: ``Document`` → Jinja2-rendered LaTeX → ``tectonic`` → PDF
-bytes. The template is bundled in ``mellon/templates/syrs/`` (``main.tex.j2``
-+ ``syrs.cls``); both are written into the temp dir before tectonic runs so
-``\\documentclass{syrs}`` resolves locally.
+``pdf`` turns a ``Document`` into the bytes of a PDF: ``build_content``
+collects what the PDF shows as plain data, and ``typeset`` hands that data to
+the Typst template in ``mellon/templates/document/``. Typst runs inside this
+process (the ``typst`` package), so an export starts no program apart from
+draw.io, for the figures, and needs no network.
 
-Jinja2 uses custom delimiters so LaTeX's own ``{}`` and ``%`` cannot collide:
-``((* ... *))`` for blocks, ``((( ... )))`` for variables, ``((# ... #))`` for
-comments.
+The data reaches the template as JSON and is placed as strings. Text from a
+document is therefore never read as markup or code, and nothing here escapes
+anything.
 """
 
 from __future__ import annotations
 
-import os
+import functools
+import json
+import re
 import shutil
-import subprocess
-import sys
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from importlib.resources import files as _resource_files
 from pathlib import Path, PurePosixPath
+from typing import Any
 
-import jinja2
-
-from . import drawio, programs
-from .schema import Document, OutlineNode, RequirementObject, Table
-
-_BLOCK_START, _BLOCK_END = "((* ", " *))"
-_VAR_START, _VAR_END = "(((", ")))"
-_COMMENT_START, _COMMENT_END = "((# ", " #))"
+from . import drawio
+from .schema import (
+    Document,
+    OutlineNode,
+    RequirementObject,
+    Table,
+    attribute_display_name,
+)
 
 # Requirements: MELLON-PDF-SRS-125
 _DEFAULT_ATTRS: tuple[str, ...] = (
@@ -38,154 +41,126 @@ _DEFAULT_ATTRS: tuple[str, ...] = (
     "verification-method",
 )
 
-# Requirements: MELLON-PDF-SRS-135
-_LATEX_ESCAPE: dict[str, str] = {
-    "\\": r"\textbackslash{}",
-    "&": r"\&",
-    "%": r"\%",
-    "$": r"\$",
-    "#": r"\#",
-    "_": r"\_",
-    "{": r"\{",
-    "}": r"\}",
-    "~": r"\textasciitilde{}",
-    "^": r"\textasciicircum{}",
-}
+# An object is kept on one page while it is estimated to take at most this many
+# lines. A longer one may break: kept whole, it could run off the page.
+_WHOLE_LINES = 24
+_CHARS_PER_LINE = 85
 
-# Single-pass translation: each char is replaced exactly once, so a
-# backslash's replacement (which itself contains `{}`) doesn't get
-# re-escaped on a later pass.
-_LATEX_TRANSLATE = str.maketrans(_LATEX_ESCAPE)
+# A longer word than this may not fit on a line, so it may break.
+_LONGEST_WORD = 60
 
-# Requirements: MELLON-PDF-SRS-114
-_HEADING_BY_DEPTH: dict[int, str] = {
-    1: r"\syrssection",
-    2: r"\syrssubsection",
-    3: r"\syrssubsubsection",
-    4: r"\syrsparagraph",
-}
-
-
-# Requirements: MELLON-PDF-SRS-135
-def escape_latex(s: str) -> str:
-    """Escape LaTeX-significant characters in arbitrary text."""
-    return s.translate(_LATEX_TRANSLATE)
+# A text attribute at most this long prints on the line the other attributes
+# share; a longer one gets a paragraph of its own.
+_SHORT_VALUE = 60
 
 
 def _one_line(s: str) -> str:
     """Collapse all whitespace runs (newlines included) to single spaces.
 
-    For text that LaTeX sets on one line — headings, table captions and
-    cells, cover metadata. A blank line there is a ``\\par``, which breaks
-    the non-``\\long`` macros it lands in (``\\addcontentsline``,
-    ``\\textbf``).
+    For text that is set as one line of text: headings, captions, cover
+    metadata.
     """
     return " ".join(s.split())
 
 
-def _heading_macro(depth: int) -> str:
-    """LaTeX sectioning macro for an outline node at ``depth`` (1-based)."""
-    return _HEADING_BY_DEPTH.get(depth, r"\subparagraph")
+# Requirements: MELLON-PDF-SRS-137, MELLON-PDF-SRS-139
+def _breakable(s: str, longest: int) -> list[Any]:
+    """``s`` with a ``None`` wherever a word longer than ``longest`` may break.
+
+    A word wider than its line would otherwise run off the page, or into the
+    next table cell. The template breaks there without printing a hyphen.
+    """
+    out: list[Any] = []
+    at = 0
+    for m in re.finditer(rf"\S{{{longest + 1},}}", s):
+        # After a separator first; inside what is still too long between them.
+        for piece in re.finditer(r"[^_/\\.,;:=]*[_/\\.,;:=]*", m.group()):
+            for i in range(piece.start(), piece.end(), longest):
+                if i:
+                    out += [s[at:m.start() + i], None]
+                    at = m.start() + i
+    out.append(s[at:])
+    return out
 
 
-# Requirements: MELLON-PDF-SRS-146
-_COL_ALIGN: dict[str, str] = {"left": "l", "center": "c", "right": "r"}
+def _lines(s: str) -> int:
+    """About how many printed lines ``s`` takes across the page."""
+    return sum(1 + len(line) // _CHARS_PER_LINE for line in s.split("\n"))
 
 
-# Requirements: MELLON-PDF-SRS-141, MELLON-PDF-SRS-145, MELLON-PDF-SRS-146
-def render_table_latex(table: Table) -> str:
-    """Render a ``Table`` to a LaTeX ``longtable`` with booktabs rules.
+# Requirements: MELLON-PDF-SRS-141, MELLON-PDF-SRS-145, MELLON-PDF-SRS-146, MELLON-PDF-SRS-147
+def _table_content(table: Table) -> dict[str, Any]:
+    """Template input for a table: column alignments, and cells in reading order.
 
-    Page-breaks across "very big" tables via ``longtable``; merged cells become
-    ``\\multicolumn`` (colspan) and ``\\multirow`` (rowspan). Header rows are
-    bolded, and a ``\\midrule`` follows the last of them. The leading header
-    rows (those before the first body row) end with a ``\\midrule`` too and
-    repeat at the top of every page (``\\endhead``), unless a rowspan reaches
-    from them into the rows below.
-
-    Cell text is escaped here, so the returned string is inserted into the
-    template verbatim (NOT through ``escape_latex`` again). A geometrically
-    consistent table is assumed (the loader/editor guarantee it); spans are
-    clamped defensively so a stray hand-edited value can't desync the columns.
+    ``head`` holds the cells of the leading header rows (those before the
+    first body row), which repeat at the top of each page the table continues
+    onto. It is empty when no body row follows them, or when a merged cell
+    reaches from them into the rows below; those rows then come first in
+    ``body``. Spans are clamped to the table, so that a table built in memory
+    can't stop an export (the loader and the editor refuse such a table).
     """
     ncols = len(table.columns)
-    if ncols == 0:
-        return ""
-    aligns = [_COL_ALIGN.get(col.align, "l") for col in table.columns]
-
-    last_header = -1
-    for i, row in enumerate(table.rows):
-        if row.header:
-            last_header = i
-    # MELLON-PDF-SRS-147: the leading header rows (rows[:lead]) repeat,
-    # whatever header rows come later, when a body row follows them.
-    lead = next(
-        (i for i, row in enumerate(table.rows) if not row.header),
-        len(table.rows),
-    )
-    repeat_header = 0 < lead < len(table.rows)
-
-    body: list[str] = []
-    # Rowspans still covering rows below: each {col, width, remaining}.
-    active: list[dict] = []
+    nrows = len(table.rows)
+    # The capitals that fit in a column's equal share of the page, 467 pt wide
+    # with 13 pt of each column as padding.
+    longest = max(int((467 / max(ncols, 1) - 13) / 6), 4)
+    lead = next((i for i, row in enumerate(table.rows) if not row.header), nrows)
+    repeats = 0 < lead < nrows
+    cells: list[list[dict[str, Any]]] = []
+    covered = [0] * ncols  # rows each column is still covered by a cell above
     for r, row in enumerate(table.rows):
-        entries: list[str] = []
-        new_spans: list[dict] = []
+        out: list[dict[str, Any]] = []
+        texts = iter(row.cells)
         c = 0
-        cell_iter = iter(row.cells)
         while c < ncols:
-            covering = next((s for s in active if s["col"] == c), None)
-            if covering is not None:
-                # Column(s) owned by a \multirow opened above: emit a blank
-                # placeholder of the same width to keep the column count.
-                width = covering["width"]
-                entries.append(
-                    rf"\multicolumn{{{width}}}{{{aligns[c]}}}{{}}"
-                    if width > 1
-                    else ""
-                )
-                c += width
+            if covered[c]:
+                covered[c] -= 1
+                c += 1
                 continue
-            try:
-                cell = next(cell_iter)
-            except StopIteration:
-                break  # geometry guarantees this won't happen for valid tables
-            cs = min(max(cell.colspan, 1), ncols - c)
-            rs = max(cell.rowspan, 1)
-            text = escape_latex(_one_line(cell.text))
-            if row.header and text:
-                text = rf"\textbf{{{text}}}"
-            content = rf"\multirow{{{rs}}}{{*}}{{{text}}}" if rs > 1 else text
-            if cs > 1:
-                entries.append(rf"\multicolumn{{{cs}}}{{{aligns[c]}}}{{{content}}}")
-            else:
-                entries.append(content)
-            if rs > 1:
-                new_spans.append({"col": c, "width": cs, "remaining": rs - 1})
-            c += cs
-        line = " & ".join(entries)
-        # The `\\` ending the previous row (and booktabs' `\toprule` /
-        # `\midrule`) look past whitespace for an optional `[...]` or a `*`,
-        # so a row whose first cell starts with either would be swallowed
-        # as an argument. An empty group ends that lookahead.
-        if line.lstrip().startswith(("[", "*")):
-            line = "{}" + line
-        body.append("  " + line + r" \\")
-        for s in active:
-            s["remaining"] -= 1
-        active = [s for s in active if s["remaining"] > 0] + new_spans
-        # A \multirow still open would be cut off from its rows below.
-        head_end = repeat_header and r == lead - 1 and not active
-        if r == last_header or head_end:
-            body.append(r"\midrule")
-        if head_end:
-            body.append(r"\endhead")
+            cell = next(texts, None)
+            free = 1
+            while c + free < ncols and not covered[c + free]:
+                free += 1
+            width = min(max(cell.colspan, 1), free) if cell else 1
+            height = min(max(cell.rowspan, 1), nrows - r) if cell else 1
+            if r < lead < r + height:
+                repeats = False
+            out.append({
+                "text": _breakable(cell.text if cell else "", longest * width),
+                "colspan": width,
+                "rowspan": height,
+                "header": row.header,
+            })
+            for k in range(c, c + width):
+                covered[k] = height - 1
+            c += width
+        cells.append(out)
+    head = cells[:lead] if repeats else []
+    body = cells[lead:] if repeats else cells
+    return {
+        "columns": [
+            c.align if c.align in ("left", "center", "right") else "left"
+            for c in table.columns
+        ],
+        "head": [cell for row in head for cell in row],
+        "body": [cell for row in body for cell in row],
+    }
 
-    lines = [rf"\begin{{longtable}}{{{''.join(aligns)}}}", r"\toprule"]
-    lines.extend(body)
-    lines.append(r"\bottomrule")
-    lines.append(r"\end{longtable}")
-    return "\n".join(lines)
+
+def _table_lines(table: Table) -> int:
+    """About how many printed lines ``table`` takes, padding included."""
+    width = max(_CHARS_PER_LINE // max(len(table.columns), 1), 1)
+    return sum(
+        1.6 + max(
+            (
+                sum(len(line) // (width * max(c.colspan, 1)) for line in c.text.split("\n"))
+                + c.text.count("\n")
+                for c in row.cells
+            ),
+            default=0,
+        )
+        for row in table.rows
+    ).__ceil__()
 
 
 # Requirements: MELLON-PDF-SRS-109
@@ -198,6 +173,11 @@ def _flatten_outline(
         out.append((depth, node.ref_id))
         out.extend(_flatten_outline(node.children, depth + 1))
     return out
+
+
+def outline_ids(doc: Document) -> list[str]:
+    """The ids of the objects in the outline, in outline order."""
+    return [ref_id for _, ref_id in _flatten_outline(doc.outline)]
 
 
 # Requirements: MELLON-PDF-SRS-75
@@ -220,7 +200,7 @@ def unrendered_figures(
     """Ids of exported objects whose attached figure the PDF leaves out.
 
     ``figures`` is the obj_id → rendered-file map handed to
-    ``render_latex``; ``None`` means nothing was rendered. Outline order,
+    ``build_content``; ``None`` means nothing was rendered. Outline order,
     without duplicates; objects outside the outline aren't exported, so
     they're not listed. Empty means nothing is missing — the GUI/MCP export
     can warn when it isn't.
@@ -236,85 +216,249 @@ def unrendered_figures(
     return list(dict.fromkeys(ids))
 
 
-# Requirements: MELLON-PDF-SRS-73, MELLON-PDF-SRS-109, MELLON-PDF-SRS-122
-def _build_items(
-    doc: Document,
-    attrs: tuple[str, ...],
-    figures: Mapping[str, str] | None = None,
-) -> list[dict[str, object]]:
-    """Pre-flatten the outline into per-row template inputs.
-
-    Each entry has:
-        depth   — 1-based outline depth
-        ref_id  — referenced object id
-        obj     — the RequirementObject, or None if missing
-        kv      — list of (key, value) pairs for the requested attrs that are
-                  actually present and non-empty on the object
-        figure_file — the rendered figure (a file next to the .tex), or ""
-        figure_note — placeholder text for a figure that wasn't rendered, or ""
-    """
-    rendered = figures or {}
-    items: list[dict[str, object]] = []
-    for depth, ref_id in _flatten_outline(doc.outline):
-        obj = doc.objects.get(ref_id)
-        if obj is None:
-            items.append({
-                "depth": depth,
-                "ref_id": ref_id,
-                "obj": None,
-                "kv": [],
-                "figure_file": "",
-                "figure_note": "",
-            })
-            continue
-        kv = [(k, obj.attrs[k]) for k in attrs if obj.attrs.get(k)]
-        figure_file = rendered.get(ref_id, "") if obj.figure_path else ""
-        item: dict[str, object] = {
-            "depth": depth,
-            "ref_id": ref_id,
-            "obj": obj,
-            "kv": kv,
-            "figure_file": figure_file,
-            "figure_note": "" if figure_file else _figure_note(obj),
-        }
-        if obj.table is not None:
-            item["table_latex"] = render_table_latex(obj.table)
-        items.append(item)
-    return items
-
-
 def _is_heading(obj: RequirementObject) -> bool:
     return obj.attrs.get("type") == "Heading"
 
 
+class _Ids:
+    """Finds the object IDs that a text names, and which of them this PDF shows."""
+
+    def __init__(self, doc: Document) -> None:
+        self.shown = {
+            ref_id for _, ref_id in _flatten_outline(doc.outline)
+            if ref_id in doc.objects
+        }
+        targets = {link.target_doc for links in doc.links.values() for link in links}
+        docs = sorted({doc.id, *doc.parents, *targets}, key=len, reverse=True)
+        names = "|".join(map(re.escape, docs))
+        self._pattern = re.compile(rf"(?<![\w-])(?:{names})-\d+(?![\w-])")
+
+    def ref(self, obj_id: str) -> dict[str, Any]:
+        return {"ref": obj_id, "here": obj_id in self.shown}
+
+    # Requirements: MELLON-PDF-SRS-105
+    def run(self, text: str) -> list[Any]:
+        """``text`` as strings with a ``{"ref", "here"}`` part for each object ID.
+
+        The template keeps an ID on one line, so that a search finds it, and
+        links it to the object when the PDF shows the object.
+        """
+        out: list[Any] = []
+        at = 0
+        for m in self._pattern.finditer(text):
+            if m.start() > at:
+                out += _breakable(text[at:m.start()], _LONGEST_WORD)
+            out.append(self.ref(m.group()))
+            at = m.end()
+        if at < len(text):
+            out += _breakable(text[at:], _LONGEST_WORD)
+        return out
+
+
+# Requirements: MELLON-PDF-SRS-109, MELLON-PDF-SRS-114, MELLON-PDF-SRS-115, MELLON-PDF-SRS-116,
+#   MELLON-PDF-SRS-122, MELLON-PDF-SRS-123, MELLON-PDF-SRS-124, MELLON-PDF-SRS-143
+def _build_items(
+    doc: Document,
+    attrs: tuple[str, ...],
+    figures: Mapping[str, str],
+    ids: _Ids,
+) -> list[dict[str, Any]]:
+    """The objects in outline order, as the template takes them.
+
+    A heading's ``level`` is one more than the number of headings it is under,
+    so its number extends the number of the heading above it. ``indent`` counts
+    the objects other than headings that an object is under.
+    """
+    schema = {a.name: a for a in doc.attributes}
+    items: list[dict[str, Any]] = []
+    tables = 0
+    # Ancestors as (level, indent) for the children of each outline depth.
+    under: list[tuple[int, int]] = [(1, 0)]
+    for depth, ref_id in _flatten_outline(doc.outline):
+        del under[depth:]
+        level, indent = under[-1]
+        obj = doc.objects.get(ref_id)
+        if obj is None:
+            under.append((level, indent))
+            continue
+        figure = figures.get(ref_id) if obj.figure_path else None
+        item: dict[str, Any] = {
+            "id": ref_id,
+            "figure": figure,
+            "note": "" if figure else _figure_note(obj),
+        }
+        items.append(item)
+        if _is_heading(obj):
+            item |= {
+                "kind": "heading",
+                "level": level,
+                "title": _breakable(_one_line(obj.description), 40),
+            }
+            under.append((level + 1, indent))
+            continue
+        under.append((level, indent + 1))
+        short: list[tuple[str, str]] = []
+        long: list[tuple[str, list[Any]]] = []
+        lines = _lines(obj.description)
+        for name in attrs:
+            value = obj.attrs.get(name, "").strip()
+            if not value:
+                continue
+            known = schema.get(name)
+            label = attribute_display_name(name, known)
+            if len(value) <= _SHORT_VALUE and "\n" not in value:
+                short.append((label, value))
+            else:
+                long.append((label, ids.run(value)))
+                lines += _lines(value)
+        table = None
+        text = obj.description
+        if obj.table is not None and obj.table.columns:
+            tables += 1
+            table = _table_content(obj.table) | {"number": tables}
+            lines += _table_lines(obj.table)
+            text = _one_line(text)
+        elif figure:
+            text = _one_line(text)
+        item |= {
+            "kind": "object",
+            "indent": min(indent, 6),
+            "text": ids.run(text),
+            "short": short,
+            "long": long,
+            "table": table,
+            "whole": lines <= (_WHOLE_LINES if not figure else 6),
+        }
+    return items
+
+
+@dataclass(frozen=True)
+class ExportStatus:
+    """What state a document is in when it is exported, as its PDF states it.
+
+    `DocumentService.export_status` works it out. ``None`` in a field that
+    can be ``None`` means that Mellon couldn't check it, never that all is
+    well.
+    """
+
+    issue: str = ""  # the current issue; "" when there is none
+    issue_date: str = ""
+    changed_since_issue: bool | None = False
+    commit: str = ""  # the latest commit; "" in a repository without one
+    uncommitted: bool | None = False
+    uncommitted_parents: tuple[str, ...] | None = ()
+    # The outgoing links that aren't OK: (source id, target doc, target id) →
+    # "suspect", "broken" or "unknown".
+    link_states: Mapping[tuple[str, str, str], str] = field(default_factory=dict)
+    validation_errors: int = 0
+
+    def link_counts(self) -> dict[str, int]:
+        """How many outgoing links are suspect, broken and unknown."""
+        states = list(self.link_states.values())
+        return {s: states.count(s) for s in ("suspect", "broken", "unknown")}
+
+
+def _count(n: int, one: str, many: str = "") -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+# Requirements: MELLON-PDF-SRS-89, MELLON-PDF-SRS-90, MELLON-PDF-SRS-91, MELLON-PDF-SRS-92,
+#   MELLON-PDF-SRS-94, MELLON-PDF-SRS-95, MELLON-PDF-SRS-96
+def cover_notes(
+    status: ExportStatus | None, *, undrawn: int = 0, cut: int = 0
+) -> list[str]:
+    """What the cover page says a reader must know before relying on the PDF.
+
+    ``undrawn`` figures are left out, and ``cut`` ones show one of several
+    pages. Empty for a document with nothing to say.
+    """
+    notes: list[str] = []
+    if status is not None:
+        unchecked: list[str] = []
+        if status.changed_since_issue:
+            notes.append(f"The document has changed since issue {status.issue}.")
+        elif status.changed_since_issue is None:
+            unchecked.append("whether the document has changed since its issue")
+        if status.uncommitted:
+            notes.append("This PDF includes uncommitted changes.")
+        elif status.uncommitted is None:
+            unchecked.append("whether the document has uncommitted changes")
+        if status.uncommitted_parents:
+            notes.append(
+                "The Traceability section includes uncommitted changes in "
+                + ", ".join(status.uncommitted_parents) + "."
+            )
+        elif status.uncommitted_parents is None:
+            unchecked.append("whether a parent document has uncommitted changes")
+        if unchecked:
+            notes.append("Mellon couldn't check " + ", or ".join(unchecked) + ".")
+        if status.link_states:
+            counts = status.link_counts()
+            notes.append(
+                "Outgoing links to review: "
+                + ", ".join(f"{n} {state}" for state, n in counts.items()) + "."
+            )
+        if status.validation_errors:
+            notes.append(f"The document has {_count(status.validation_errors, 'validation error')}.")
+    missing = []
+    if undrawn:
+        missing.append(_count(undrawn, "figure isn't drawn", "figures aren't drawn"))
+    if cut:
+        missing.append(_count(cut, "figure shows", "figures show") + " only one of several pages")
+    if missing:
+        notes.append("This PDF is incomplete: " + ", and ".join(missing) + ".")
+    return notes
+
+
+# Requirements: MELLON-PDF-SRS-102, MELLON-PDF-SRS-103
+def _page_notes(status: ExportStatus | None) -> str:
+    """What each page header says about the state, as pages are passed on
+    without the cover."""
+    if status is None:
+        return ""
+    return "  ·  ".join(filter(None, [
+        f"Changed since issue {status.issue}" if status.changed_since_issue else "",
+        "Includes uncommitted changes" if status.uncommitted else "",
+    ]))
+
+
 # Requirements: MELLON-PDF-SRS-163, MELLON-PDF-SRS-164, MELLON-PDF-SRS-167, MELLON-PDF-SRS-170,
-#   MELLON-PDF-SRS-172
+#   MELLON-PDF-SRS-169, MELLON-PDF-SRS-172
 def _build_trace(
-    doc: Document, parents: Mapping[str, Document]
-) -> dict[str, object]:
+    doc: Document,
+    parents: Mapping[str, Document],
+    ids: _Ids,
+    link_states: Mapping[tuple[str, str, str], str],
+) -> dict[str, Any]:
     """Template inputs for the Traceability section.
 
     ``rows`` has one ``{"id", "targets"}`` per non-heading object in outline
     order, ``targets`` being the ids its links point at in declared parent
-    documents. ``uncovered`` has one entry per declared parent: the ids of
+    documents, each with its link state when that isn't OK. ``uncovered`` has one entry per declared parent: the ids of
     its non-heading objects that no object of ``doc`` links to (as
     ``coverage_report`` counts them), or ``missing`` when the parent isn't
     in ``parents``. ``summary`` is a few plain-text lines of counts.
     """
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     n_objects = n_traced = 0
     for _, ref_id in _flatten_outline(doc.outline):
         obj = doc.objects.get(ref_id)
         if obj is None or _is_heading(obj):
             continue
         targets = [
-            link.target_id
+            {
+                **(
+                    ids.ref(link.target_id) if link.target_doc == doc.id
+                    else {"ref": link.target_id, "here": False}
+                ),
+                "state": link_states.get((ref_id, link.target_doc, link.target_id), ""),
+            }
             for link in doc.links.get(ref_id, ())
             if link.target_doc in doc.parents
         ]
         n_objects += 1
         n_traced += bool(targets)
-        rows.append({"id": ref_id, "targets": targets})
+        rows.append({"id": ids.ref(ref_id), "targets": targets})
     # Coverage counts every link into a parent, outlined source or not.
     linked = {
         (link.target_doc, link.target_id)
@@ -322,12 +466,14 @@ def _build_trace(
         for link in link_list
     }
 
-    uncovered: list[dict[str, object]] = []
+    uncovered: list[dict[str, Any]] = []
     summary = [f"{n_traced} of {n_objects} objects link to a parent document."]
     for pid in doc.parents:
         parent = parents.get(pid)
         if parent is None:
-            uncovered.append({"doc_id": pid, "missing": True, "ids": []})
+            uncovered.append(
+                {"id": pid, "name": _breakable(pid, 30), "missing": True, "ids": []}
+            )
             continue
         candidates = [
             obj
@@ -339,7 +485,8 @@ def _build_trace(
         ]
         missing = [obj for obj in candidates if (pid, obj.id) not in linked]
         uncovered.append({
-            "doc_id": pid,
+            "id": pid,
+            "name": _breakable(pid, 30),
             "missing": False,
             "ids": [obj.id for obj in missing],
         })
@@ -347,276 +494,236 @@ def _build_trace(
             f"{pid}: {len(candidates) - len(missing)} of {len(candidates)} "
             "objects have a link from this document."
         )
+    longest = max(
+        (len(i) for row in rows for i in (row["id"]["ref"], *(t["ref"] for t in row["targets"]))),
+        default=0,
+    )
     return {
-        "parent_ids": list(doc.parents),
+        "parents": [_breakable(pid, 30) for pid in doc.parents],
         "rows": rows,
         "uncovered": uncovered,
         "summary": summary,
+        # Two columns of rows when the IDs are short enough for it.
+        "wide": longest > 24,
     }
 
 
-_TEMPLATE_FILE = "main.tex.j2"
-_CLASS_FILE = "syrs.cls"
+_TEMPLATE_DIR = "templates/document"
+_TEMPLATE_FILE = "document.typ"
 
 
-def _read_bundled(name: str) -> str:
-    """Read a bundled file from ``mellon/templates/syrs/`` as text.
-
-    Anchors on the ``mellon`` package and navigates into ``templates/syrs``
-    so the subdirectories don't need to be Python sub-packages.
-    """
-    return (
-        _resource_files("mellon") / "templates" / "syrs" / name
-    ).read_text(encoding="utf-8")
-
-
-def _make_env() -> jinja2.Environment:
-    env = jinja2.Environment(
-        block_start_string=_BLOCK_START,
-        block_end_string=_BLOCK_END,
-        variable_start_string=_VAR_START,
-        variable_end_string=_VAR_END,
-        comment_start_string=_COMMENT_START,
-        comment_end_string=_COMMENT_END,
-        trim_blocks=True,
-        lstrip_blocks=True,
-        autoescape=False,
-        undefined=jinja2.StrictUndefined,
-    )
-    env.filters["escape_latex"] = escape_latex
-    env.filters["one_line"] = _one_line
-    return env
-
-
-# Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-161, MELLON-PDF-SRS-162
-def render_latex(
+# Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-81, MELLON-PDF-SRS-82, MELLON-PDF-SRS-83,
+#   MELLON-PDF-SRS-85, MELLON-PDF-SRS-86, MELLON-PDF-SRS-88, MELLON-PDF-SRS-93,
+#   MELLON-PDF-SRS-101, MELLON-PDF-SRS-106, MELLON-PDF-SRS-161, MELLON-PDF-SRS-162
+def build_content(
     doc: Document,
     *,
     attrs: tuple[str, ...] = _DEFAULT_ATTRS,
     rev: str | None = None,
     figures: Mapping[str, str] | None = None,
     parents: Mapping[str, Document] | None = None,
-) -> str:
-    """Render ``doc`` to a complete LaTeX source string.
+    status: ExportStatus | None = None,
+    cut: int = 0,
+) -> dict[str, Any]:
+    """Everything the PDF of ``doc`` shows, as JSON-serializable data.
 
-    ``attrs`` selects which RequirementObject attributes appear under each
-    non-heading object. Defaults to a small DOORS-style subset.
+    ``attrs`` selects which attributes appear under each object that isn't a
+    heading. Defaults to a small DOORS-style subset.
 
-    ``rev`` populates the cover page's revision label. When ``None`` (the
-    default) no revision is shown; resolving the current issue from git is a
-    caller concern.
+    ``rev`` is a revision label for the cover page and the page headers,
+    beside the issue. ``None`` (the default) shows none.
 
-    ``figures`` maps obj_id → the file name of its rendered figure (a PDF
-    that ``build_pdf`` places next to the .tex). Those print as numbered
-    figures; any other attached figure prints the placeholder line. The
-    caption is the object's description, except on headings and tables,
-    whose description already prints as the heading or the table caption.
+    ``status`` (`DocumentService.export_status`) adds the issue, the commit
+    and what a reader must know about the document's state. ``None`` says
+    nothing about them. ``cut`` counts the figures that show only one of
+    several pages.
+
+    ``figures`` maps obj_id → the file name of its rendered figure, which
+    ``typeset`` gets as an asset. Those print as numbered figures; any other
+    attached figure prints a placeholder. The caption is the object's
+    description, except on headings and tables, whose description already
+    prints as the heading or the table caption.
 
     ``parents`` (parent doc id → its ``Document``) ends the document with a
     Traceability section when ``doc`` declares parents: a link table, one
     row per non-heading object with the parent objects it links to, then per
     parent the objects nothing links to. A declared parent missing from
     ``parents`` is named as not loaded. ``None`` leaves the section out.
-    Link states aren't shown; callers check suspect links before exporting.
     """
-    trace = (
-        _build_trace(doc, parents)
-        if parents is not None and doc.parents
-        else None
+    from . import __version__
+
+    ids = _Ids(doc)
+    title = _one_line(doc.metadata.title)
+    revision = _one_line(rev or "")
+    author = _one_line(doc.metadata.author)
+    date = _one_line(doc.metadata.date)
+    fields = [
+        *([
+            ("Issue", status.issue or "No issue"),
+            ("Issue date", status.issue_date),
+        ] if status else []),
+        ("Revision", revision),
+        ("Date", date),
+        ("Author", author),
+        ("Parent documents" if len(doc.parents) > 1 else "Parent document",
+         ", ".join(doc.parents)),
+        *([("Commit", status.commit or "No commit")] if status else []),
+    ]
+    issue = "" if status is None else f"Issue {status.issue}" if status.issue else "No issue"
+    issued = "  ·  ".join(
+        filter(None, [issue, f"Rev. {revision}" if revision else "", date])
     )
-    env = _make_env()
-    template = env.from_string(_read_bundled(_TEMPLATE_FILE))
-    return template.render(
-        doc_id=doc.id,
-        # MELLON-PDF-SRS-82: no title, no title on the cover or in the
-        # header (the class still names the PDF after the document ID).
-        subject=doc.metadata.title,
-        owner=doc.metadata.author,
-        date=doc.metadata.date,
-        rev=rev,
-        items=_build_items(doc, attrs, figures),
-        heading_macro=_heading_macro,
-        trace=trace,
-    )
+    figures = figures or {}
+    return {
+        "mellon": __version__,
+        "id": doc.id,
+        "title": title,
+        # The same title, with places to break a word too long for its line.
+        "cover-title": _breakable(title, 20),
+        "header-title": _breakable(title, 40),
+        "author": author,
+        "fields": [(name, _breakable(value, 12)) for name, value in fields if value],
+        "notes": [
+            _breakable(note, 40)
+            for note in cover_notes(
+                status, undrawn=len(unrendered_figures(doc, figures)), cut=cut
+            )
+        ],
+        "issued": {"text": _breakable(issued, 30), "wide": len(issued) > 50},
+        "page-notes": _breakable(_page_notes(status), 30),
+        "items": _build_items(doc, attrs, figures, ids),
+        "trace": (
+            _build_trace(doc, parents, ids, status.link_states if status else {})
+            if parents is not None and doc.parents
+            else None
+        ),
+    }
 
 
-class TectonicError(RuntimeError):
-    """Raised when tectonic cannot compile the LaTeX source."""
+class ExportError(RuntimeError):
+    """Raised when the PDF can't be made."""
 
 
-def _tectonic_in(folder: Path) -> str | None:
-    """``folder/tectonic[.exe]`` if it exists."""
-    for name in ("tectonic.exe", "tectonic"):
-        cand = folder / name
-        if cand.is_file():
-            return str(cand)
-    return None
+@functools.cache
+def _fonts() -> Any:
+    """The fonts an export may use: Mellon's own, then the computer's.
 
-
-# Requirements: MELLON-GUI-SRS-184, MELLON-PDF-SRS-67, MELLON-PDF-SRS-69
-def _find_tectonic(repo_root: Path | None = None) -> str | None:
-    """Locate the tectonic binary.
-
-    Search order:
-        1. ``MELLON_TECTONIC`` — explicit path to the binary. Returned as-is
-           (a bad path fails loudly at run time rather than being skipped).
-        2. Frozen build: ``<exe-dir>/tools/tectonic[.exe]``, the copy the
-           installer ships, so it wins over whatever is on PATH.
-        3. ``PATH``, absolute entries only (``programs.which``).
-
-    Apart from ``MELLON_TECTONIC``, a program inside the repository at
-    ``repo_root`` or directly in the current folder is never returned: the
-    MCP server usually starts in the repository, and Windows would find a
-    program committed there first. A source checkout sets ``MELLON_TECTONIC``
-    or puts tectonic on PATH.
+    The template names only the bundled font, so a PDF looks the same wherever
+    it is made. The others are used for characters the bundled font lacks.
+    Reading the computer's fonts takes a moment, so it's done once.
     """
-    override = os.environ.get("MELLON_TECTONIC")
-    if override:
-        return override
-    if getattr(sys, "frozen", False):
-        frozen = _tectonic_in(Path(sys.executable).parent / "tools")
-        if frozen is not None and programs.allowed(frozen, repo_root):
-            return frozen
-    return programs.which("tectonic", repo_root)
+    import typst
+
+    return typst.Fonts(font_paths=[str(_template_dir() / "fonts")])
 
 
-# Wall clock limit. A first-ever export on a cold cache downloads the TeX
-# support files it needs, so this is generous.
-# Requirements: MELLON-PDF-SRS-70
-_TECTONIC_TIMEOUT_S = 300
-
-# A pre-seeded TeX cache shipped next to the binary (the installer's
-# `tools/tectonic-cache`). Used unless the caller set TECTONIC_CACHE_DIR.
-_CACHE_DIR_NAME = "tectonic-cache"
+def _template_dir() -> Path:
+    return Path(str(_resource_files("mellon") / _TEMPLATE_DIR))
 
 
-# Requirements: MELLON-GUI-SRS-184, MELLON-MCP-SRS-117, MELLON-PDF-SRS-69, MELLON-PDF-SRS-70
-def _run_tectonic(
-    tectonic: str, args: list[str]
-) -> subprocess.CompletedProcess[str]:
-    """Run ``tectonic *args`` without a console window or inherited stdin.
+# Requirements: MELLON-PDF-SRS-65, MELLON-PDF-SRS-69, MELLON-PDF-SRS-177, MELLON-PDF-SRS-178
+def typeset(content: Mapping[str, Any], assets: Mapping[str, Path] | None = None) -> bytes:
+    """Typeset ``build_content``'s result to PDF bytes.
 
-    A timeout or an unrunnable binary raises ``TectonicError``.
+    ``assets`` maps a figure's file name in ``content`` to the file to draw.
+    Typst reads files under a temporary folder that holds the template and the
+    assets, and no others.
+
+    Raises ``ExportError`` when the PDF can't be made.
     """
-    env = dict(os.environ)
-    cache = Path(tectonic).parent / _CACHE_DIR_NAME
-    if "TECTONIC_CACHE_DIR" not in env and cache.is_dir():
-        env["TECTONIC_CACHE_DIR"] = str(cache)
-    creationflags = (
-        subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    )
-    try:
-        return subprocess.run(
-            [tectonic, *args],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            # Tectonic writes UTF-8; the locale codepage (cp1252 on Windows)
-            # would crash on characters like "₁".
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TECTONIC_TIMEOUT_S,
-            creationflags=creationflags,
-            env=env,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise TectonicError(
-            f"tectonic did not finish within {_TECTONIC_TIMEOUT_S} s and "
-            "was stopped (a first export may be downloading TeX files — "
-            "check the network and try again)"
-        ) from e
-    except OSError as e:
-        raise TectonicError(f"could not run tectonic at {tectonic}: {e}") from e
+    # Imported here: the package is large, and only an export needs it.
+    import typst
 
-
-# Requirements: MELLON-PDF-SRS-66, MELLON-PDF-SRS-67, MELLON-PDF-SRS-177
-def build_pdf(
-    tex: str,
-    assets: Mapping[str, Path] | None = None,
-    *,
-    repo_root: Path | None = None,
-) -> bytes:
-    """Compile a LaTeX source string to PDF bytes via tectonic.
-
-    ``assets`` maps a file name the source refers to (a figure's
-    ``\\includegraphics``) to the file copied next to the .tex first.
-    ``repo_root`` is the repository being exported, which the program lookup
-    leaves out (see ``_find_tectonic``).
-
-    Raises ``TectonicError`` if the binary is missing or compilation fails.
-    """
-    tectonic = _find_tectonic(repo_root)
-    if tectonic is None:
-        raise TectonicError(
-            "tectonic binary not found on PATH — install from "
-            "https://github.com/tectonic-typesetting/tectonic/releases "
-            "or set MELLON_TECTONIC to its path"
-        )
     with tempfile.TemporaryDirectory(prefix="mellon-export-") as tmp:
-        tmp_path = Path(tmp)
-        tex_path = tmp_path / "doc.tex"
-        tex_path.write_text(tex, encoding="utf-8")
-        # `\documentclass{syrs}` is resolved relative to the input file, so
-        # the .cls must live next to doc.tex in the same temp dir.
-        (tmp_path / _CLASS_FILE).write_text(
-            _read_bundled(_CLASS_FILE), encoding="utf-8"
-        )
+        root = Path(tmp)
         for name, src in (assets or {}).items():
-            shutil.copyfile(src, tmp_path / name)
-        result = _run_tectonic(
-            tectonic,
-            ["-X", "compile", "--outdir", str(tmp_path), str(tex_path)],
-        )
-        if result.returncode != 0:
-            # Cold cache + no network: tectonic panics with this message.
-            hint = (
-                "The TeX support files aren't cached yet and couldn't be "
-                "downloaded; the first PDF export needs internet access.\n"
-                if "couldn't get it from the internet" in result.stderr
-                else ""
+            shutil.copyfile(src, root / name)
+        main = root / _TEMPLATE_FILE
+        shutil.copyfile(_template_dir() / _TEMPLATE_FILE, main)
+        try:
+            return typst.compile(
+                str(main),
+                root=str(root),
+                font_paths=_fonts(),
+                sys_inputs={"document": json.dumps(content, ensure_ascii=False)},
             )
-            raise TectonicError(
-                f"{hint}tectonic exited {result.returncode}\n"
-                f"stdout:\n{result.stdout}\n"
-                f"stderr:\n{result.stderr}"
-            )
-        pdf_path = tmp_path / "doc.pdf"
-        if not pdf_path.is_file():
-            raise TectonicError(
-                f"tectonic ran successfully but no PDF at {pdf_path}\n"
-                f"stdout:\n{result.stdout}"
-            )
-        return pdf_path.read_bytes()
+        except typst.TypstError as e:
+            raise ExportError(f"the PDF could not be typeset: {e.message}") from e
+        except BaseException as e:
+            # A crash in Typst arrives as a PanicException, which isn't an
+            # Exception, so callers that report errors would miss it.
+            if type(e).__name__ != "PanicException":
+                raise
+            raise ExportError(f"the PDF could not be typeset: {e}") from e
+
+
+_PROBE = "figure.svg"
+
+
+# Requirements: MELLON-PDF-SRS-183
+def _draws_itself(svg: Path, probe: Path) -> bool:
+    """True when the typesetter can draw ``svg``, tried out in the folder
+    ``probe``, where it finds no other file.
+
+    draw.io's own figures go to draw.io: their labels are HTML, which only it
+    draws. A figure that refers to a file or an address outside itself can't
+    be drawn here, because the typesetter refuses to read those.
+    """
+    import typst
+
+    try:
+        data = svg.read_bytes()
+        if drawio.is_drawio_svg(data) or b"foreignObject" in data:
+            return False
+        (probe / _PROBE).write_bytes(data)
+        (probe / "main.typ").write_text(f'#image("{_PROBE}")', encoding="utf-8")
+        typst.compile(str(probe / "main.typ"), root=str(probe), font_paths=_fonts())
+    except (OSError, typst.TypstError):
+        return False
+    except BaseException as e:  # a crash in Typst: see `typeset`
+        if type(e).__name__ != "PanicException":
+            raise
+        return False
+    return True
 
 
 # Requirements: MELLON-PDF-SRS-73, MELLON-PDF-SRS-149
 def _render_figures(
     doc: Document, folder: Path, out_dir: Path
 ) -> tuple[dict[str, str], dict[str, Path]]:
-    """Render the exported objects' figures to PDF with draw.io.
+    """The files that draw the exported objects' figures.
 
-    Returns ``(figures, assets)``: obj_id → file name for ``render_latex``,
-    and file name → rendered PDF for ``build_pdf``. Both are empty when no
-    exported object has a figure (draw.io isn't started), when draw.io isn't
-    installed, or when it can't run. A figure draw.io couldn't render is left
-    out, so it falls back to the placeholder line.
+    Returns ``(figures, assets)``: obj_id → file name for ``build_content``,
+    and file name → file for ``typeset``. A plain SVG is used as it is; the
+    others are rendered to PDF by draw.io, which isn't started when there are
+    none. A figure that can't be drawn (draw.io isn't installed, can't run or
+    draws nothing) is left out, so it falls back to the placeholder line.
     """
     ids = list(dict.fromkeys(
         ref_id
         for _, ref_id in _flatten_outline(doc.outline)
         if (obj := doc.objects.get(ref_id)) is not None and obj.figure_path
     ))
+    figures: dict[str, str] = {}
+    assets: dict[str, Path] = {}
+    probe = out_dir / "probe"
+    probe.mkdir()
+    for n, obj_id in enumerate(ids):
+        svg = folder / doc.objects[obj_id].figure_path
+        if _draws_itself(svg, probe):
+            figures[obj_id] = f"plain-{n}.svg"
+            assets[figures[obj_id]] = svg
+    ids = [obj_id for obj_id in ids if obj_id not in figures]
     if not ids:
-        return {}, {}
+        return figures, assets
     exe = drawio.find_drawio(folder.parent)
     if exe is None:
-        return {}, {}
+        return figures, assets
     svgs = [folder / doc.objects[obj_id].figure_path for obj_id in ids]
     try:
         pdfs = drawio.export_pdfs(exe, svgs, out_dir)
     except drawio.DrawioError:
-        return {}, {}
-    figures: dict[str, str] = {}
-    assets: dict[str, Path] = {}
+        return figures, assets
     for n, obj_id in enumerate(ids):
         if n in pdfs:
             figures[obj_id] = pdfs[n].name
@@ -632,16 +739,21 @@ def pdf(
     attrs: tuple[str, ...] = _DEFAULT_ATTRS,
     rev: str | None = None,
     unrendered: list[str] | None = None,
+    cut: list[str] | None = None,
     parents: Mapping[str, Document] | None = None,
+    status: ExportStatus | None = None,
 ) -> bytes:
-    """Render ``doc`` to LaTeX, then compile to PDF bytes via tectonic.
+    """Render ``doc`` to PDF bytes.
 
-    With ``folder`` (the document's folder on disk), attached figures are
-    rendered through draw.io desktop and print as numbered figures. Without
-    it, or for a figure draw.io can't render, the figure prints as a
-    placeholder line. ``unrendered``, when given, is extended with the ids of
-    the objects whose figure the PDF leaves out (see ``unrendered_figures``).
-    ``parents`` adds the Traceability section (see ``render_latex``).
+    With ``folder`` (the document's folder on disk), attached figures print as
+    numbered figures, draw.io's own ones drawn by draw.io desktop. Without
+    it, or for a figure that can't be drawn, the figure prints as a
+    placeholder. ``unrendered``, when given, is extended with the ids of the
+    objects whose figure the PDF leaves out (see ``unrendered_figures``).
+    ``cut`` is extended with the ids of those whose figure has several pages,
+    of which the PDF draws one. ``parents`` adds the Traceability section, and
+    ``status`` what the cover says about the document's state (see
+    ``build_content``).
     """
     with tempfile.TemporaryDirectory(prefix="mellon-figures-") as tmp:
         if folder is not None:
@@ -650,9 +762,14 @@ def pdf(
             figures, assets = {}, {}
         if unrendered is not None:
             unrendered.extend(unrendered_figures(doc, figures))
-        tex = render_latex(
-            doc, attrs=attrs, rev=rev, figures=figures, parents=parents
+        several = [
+            obj_id for obj_id in figures
+            if drawio.page_count(Path(folder) / doc.objects[obj_id].figure_path) > 1
+        ]
+        if cut is not None:
+            cut.extend(several)
+        content = build_content(
+            doc, attrs=attrs, rev=rev, figures=figures, parents=parents,
+            status=status, cut=len(several),
         )
-        return build_pdf(
-            tex, assets, repo_root=Path(folder).parent if folder is not None else None
-        )
+        return typeset(content, assets)

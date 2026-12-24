@@ -1,11 +1,11 @@
-"""Find the external programs Mellon runs: the PDF program and draw.io desktop.
+"""Find the external program Mellon runs, draw.io desktop.
 
 A program is looked up by name in the absolute ``PATH`` entries only. Windows
 would otherwise look in the current folder first, and an MCP server usually
 starts in the repository, so a program committed there would run on the
-machine of whoever exports. So the current folder, relative ``PATH`` entries
+machine of whoever exports or edits a figure. So the current folder, relative ``PATH`` entries
 and anything inside the repository are left out. A program the user names in a
-setting (``MELLON_TECTONIC``, ``MELLON_DRAWIO``) is the caller's business and
+setting (``MELLON_DRAWIO``) is the caller's business and
 is used wherever it is.
 
 Standard library only: the frozen ``mellon-mcp.exe`` uses this too.
@@ -33,9 +33,8 @@ def allowed(path: Path | str, repo_root: Path | str | None = None) -> bool:
     """Whether Mellon may run the program file ``path``: not inside the
     repository at ``repo_root`` and not directly in the current folder.
 
-    The current folder is the folder itself, not the folders under it: the
-    installed build starts in its own folder and runs the PDF program from the
-    ``tools`` folder under it.
+    The current folder is the folder itself, not the folders under it: draw.io
+    may be installed under the folder Mellon starts in.
     """
     full = _full(Path(path))
     if full is None:

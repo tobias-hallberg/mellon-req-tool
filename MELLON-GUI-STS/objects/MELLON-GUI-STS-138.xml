@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-STS-138">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: a changed object also shows that the label follows an edit.</attr>
+  <attr name="automated-tests">tests/test_gui_edits.py::test_field_edit_updates_outline_label</attr>
+  <description>In VCU3-SRS, set the description of VCU3-SRS-15 to two lines. Expected: the outline pane shows the object as '15: ' and the first line, and its tooltip shows the whole object ID.</description>
+</object>

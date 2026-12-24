@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-181">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="rationale">analysis: a reader follows references between objects all the time, and in a long PDF each one is a search. Built on 2026-12-24 with the new exporter.</attr>
+  <description>Where a description, attribute value or table cell names an object that the exported PDF shows, by the object's ID, the exported PDF should link the ID to the object.</description>
+</object>

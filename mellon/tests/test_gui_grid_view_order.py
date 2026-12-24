@@ -414,3 +414,116 @@ def test_gui_srs_66_attribute_columns_headed_by_label(gui_gui, repo):
     h = gui_gui.headers(ed)
     assert "Priority level" in h and "status" in h and "Type" in h, h
     assert "Priority" not in h and "Status" not in h
+
+
+# --- row heights ------------------------------------------------------------
+
+
+def _heights_are_qts(table) -> bool:
+    from PySide6.QtWidgets import QTableView
+
+    rows = range(table.model().rowCount())
+    assert len(rows) > 0
+    header = table.verticalHeader()
+    return [table.rowHeight(r) for r in rows] == [
+        max(QTableView.sizeHintForRow(table, r), header.sectionSizeHint(r)) for r in rows
+    ]
+
+
+@pytest.fixture(params=["dark", None], ids=["themed", "unthemed"])
+def theme(request, qapp):
+    """With the theme's style sheet, as the GUI runs, and without one."""
+    from mellon.gui.theme import ThemeManager
+
+    before = qapp.styleSheet()
+    if request.param:
+        ThemeManager.instance().apply(request.param, persist=False)
+    else:
+        qapp.setStyleSheet("")
+    yield
+    qapp.setStyleSheet(before)
+
+
+def test_row_heights_equal_qts_own_at_any_column_width(theme, window):
+    """The table keeps the heights it has measured; they are the ones Qt's own
+    measuring of every cell gives, also after a column and the text change."""
+    w, _ = window
+    table = w.grid_pane.table
+    for width in (420, 160, 90):
+        for column in range(2, table.model().columnCount()):
+            table.setColumnWidth(column, width)
+        table.resizeRowsToContents()
+        assert _heights_are_qts(table)
+    model = w.grid_pane._model
+    row, column = 2, model.column_index("heading_or_text")
+    w._set_read_only(False)
+    before = table.rowHeight(row)
+    assert model.setData(model.index(row, column), "A much longer text. " * 40)
+    assert table.rowHeight(row) > before
+    assert _heights_are_qts(table)
+
+
+def test_hidden_column_adds_no_row_height(theme, window):
+    w, _ = window
+    table = w.grid_pane.table
+    model = w.grid_pane._model
+    names = w.grid_pane.all_user_attribute_names()
+    w.grid_pane.apply_visible_attrs(set(names))
+    for name in names:
+        table.setColumnWidth(model.column_index(name), 40)
+    w.grid_pane.apply_visible_attrs(set())
+    table.resizeRowsToContents()
+    assert _heights_are_qts(table)
+
+
+# --- default column widths, cell alignment -----------------------------------
+
+
+def test_every_id_is_shown_in_full_and_long_text_gets_a_wide_column(window):
+    from PySide6.QtGui import QFont, QFontMetrics
+
+    from mellon.gui.delegates import ID_FONT_FAMILIES
+
+    w, _ = window
+    w.controller.select_document("VCU3-SRS")
+    table, model = w.grid_pane.table, w.grid_pane._model
+    doc = w.controller.document(w.controller.current_doc_id())
+    mono = QFont(table.font())
+    mono.setFamilies(ID_FONT_FAMILIES)
+    widest = max(QFontMetrics(mono).horizontalAdvance(i) for i in doc.objects)
+    assert table.columnWidth(model.column_index("id")) >= widest + 16
+    if any(len(o.attrs.get("rationale", "")) > 40 for o in doc.objects.values()):
+        rationale = table.columnWidth(model.column_index("rationale"))
+        assert rationale > table.columnWidth(model.column_index("type"))
+
+
+def test_a_width_the_user_sets_is_kept_over_the_default(window):
+    from mellon.gui.main_window import DocumentEditorWindow
+
+    w, _ = window
+    doc_id = w.controller.current_doc_id()
+    column = w.grid_pane._model.column_index("status")
+    w.grid_pane.table.setColumnWidth(column, 231)
+    w.controller.reload_document(doc_id)
+    assert w.grid_pane.table.columnWidth(column) == 231
+    again = DocumentEditorWindow(doc_id, w.controller.require_service())
+    assert again.grid_pane.table.columnWidth(column) == 231
+    again.close()
+
+
+def test_reload_keeps_an_id_column_the_user_sized(window):
+    w, _ = window
+    column = w.grid_pane._model.column_index("id")
+    w.grid_pane.table.setColumnWidth(column, 263)
+    w.controller.reload_document(w.controller.current_doc_id())
+    assert w.grid_pane.table.columnWidth(column) == 263
+
+
+def test_cells_of_a_row_start_at_its_top(window):
+    from PySide6.QtCore import Qt
+
+    w, _ = window
+    model = w.grid_pane._model
+    for column in range(model.columnCount()):
+        alignment = model.index(0, column).data(Qt.ItemDataRole.TextAlignmentRole)
+        assert alignment & Qt.AlignmentFlag.AlignTop

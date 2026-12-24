@@ -904,7 +904,11 @@ class RepoController(QObject):
 
     # Requirements: MELLON-VER-SRS-217
     def object_history(
-        self, doc_id: str, obj_id: str, max_entries: int = 20
+        self,
+        doc_id: str,
+        obj_id: str,
+        max_entries: int = 20,
+        folder: Path | None = None,
     ) -> list[dict]:
         """Recent commits on HEAD that changed this object's file or its
         figure, newest first.
@@ -914,13 +918,17 @@ class RepoController(QObject):
         `git_ops.log_for_path` (`commit_oid`, `short_hash`, `message`, `author`,
         `email`, `timestamp`) plus an `issue` field: the issue string of the
         tag pointing exactly at that commit, or `""` if no tag bumps there.
+
+        With `folder` (the document's) it reads only git, so it may run off
+        the GUI thread.
         """
         if self._service is None:
             return []
-        try:
-            folder = self.folder(doc_id)
-        except (ServiceError, KeyError):
-            return []
+        if folder is None:
+            try:
+                folder = self.folder(doc_id)
+            except (ServiceError, KeyError):
+                return []
         try:
             repo, root = discover_repo(folder)
         except GitError:

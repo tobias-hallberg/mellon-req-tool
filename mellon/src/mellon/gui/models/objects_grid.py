@@ -167,6 +167,8 @@ class ObjectsGridModel(QAbstractTableModel):
         return len(self._columns)
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         if orientation == Qt.Orientation.Horizontal:
@@ -182,6 +184,9 @@ class ObjectsGridModel(QAbstractTableModel):
         col = self._columns[index.column()]
         if role == OBJ_ID_ROLE:
             return row.obj_id
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            # A row's cells start on the same line, however tall one is.
+            return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         if role == OBJ_STATE_ROLE:
             return self._state_for(row.obj_id)
         if role == OBJ_LINK_STATES_ROLE:
@@ -431,6 +436,26 @@ class ObjectsGridModel(QAbstractTableModel):
         if 0 <= row < len(self._rows):
             return self._rows[row].obj_id
         return None
+
+    def row_texts(self, row: int, columns: list[str]) -> list[str] | None:
+        """The text each of ``columns`` shows in ``row``, or None when the row
+        shows a table or a figure, which no text can stand in for.
+
+        What ``data`` answers for DisplayRole, in one call for the whole row:
+        fitting the rows' heights asks for every cell of the document.
+        """
+        doc = self._document()
+        obj = doc.objects.get(self._rows[row].obj_id) if doc else None
+        if obj is None or obj.table is not None or obj.figure_path is not None:
+            return None
+        shown = self._rows[row]
+        return [
+            "" if name == "state"
+            else shown.obj_id if name == "id"
+            else shown.heading_or_text if name == "heading_or_text"
+            else obj.attrs.get(name, "")
+            for name in columns
+        ]
 
     def row_for_obj_id(self, obj_id: str) -> int:
         return self._row_by_id.get(obj_id, -1)

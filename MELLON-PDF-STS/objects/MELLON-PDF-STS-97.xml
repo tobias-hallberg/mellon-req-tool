@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-97">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">analysis: a figure of each kind, and each way a figure can refer to something outside itself.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_plain_svg_is_drawn_without_drawio
+tests/test_export.py::test_plain_svg_that_cannot_be_drawn_gets_a_placeholder</attr>
+  <description>Without the figure program, export a document with a draw.io figure and another SVG figure of 200 by 100 px; then with an SVG figure that refers to a file by path, to a file by address, to a picture on a network address, and that isn't well-formed. Expected: the second figure is drawn at 150 by 75 pt (96 px to the inch) and numbered 1, and the draw.io figure has a placeholder; each of the last four has a placeholder.</description>
+</object>

@@ -172,7 +172,9 @@ def test_new_sibling_slot_no_op_when_read_only(window):
 
 
 def test_enabling_read_only_drops_pending_edits(window):
-    from PySide6.QtWidgets import QLabel, QLineEdit
+    from PySide6.QtWidgets import QLabel
+
+    from mellon.gui.panels.inspector import TextField
 
     w, root = window
     w._set_read_only(False)
@@ -184,7 +186,7 @@ def test_enabling_read_only_drops_pending_edits(window):
     widget = next(
         wid
         for wid in insp._attr_widgets.values()
-        if isinstance(wid, QLineEdit)
+        if isinstance(wid, TextField)
     )
     original = widget.text()
     widget.setText(original + " UNSAVED")
@@ -530,7 +532,7 @@ def _drag_grid_row(gui_gui, ed):
 def _drag_outline_row(gui_gui, ed):
     view = ed.outline_pane.outline_view
     view.expandAll()
-    items = {text.split(":")[0]: idx for text, _, idx in gui_gui.outline_items(ed)}
+    items = {str(idx.data(Qt.ItemDataRole.ToolTipRole)).split(":")[0]: idx for _, _, idx in gui_gui.outline_items(ed)}
     mime = view.model().mimeData([items["VCU3-SRS-2"]])
     _drop(view, mime, view.visualRect(items["VCU3-SRS-15"]).center())
 

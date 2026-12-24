@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-95">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">analysis: the OK link shows that only the others are marked.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_traceability_marks_links_that_are_not_ok</attr>
+  <description>Export a document whose object links to three objects of a parent document: one link is OK, one suspect and one broken. Expected: the Traceability section shows the state beside the second and third linked object's ID only.</description>
+</object>

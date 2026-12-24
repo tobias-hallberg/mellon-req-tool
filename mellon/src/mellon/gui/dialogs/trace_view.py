@@ -47,7 +47,7 @@ class TraceView(QDialog):
         header.setStyleSheet("padding: 6px 0;")
 
         self._model = QStandardItemModel()
-        self._model.setHorizontalHeaderLabels(["Target"])
+        self._model.setHorizontalHeaderLabels(["Target", "Description"])
         self._tree = QTreeView()
         self._tree.setModel(self._model)
         self._tree.setHeaderHidden(False)
@@ -65,6 +65,10 @@ class TraceView(QDialog):
 
         self._populate(doc_id, obj_id)
         self._tree.expandAll()
+        self._tree.setFirstColumnSpanned(0, QModelIndex(), True)
+        self._tree.setFirstColumnSpanned(1, QModelIndex(), True)
+        self._tree.resizeColumnToContents(0)
+        self._tree.setColumnWidth(0, min(self._tree.columnWidth(0) + 16, 420))
 
     # --- population -----------------------------------------------------
 
@@ -80,7 +84,7 @@ class TraceView(QDialog):
             up_edges = ()
         if up_edges:
             for edge in up_edges:
-                up_root.appendRow(self._item_for(edge))
+                up_root.appendRow(self._row_for(edge))
         else:
             placeholder = QStandardItem("(no outgoing links)")
             placeholder.setEditable(False)
@@ -95,21 +99,31 @@ class TraceView(QDialog):
             down_edges = ()
         if down_edges:
             for edge in down_edges:
-                down_root.appendRow(self._item_for(edge))
+                down_root.appendRow(self._row_for(edge))
         else:
             placeholder = QStandardItem("(no incoming links)")
             placeholder.setEditable(False)
             down_root.appendRow(placeholder)
         self._model.appendRow(down_root)
 
-    def _item_for(self, edge: TraceEdge) -> QStandardItem:
+    def _row_for(self, edge: TraceEdge) -> list[QStandardItem]:
+        """The edge's target and the first line of the target's description."""
         label = f"{edge.link_type}  →  {edge.target_doc} / {edge.target_id}"
         item = QStandardItem(label)
         item.setEditable(False)
         item.setData((edge.target_doc, edge.target_id), TARGET_ROLE)
         for child in edge.children:
-            item.appendRow(self._item_for(child))
-        return item
+            item.appendRow(self._row_for(child))
+        try:
+            doc = self._controller.document(edge.target_doc)
+            text = doc.objects[edge.target_id].description or ""
+        except (ServiceError, KeyError):
+            text = ""  # a broken link, or a document that doesn't load
+        description = QStandardItem(text.strip().split("\n", 1)[0])
+        description.setEditable(False)
+        description.setData((edge.target_doc, edge.target_id), TARGET_ROLE)
+        description.setToolTip(plain.text(text))
+        return [item, description]
 
     # --- navigation -----------------------------------------------------
 

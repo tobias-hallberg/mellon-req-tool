@@ -14,9 +14,9 @@ AppId={{4EF6A63C-75D0-4E61-B025-2FF7095CAFD8}
 AppName=Mellon
 AppVersion={#AppVersion}
 AppPublisher=Tobias Hallberg
-; Per-user install into %LOCALAPPDATA%\Programs\Mellon — no admin rights, and
-; the bundled TeX cache under tools\ stays writable. The fixed path is what the
-; MCP client configs in INSTALL.md point at, so the directory page is hidden.
+; Per-user install into %LOCALAPPDATA%\Programs\Mellon — no admin rights.
+; The fixed path is what the MCP client configs in INSTALL.md point at, so the
+; directory page is hidden.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Mellon
 DisableDirPage=yes
@@ -34,6 +34,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [InstallDelete]
 ; Drop the previous version's runtime so stale DLLs/modules never linger.
 Type: filesandordirs; Name: "{app}\_internal"
+; Versions up to 0.5 brought a separate typesetter and its files.
+Type: files; Name: "{app}\tools\tectonic.exe"
+Type: filesandordirs; Name: "{app}\tools\tectonic-cache"
+Type: dirifempty; Name: "{app}\tools"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

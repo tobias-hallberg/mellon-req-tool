@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-88">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_143_tables_are_numbered_in_order
+tests/test_export.py::test_table_object_shows_id_caption_table_and_attributes</attr>
+  <description>Export three table objects whose IDs aren't in outline order. Expected: the captions above the tables read Table 1, Table 2 and Table 3 in outline order, each followed by its object's description.</description>
+</object>

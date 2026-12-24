@@ -57,7 +57,6 @@ jobs:
           # Windowed exe: no console output, so only the exit code tells.
           $p = Start-Process "$app\mellon.exe" -ArgumentList '--version' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "mellon.exe --version exited with code $($p.ExitCode)" }
-          if (-not (Test-Path "$app\tools\tectonic.exe")) { throw "tools\tectonic.exe is missing" }
 
       - uses: actions/upload-artifact@v7
         with:

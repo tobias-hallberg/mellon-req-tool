@@ -11,6 +11,7 @@ resolves at apply-time from `QApplication.styleHints().colorScheme()`.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -205,7 +206,7 @@ QHeaderView::section {{
     border: 0;
     border-right: 1px solid {border_1};
     border-bottom: 1px solid {border_1};
-    padding: 6px 10px;
+    padding: 6px 8px;
     font-weight: 600;
 }}
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {{
@@ -281,6 +282,28 @@ QLineEdit:read-only:focus, QTextEdit:read-only:focus, QPlainTextEdit:read-only:f
     background: transparent;
 }}
 
+QComboBox::drop-down {{
+    border: 0;
+    width: 22px;
+}}
+QComboBox::down-arrow, QToolButton::menu-arrow {{
+    image: url("{chevron}");
+    width: 10px;
+    height: 10px;
+}}
+QComboBox QAbstractItemView {{
+    background: {bg_2};
+    border: 1px solid {border_2};
+    selection-background-color: {bg_selected_strong};
+    selection-color: {fg_0};
+}}
+QToolButton[popupMode="1"] {{ padding-right: 20px; }}
+QToolButton::menu-button {{
+    border: 0;
+    width: 18px;
+}}
+QAbstractScrollArea::corner {{ background: {bg_1}; border: 0; }}
+
 QPushButton {{
     background: {bg_3};
     color: {fg_0};
@@ -353,7 +376,16 @@ QLabel#ReadOnlyBannerLabel {{
 
 
 def stylesheet_for(tokens: dict[str, str]) -> str:
-    return _QSS_TEMPLATE.format(**tokens)
+    # A style sheet can only name an image file, so the arrow of drop-downs is
+    # shipped in each theme's colour instead of being tinted like the icons.
+    variant = "light" if tokens is TOKENS["light"] else "dark"
+    chevron = Path(__file__).with_name("icons") / f"chevron_{variant}.png"
+    return _QSS_TEMPLATE.format(**tokens, chevron=chevron.as_posix())
+
+
+def warning_style(extra: str = "") -> str:
+    """Style sheet for a label that warns, readable in the current theme."""
+    return f"color: {ThemeManager.instance().current_tokens()['warn']}; {extra}"
 
 
 # --- ThemeManager singleton ----------------------------------------------

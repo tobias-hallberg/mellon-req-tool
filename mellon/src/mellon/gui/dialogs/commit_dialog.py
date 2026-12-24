@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 from ...git_ops import tag_name_error
 from ...service import DocCommitPreview
 from .. import plain
+from ..theme import warning_style
 
 
 _ISSUE_RE = re.compile(r"^\d+(\.\d+)*$")
@@ -141,7 +142,7 @@ class CommitDialog(QDialog):
                 "as last committed. They have open points:"
             )
             self._upstream_label.setStyleSheet(
-                "color: palette(highlight); font-weight: 600; margin-top: 6px;"
+                warning_style("font-weight: 600; margin-top: 6px;")
             )
             self._upstream_label.setWordWrap(True)
             self._upstream_list = QListWidget()
@@ -156,7 +157,7 @@ class CommitDialog(QDialog):
 
         self._meta_error = plain.label("")
         self._meta_error.setStyleSheet(
-            "color: palette(highlight); font-size: 9pt;"
+            warning_style("font-size: 9pt;")
         )
         self._meta_error.setWordWrap(True)
 
@@ -183,7 +184,7 @@ class CommitDialog(QDialog):
                 "Only this document will be committed:"
             )
             self._warning_label.setStyleSheet(
-                "color: palette(highlight); font-weight: 600; margin-top: 6px;"
+                warning_style("font-weight: 600; margin-top: 6px;")
             )
             self._warning_label.setWordWrap(True)
             self._warning_list = QListWidget()
@@ -205,7 +206,7 @@ class CommitDialog(QDialog):
                 "Consider acknowledging before committing:"
             )
             self._suspect_label.setStyleSheet(
-                "color: palette(highlight); font-weight: 600; margin-top: 6px;"
+                warning_style("font-weight: 600; margin-top: 6px;")
             )
             self._suspect_label.setWordWrap(True)
             self._suspect_list = QListWidget()

@@ -38,10 +38,9 @@ from PySide6.QtCore import Qt
 
 from ..drawio import DOWNLOAD_URL, find_drawio
 from ..editor import Journal
-from ..export import TectonicError, pdf as export_pdf
+from ..export import ExportError, ExportStatus, outline_ids, pdf as export_pdf
 from ..git_ops import GitError, blob_id_at, discover_repo, head_summary
-from ..schema import Document
-from ..suspects import LinkState, LinkStatus
+from ..schema import Document, attribute_display_name
 from ..service import DocumentService, ErrorCode, ServiceError
 from . import branding, icons
 from .controller import RepoController, describe_load_error
@@ -94,8 +93,10 @@ def _coerce_int(value: object, default: int) -> int:
 class _ExportSignals(QObject):
     """Carries a PDF export's outcome back to the GUI thread."""
 
-    finished = Signal(int, list)  # bytes written, ids of figures left out
-    failed = Signal(str)  # message for the user (tectonic error, write error)
+    # Bytes written, objects whose figure is left out, and objects whose figure
+    # shows one of several pages.
+    finished = Signal(int, list, list)
+    failed = Signal(str)  # message for the user (export error, write error)
     crashed = Signal(object)  # unexpected exception, re-raised on the GUI thread
 
 
@@ -103,9 +104,9 @@ class _ExportSignals(QObject):
 class _ExportJob(QRunnable):
     """Render a document to PDF and write the file, off the GUI thread.
 
-    Tectonic can take minutes (its first run downloads a TeX bundle), so the
-    window must stay responsive. The file is written here as well, so an
-    export still lands if its window is closed meanwhile.
+    A large document takes seconds and draw.io can take longer, so the window
+    must stay responsive. The file is written here as well, so an export still
+    lands if its window is closed meanwhile.
     """
 
     def __init__(
@@ -113,7 +114,7 @@ class _ExportJob(QRunnable):
         signals: _ExportSignals,
         doc: Document,
         folder: Path,
-        rev: str | None,
+        status: ExportStatus,
         target: Path,
         parents: dict[str, Document] | None = None,
     ) -> None:
@@ -121,19 +122,20 @@ class _ExportJob(QRunnable):
         self._signals = signals
         self._doc = doc
         self._folder = folder
-        self._rev = rev
+        self._status = status
         self._target = target
         self._parents = parents
 
     # Requirements: MELLON-PDF-SRS-2, MELLON-PDF-SRS-65
     def run(self) -> None:
         missing: list[str] = []
+        cut: list[str] = []
         try:
             blob = export_pdf(
-                self._doc, folder=self._folder, rev=self._rev, unrendered=missing,
-                parents=self._parents,
+                self._doc, folder=self._folder, unrendered=missing, cut=cut,
+                parents=self._parents, status=self._status,
             )
-        except TectonicError as e:
+        except ExportError as e:
             self._emit("failed", str(e))
             return
         except Exception as e:  # noqa: BLE001 — reported on the GUI thread
@@ -144,7 +146,7 @@ class _ExportJob(QRunnable):
         except OSError as e:
             self._emit("failed", f"Could not write file:\n{e}")
             return
-        self._emit("finished", len(blob), missing)
+        self._emit("finished", len(blob), missing, cut)
 
     def _emit(self, signal: str, *args: object) -> None:
         # Quitting the app mid-export: Qt waits for this job, but PySide has
@@ -1761,6 +1763,7 @@ class DocumentEditorWindow(QMainWindow):
             pre_checked=self.grid_pane.current_visible_attrs(),
             existing_names=existing,
             parent=self,
+            labels={n: attribute_display_name(n, doc.attribute(n)) for n in attributes},
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -2354,35 +2357,37 @@ class DocumentEditorWindow(QMainWindow):
         """True while a PDF export started from this window is running."""
         return self._export_signals is not None
 
-    def _link_problems(self, doc_id: str) -> list[LinkStatus]:
-        """The document's suspect and broken outgoing links; none when the
-        scan can't run (no git)."""
-        try:
-            scan = self.controller.require_service().scan_suspects(doc_id)
-        except ServiceError:
-            return []
-        return [s for s in scan[doc_id] if s.state is not LinkState.OK]
+    # Requirements: MELLON-PDF-SRS-45, MELLON-PDF-SRS-46, MELLON-PDF-SRS-47, MELLON-PDF-SRS-48,
+    #   MELLON-PDF-SRS-50, MELLON-PDF-SRS-51, MELLON-PDF-SRS-52
+    def _ask_export_anyway(self, doc: Document, status: ExportStatus) -> bool:
+        """Warn before an export about what its cover will say of the
+        document's state; True to go on."""
+        points = []
+        if status.link_states:
+            points.append("its outgoing links include " + ", ".join(
+                f"{n} {state}" for state, n in status.link_counts().items()
+            ))
+        if status.uncommitted:
+            points.append("it has uncommitted changes, which the PDF will include")
+        if status.validation_errors:
+            n = status.validation_errors
+            points.append(f"it has {n} validation error{'' if n == 1 else 's'}")
 
-    # Requirements: MELLON-PDF-SRS-45, MELLON-PDF-SRS-49, MELLON-PDF-SRS-52
-    def _ask_export_despite_links(
-        self, doc_id: str, problems: list[LinkStatus]
-    ) -> bool:
-        """Warn about suspect / broken links before an export; True to go on."""
-        n_broken = sum(s.state is LinkState.BROKEN for s in problems)
-        n_suspect = len(problems) - n_broken
+        # In outline order; an object outside the outline comes last.
+        place = {ref: n for n, ref in enumerate(outline_ids(doc))}
+        links = sorted(status.link_states.items(), key=lambda kv: place.get(kv[0][0], len(place)))
         shown = [
-            f"{s.source_id} → {s.link.target_doc}/{s.link.target_id}: "
-            f"{s.state.value}"
-            for s in problems[:_LINK_WARNING_ROWS]
+            f"{source} → {target_doc}/{target}: {state}"
+            for (source, target_doc, target), state in links[:_LINK_WARNING_ROWS]
         ]
-        if len(problems) > _LINK_WARNING_ROWS:
-            shown.append(f"… and {len(problems) - _LINK_WARNING_ROWS} more")
+        if len(links) > _LINK_WARNING_ROWS:
+            shown.append(f"… and {len(links) - _LINK_WARNING_ROWS} more")
         box = plain.make_plain(QMessageBox(self))
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Suspect links")
+        box.setWindowTitle("Before you export")
         box.setText(
-            f"{doc_id} has {n_suspect} suspect and {n_broken} broken "
-            "link(s). Review them before issuing the document."
+            f"Before you issue {doc.id}:\n" + "\n".join(f"•  {p}" for p in points)
+            + "\n\nThe PDF's cover will say so."
         )
         box.setInformativeText("\n".join(shown))
         export = box.addButton("Export anyway", QMessageBox.ButtonRole.AcceptRole)
@@ -2392,7 +2397,7 @@ class DocumentEditorWindow(QMainWindow):
         return box.clickedButton() is export
 
     # Requirements: MELLON-PDF-SRS-7, MELLON-PDF-SRS-10, MELLON-PDF-SRS-22, MELLON-PDF-SRS-37,
-    #   MELLON-PDF-SRS-45, MELLON-PDF-SRS-84
+    #   MELLON-PDF-SRS-45, MELLON-PDF-SRS-85
     def _export_current_doc(self) -> None:
         if self.is_exporting():
             self._status.showMessage("An export is already running.", 4000)
@@ -2410,15 +2415,14 @@ class DocumentEditorWindow(QMainWindow):
             loaded = svc.get_loaded_document(doc_id)
             # The PDF ends with a Traceability section against the parents.
             parents = svc.parent_documents(doc_id)
+            status = svc.export_status(doc_id)
         except ServiceError as e:
             self._status.showMessage(f"Export unavailable: {e}", 6000)
             return
-        # The PDF shows no link states, so suspect links are caught here.
-        problems = self._link_problems(doc_id)
-        if problems and not self._ask_export_despite_links(doc_id, problems):
+        doubtful = status.link_states or status.uncommitted or status.validation_errors
+        if doubtful and not self._ask_export_anyway(loaded.document, status):
             self._status.showMessage("Export cancelled.", 3000)
             return
-        rev = svc.current_issue(doc_id) or None
 
         s = make_settings()
         last_dir = s.value(f"{_EXPORT_DIR_KEY}/{doc_id}") or ""
@@ -2446,7 +2450,7 @@ class DocumentEditorWindow(QMainWindow):
         self._status.showMessage(f"Exporting {doc_id} to PDF…", 0)
         QThreadPool.globalInstance().start(
             _ExportJob(
-                signals, loaded.document, loaded.folder, rev, Path(target),
+                signals, loaded.document, loaded.folder, status, Path(target),
                 parents=parents,
             )
         )
@@ -2464,8 +2468,8 @@ class DocumentEditorWindow(QMainWindow):
         assert ctx is not None
         return ctx
 
-    # Requirements: MELLON-PDF-SRS-58, MELLON-PDF-SRS-59
-    def _on_export_finished(self, size: int, missing: list) -> None:
+    # Requirements: MELLON-PDF-SRS-58, MELLON-PDF-SRS-59, MELLON-PDF-SRS-63
+    def _on_export_finished(self, size: int, missing: list, cut: list) -> None:
         doc_id, target = self._end_export()
         make_settings().setValue(
             f"{_EXPORT_DIR_KEY}/{doc_id}", str(Path(target).parent)
@@ -2488,6 +2492,14 @@ class DocumentEditorWindow(QMainWindow):
                 f"Exported {doc_id} to {target}.\n\n"
                 "The figures of these objects are left out (a placeholder line "
                 "marks each):\n\n" + ", ".join(missing) + f"\n\n{why}",
+            )
+        if cut:
+            plain.information(
+                self,
+                "Figures with several pages",
+                f"Exported {doc_id} to {target}.\n\n"
+                "The figures of these objects have several pages, and the PDF "
+                "shows the first page only:\n\n" + ", ".join(cut),
             )
 
     # Requirements: MELLON-PDF-SRS-65

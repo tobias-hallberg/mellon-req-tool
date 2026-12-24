@@ -15,7 +15,7 @@ The current version is 0.5.2. A document is meant to hold up to 1,000 objects, c
 - **Tables and figures.** A table belongs to one object; it can have header rows, column alignment and merged cells, and is edited in place in the grid. Each object can also have one SVG figure (draw.io `.drawio.svg` works), shown as a thumbnail in the grid.
 - **Issue tags.** You cut a document issue as a git tag `<doc-id>-issue-<n>` from the commit dialog. A plain commit creates no tag.
 - **Compare.** See what changed in a document between two issues, branches, commits or the working copy: added, deleted, modified and moved objects, with each changed field side by side and changed words highlighted. Also over MCP (`compare_document`).
-- **PDF export** (`Ctrl+E`). The cover and running header come from the document's ID, title, author, date and current issue. Tables are typeset. Attached figures are rendered by draw.io desktop; without it, each one prints as a placeholder line. The Windows installer includes the TeX engine (tectonic) and its cache, so export works offline.
+- **PDF export** (`Ctrl+E`). The cover and running header come from the document's ID, title, author, date and current issue, and the cover says when the PDF is a draft: uncommitted changes, changes since the issue, links to review. Headings, tables and figures are numbered, and object ids in the text are links. draw.io figures are rendered by draw.io desktop; without it, each one prints as a placeholder line. Other SVG figures need nothing. Export needs no other program and works offline.
 - **MCP server for AI agents.** `mellon-mcp` has 47 tools (14 read, 27 write, 6 git/review). Use `--read-only` to refuse every write.
 - **Safe with git.**
   - A GUI commit contains only that document's files, never unrelated staged changes.
@@ -47,7 +47,6 @@ uv run pytest
 ```
 
 - To put `mellon-gui` and `mellon-mcp` on your PATH, run `uv tool install ./mellon` from the outer folder.
-- PDF export outside the installer needs `tectonic` on PATH, or `MELLON_TECTONIC` set to its path.
 - An environment created for 0.1 (which depended on the full `pyside6`) may break after `uv sync`. Repair it with `uv sync --reinstall-package pyside6-essentials --reinstall-package shiboken6`.
 
 ## Quickstart (5 minutes)
@@ -131,7 +130,7 @@ claude mcp add mellon -- "$env:LOCALAPPDATA\Programs\Mellon\mellon-mcp.exe"
 
 - Mellon has no pull or push and doesn't start merges; use a git client. When a merge stops on conflicts in documents, **Resolve merge…** in the Project Explorer resolves them.
 - Undo and redo cover the edits made in a Document Editor window since the last commit, not draw.io saves or MCP changes.
-- Figures are SVG only, and rendering them in the PDF needs draw.io desktop.
+- Figures are SVG only, and draw.io ones need draw.io desktop to show in the PDF.
 - Descriptions are plain text.
 - Documents are meant for up to 1,000 objects. Larger ones still open and edit, but PDF export took 191 s at 2,000 objects against a 300 s timeout, and opening or reloading takes several seconds at 5,000. See [SCALING.md](mellon/SCALING.md).
 

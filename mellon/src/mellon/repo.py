@@ -479,10 +479,8 @@ def incoming_links(
 
     Returns (source_doc_id, source_object_id, link) triples.
     """
-    out: list[tuple[str, str, Link]] = []
-    for src_doc_id, loaded in docs.items():
-        for source_id, link_list in loaded.document.links.items():
-            for link in link_list:
-                if link.target_doc == target_doc and link.target_id == target_id:
-                    out.append((src_doc_id, source_id, link))
-    return out
+    return [
+        (src_doc_id, source_id, link)
+        for src_doc_id, loaded in docs.items()
+        for source_id, link in loaded.document.links_to(target_doc, target_id)
+    ]

@@ -681,7 +681,9 @@ def inspector_fields(w):
                  and isinstance(c, INPUTS + (QLabel,))
                  and not isinstance(c.parentWidget(), (QAbstractSpinBox, QComboBox))
                  and not (isinstance(c, QLabel) and c.text().endswith(":"))]
-        same_row = [c for c in cands if abs(c.mapTo(insp, c.rect().center()).y() - y) < 12
+        # Beside: a field of several lines has its label at its first line.
+        same_row = [c for c in cands
+                    if 0 <= y - c.mapTo(insp, c.rect().topLeft()).y() <= c.height()
                     and c.mapTo(insp, c.rect().center()).x() > x]
         below = [c for c in cands if c.mapTo(insp, c.rect().topLeft()).y() > y]
         pick = same_row or sorted(below, key=lambda c: c.mapTo(insp, c.rect().topLeft()).y())[:1]

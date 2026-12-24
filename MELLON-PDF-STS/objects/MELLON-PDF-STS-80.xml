@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-80">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_116_sub_objects_are_indented_under_objects_not_headings</attr>
+  <description>Export objects nested two deep under an object that sits under a heading. Expected: the text of each sub-object starts further right than the text of the object it is under, and an object directly under a heading isn't indented.</description>
+</object>

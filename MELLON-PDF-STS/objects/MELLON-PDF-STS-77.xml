@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-77">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_106_info_names_the_mellon_version
+tests/test_export.py::test_pdf_info_comes_from_the_metadata</attr>
+  <description>Export a document and read the PDF's document properties. Expected: they name Mellon and its version, and hold the document's title and author.</description>
+</object>

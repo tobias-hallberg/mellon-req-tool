@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-91">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">analysis: each boundary of changed since an issue and of uncommitted document file.</attr>
+  <attr name="automated-tests">tests/test_service.py::test_export_status_of_a_committed_issue
+tests/test_service.py::test_export_status_changed_since_issue_looks_at_the_document_only
+tests/test_service.py::test_export_status_counts_document_files_only
+tests/test_service.py::test_export_status_names_an_uncommitted_parent
+tests/test_service.py::test_export_status_without_a_commit
+tests/test_service.py::test_export_status_marks_what_it_could_not_check
+tests/test_export.py::test_cover_says_what_could_not_be_checked</attr>
+  <description>Work out the document's state: at an issue's commit; with a later commit that changes only the parent, only the folder's place, or an object; with a PDF, a backup file and an editor side file in the folder; with a document file that git ignores; with a parent edited or deleted and not committed; in a repository without a commit; and when git can't be read. Expected: changed since the issue only after the object's change; uncommitted only for document files; the parent named; no commit stated; and, when git can't be read, each check marked as not made.</description>
+</object>

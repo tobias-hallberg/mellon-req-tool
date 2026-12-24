@@ -9,5 +9,5 @@ wheels/
 # Virtual environments
 .venv
 
-# Vendored binaries (e.g. tectonic.exe for PDF export)
+# Binaries kept beside a source checkout
 tools/

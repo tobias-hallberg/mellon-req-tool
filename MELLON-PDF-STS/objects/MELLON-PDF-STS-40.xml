@@ -6,11 +6,13 @@
   <attr name="execution">Automated</attr>
   <attr name="rung">1 Unit</attr>
   <attr name="rationale">as implemented: mapped from the existing tests, with blind tests written from the requirements alone for what they missed.</attr>
-  <attr name="automated-tests">tests/test_export.py::test_render_latex_rev_kwarg
-tests/test_export.py::test_pdf_srs_84_export_tool_without_label_shows_current_issue
-tests/test_export.py::test_pdf_srs_84_current_issue_is_the_highest_in_issue_order
-tests/test_export.py::test_pdf_srs_84_unreachable_issue_isnt_the_current_issue
-tests/test_export.py::test_pdf_srs_84_export_tool_shows_the_revision_label
-tests/test_gui_export.py::test_pdf_srs_84_export_action_shows_current_issue</attr>
-  <description>Export a document with the revision label C.04. Expected: the cover gets C.04 as the revision.</description>
+  <attr name="automated-tests">tests/test_export.py::test_rev_is_on_the_cover_and_in_the_headers
+tests/test_export.py::test_pdf_srs_85_export_tool_without_label_shows_current_issue
+tests/test_export.py::test_pdf_srs_85_current_issue_is_the_highest_in_issue_order
+tests/test_export.py::test_pdf_srs_85_unreachable_issue_isnt_the_current_issue
+tests/test_export.py::test_pdf_srs_86_export_tool_shows_the_revision_label
+tests/test_gui_export.py::test_pdf_srs_85_export_action_shows_current_issue
+tests/test_export.py::test_cover_shows_issue_date_revision_and_commit
+tests/test_export.py::test_cover_says_when_there_is_no_issue_or_commit</attr>
+  <description>Export a document whose highest issue the latest commit reaches is 4.2.10, with 4.2.9 on an earlier commit and 9.9.9 on another branch: without a revision label, and with the label X.1. Export a document that has no issue. Expected: the cover shows the issue 4.2.10 in both cases, with X.1 beside it, labelled Revision, in the second; the cover of the document without an issue says so.</description>
 </object>
