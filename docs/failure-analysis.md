@@ -111,7 +111,7 @@ Failure kinds: **lost** (doesn't happen), **unwanted** (happens when it shouldn'
 | E66 | Export | Wrong: the PDF shows the working copy, uncommitted edits included, labelled with the current issue, with no warning | A distributed "issue N" doesn't match the tagged commit. | Wrong answer |
 | E67 | Export | Wrong: MCP exports with suspect or broken links and only lists them | A PDF from a document with unreviewed links. | Wrong answer |
 | E68 | Export | Too little: figures not rendered (draw.io missing, an empty diagram); a multi-page diagram exports page 1 | Placeholder and notice for the first; later pages dropped silently. | Degraded |
-| E69 | Export | Lost: timeout (about 3,000 objects and up), tectonic missing, empty cache offline | Error; the timeout message wrongly suggests the network. | Degraded |
+| E69 | Export | Lost: typesetting fails or crashes (until 0.5.2 also: timeout from about 3,000 objects, typesetter missing, empty cache offline) | Error with the reason. | Degraded |
 | E70 | Export | Too little: crash during the write | A truncated PDF at the target. | Nuisance |
 | E71 | MCP write | Unwanted: an agent writes what the user didn't ask | No undo over MCP; with `commit_message` it is committed at once. Git keeps the history. | Data loss |
 | E72 | MCP write | Wrong: `affected_files` misses a file the call changed | Auto-commit leaves part of the operation uncommitted. Not checked. | Wrong answer |

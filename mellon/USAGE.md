@@ -32,7 +32,7 @@ Mellon commits but never pulls, pushes, or merges. Sync with an external git cli
 
 Keep each document to **1,000 objects** or fewer, counting headings and information text. Split a larger specification into components, each with its own set of documents. An object can only link within its own document or to a declared parent, so requirements the components share belong in a common parent document.
 
-Nothing enforces the limit, and larger documents still work, more slowly. PDF export took 191 s at 2,000 objects against tectonic's 300 s timeout, and at 5,000 it doesn't finish. Opening or reloading a 5,000-object document takes several seconds. [SCALING.md](SCALING.md) has the numbers.
+Nothing enforces the limit, and larger documents still work, more slowly. Opening or reloading a 5,000-object document takes several seconds. [SCALING.md](SCALING.md) has the numbers.
 
 ## On-disk format
 
@@ -431,10 +431,12 @@ The History tab's **Compare with latest…** compares the whole document at the 
 **PDF export (Ctrl+E).** Export renders the document as it is on disk, including uncommitted edits.
 
 - **Cover and header:** they come from the manifest metadata. The revision label is the current issue.
-- **Attributes shown:** `type`, `status`, `priority`, and `verification-method`, when the object has them.
+- **Contents and headings:** the contents list three levels of headings with their page numbers. Every level is numbered.
+- **Objects:** each shows its id, its text with the line breaks as typed, and its attributes: `type`, `status`, `priority` and `verification-method`, when the object has them, by their labels. Sub-objects are indented under their object. An object id in the text is a link when the PDF shows that object.
+- **Tables:** captioned **Table N:** *description*, above the table. Header rows repeat on every page.
 - **Background job:** the export runs in the background, so the window stays usable.
 - **Figures:** draw.io desktop renders every attached figure to a cropped vector PDF in one run, and each prints as a numbered figure, scaled down to fit when it is large:
-  - On an ordinary object, the figure replaces the requirement text inside the card and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
+  - On an ordinary object, the figure replaces the text and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
   - On a heading or a table object, the figure follows the heading or the table, captioned **Figure N** only, since the description already prints there.
   - A plain SVG (not made with draw.io) renders too.
   - A figure draw.io can't render (an empty diagram, or one it writes no whole PDF for) or every figure when draw.io isn't installed prints a placeholder line instead, and a dialog lists the affected objects.
@@ -446,13 +448,7 @@ The History tab's **Compare with latest…** compares the whole document at the 
 
 Figures need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
 
-Export needs the `tectonic` binary. Mellon looks for it in this order:
-
-1. `MELLON_TECTONIC`.
-2. `<exe-dir>\tools\` in the installed build, which ships tectonic and a pre-filled TeX cache so that export works offline.
-3. `PATH`.
-
-Apart from `MELLON_TECTONIC`, a program inside the repository being exported, or directly in the folder Mellon was started in, is never used, and a relative `PATH` entry is skipped: a program committed to a repository must not run on the machine of whoever exports it.
+Apart from draw.io for figures, export needs no other program, and it works offline.
 
 **Preferences.** The GUI remembers the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. They live in one INI file per user, never in the registry:
 

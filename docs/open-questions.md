@@ -330,11 +330,11 @@ Raised by the requirements view of the Compare section and answered the same day
     - The MCP export, which asks no question, stays Implemented, while the cover counts and per-link marks that make such PDFs safe to read stay Proposed. These are review Q37, -50, -84 and -151.
     - The commit hash on the cover is accepted only together with the uncommitted-changes mark (review Q63, -80 and -83).
 - **Still open, each with a recommendation:**
-  - -71: should the 300 s limit grow with size? Recommendation: no; measure 1,000- and 2,000-object documents first.
+  - -71: should the 300 s limit grow with size? Recommendation: no. Since 2026-12-24 a 5,000-object document takes seconds.
   - -8: the responsiveness limit while an export runs. Recommendation: measure, and use the value `MELLON-TRACE-SRS-112` gets.
-  - -67: drop the project `tools` lookup? Recommendation: yes, and say so in INSTALL.md's developer set-up.
-  - -128: an empty attribute list given to the MCP export tool. Recommendation: no attribute.
-  - -99: contents depth. Recommendation: three levels, once they are numbered.
+  - -67: drop the project `tools` lookup? Settled on 2026-12-24: Mellon runs no PDF program (Q21).
+  - -128: an empty attribute list given to the MCP export tool. Built as recommended on 2026-12-24: no attribute (Q21).
+  - -99: contents depth. Built as recommended on 2026-12-24: three levels, since every level is numbered now (Q21).
   - -98: A4 only, or US Letter too? Recommendation: A4 only until a user asks.
   - -144: 0.3.0's table caption format. Recommendation: check the released build.
   - -88: committer or author date for the issue date. Recommendation: the committer date.
@@ -454,3 +454,19 @@ Raised by the requirements view of the Compare section and answered the same day
   - `MELLON-STORE-SRS-241` is new and accepted: when Mellon loads a document, Mellon shall access no path outside the document's folder. The merge-conflict note (`MELLON-STORE-SRS-30`) took the start of a load error as a file name, so an attribute name holding `..` could make every load name and read a file outside the repository (found by the path audit). A name with a `..` part or a link was already never taken. Now a load error carries its document folder and the note looks only at a path that, as text, lies inside it, so a message that starts with `Not a directory` or an attribute name isn't looked up in the start folder either. A test records every path a load touches. `MELLON-STORE-SRS-231` (Proposed) still covers what a file refers to when it is drawn or exported.
   - `MELLON-STORE-SRS-228` is accepted and built in the editor: every write and delete, and every folder an edit makes, refuses a path whose file, document subfolder or document folder is a link. Saving a view or a filter didn't read the document, so it wrote through a linked folder.
   - `MELLON-PDF-SRS-31` is accepted and built: `export_document` refuses a Windows device name, a device or pipe path, and a colon other than after a drive letter, checked as text the same on every system, and then an existing pipe, device or socket.
+
+## Q21: The new PDF exporter (2026-12-24)
+
+- **Raised by:** the person's request to redo the PDF export, whose layout they found poor
+- **Affects:** `MELLON-PDF-SRS`, by the IDs below
+- **What's there:** the LaTeX template and tectonic are replaced by a template for Typst, a typesetter that comes as a Python package and runs inside Mellon. On the same machine a 1,000-object document takes 1.4 s instead of 268 s, and 5,000 objects, which never finished, take 6.5 s.
+- **Answered with the recommendation (2026-12-24, to confirm):**
+  - **The typesetter.** Typst instead of tectonic. It drops the program lookup, the TeX cache, the first export that needs the network, and `MELLON_TECTONIC`. The price is a dependency below version 1.0, whose minor versions may change the layout, so its version is pinned to 0.15. -66 and -70, about a separate PDF program, are withdrawn.
+  - **The MCP error type.** A failed export returns `error_type` `ExportError` instead of `TectonicError`. An agent that branches on the old name has to change (`MELLON-MCP-SRS-55`).
+  - **Proposed requirements that are now built** are Accepted: -81, -83, -106, -112, -115 to -117, -121, -123, -124, -128, -133, -137 to -139, -143, -144 and -178. -99 lists three levels in the contents, and -114 is withdrawn, because -115 replaces it.
+  - **New:** -180 (one font on every computer) and -181 (an object ID in a text links to the object).
+- **Still open, each with a recommendation:**
+  - -179: 150 s for 1,000 objects. Recommendation: measure on the reference machine, then set about twice the result.
+  - -85 to -96: what the cover says about the issue, the commit, uncommitted changes, link states and validation errors. Recommendation: build it next. A PDF of an uncommitted working copy looks the same as an issued one today.
+  - -73 and -149: should Mellon draw a plain SVG figure without draw.io? The typesetter can. Recommendation: yes. draw.io's own SVGs still need draw.io, because their labels are HTML.
+- **Answer:** open

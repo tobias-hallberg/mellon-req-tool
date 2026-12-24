@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-89">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_text_that_looks_like_markup_prints_as_typed</attr>
+  <description>Export a document whose title, author, date, heading, description, attribute value and revision hold typesetting instructions to read a file, stop the export and open a comment. Expected: the PDF is made and shows each of them as typed.</description>
+</object>

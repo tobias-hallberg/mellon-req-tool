@@ -38,7 +38,7 @@ from lxml import etree
 from mcp.server.fastmcp import FastMCP
 
 from ..drawio import find_drawio
-from ..export import TectonicError, pdf as export_pdf
+from ..export import ExportError, pdf as export_pdf
 from ..git_ops import GitError, discover_repo
 from .. import __version__, git_ops
 from ..repo import DocLoadError, discover_documents, find_document
@@ -2652,7 +2652,7 @@ def export_document(
     attrs: list[str] | None = None,
     rev: str | None = None,
 ) -> dict:
-    """Render a document to PDF (LaTeX via tectonic) and write it to disk.
+    """Render a document to PDF and write it to disk.
 
     `out_path` is the destination file; it must end in `.pdf`, must not be
     inside the repo's `.git` directory, must not name a device or a pipe
@@ -2663,14 +2663,10 @@ def export_document(
     `rev` labels the cover page: omit it to use the document's current issue
     tag, pass an explicit string to override, or pass "" to suppress the rev
     entirely. `attrs` narrows which attributes print under each requirement
-    (default: type, status, priority, verification-method).
+    (default: type, status, priority, verification-method), by their labels.
 
-    Needs the `tectonic` binary, looked up as: the `MELLON_TECTONIC`
-    environment variable, then `<exe-dir>/tools/` in the installed (frozen)
-    build, then PATH. Apart from `MELLON_TECTONIC`, a program inside the
-    repository or directly in the folder the server started in is never
-    used. A missing binary surfaces as `error_type: "TectonicError"`, not a
-    crash.
+    Needs no other program, except draw.io for figures. A PDF that can't be
+    made surfaces as `error_type: "ExportError"`, not a crash.
     The PDF is not repo content — nothing is staged or committed.
 
     Attached figures are drawn by draw.io desktop (found via the
@@ -2749,13 +2745,13 @@ def export_document(
                 doc, folder=folder, rev=rev_used, unrendered=missing,
                 parents=parents,
             )
-    except TectonicError as e:
+    except ExportError as e:
         return {
             "ok": False,
             "affected_files": [],
             "message": "export failed",
             "error": str(e),
-            "error_type": "TectonicError",
+            "error_type": "ExportError",
         }
     try:
         out.parent.mkdir(parents=True, exist_ok=True)

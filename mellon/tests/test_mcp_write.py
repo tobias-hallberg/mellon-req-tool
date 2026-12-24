@@ -1532,7 +1532,7 @@ def test_set_table_read_only_raises(mcp_repo: Path, monkeypatch) -> None:
 
 @pytest.fixture
 def fake_pdf(monkeypatch):
-    """Replace the tectonic-backed renderer with a call-capturing fake.
+    """Replace the renderer with a call-capturing fake.
 
     Like the real one, it reports figures it leaves out through the
     `unrendered` out-list — here every figure, as if draw.io were missing.
@@ -1681,26 +1681,22 @@ def test_export_document_unknown_doc_raises(mcp_repo: Path, fake_pdf) -> None:
         server.export_document("NOPE", "out.pdf")
 
 
-def test_export_document_tectonic_error_is_in_band(
+def test_export_document_error_is_in_band(
     mcp_repo: Path, monkeypatch
 ) -> None:
-    from mellon.export import TectonicError
+    from mellon.export import ExportError
 
     def _boom(doc, **kwargs):
-        raise TectonicError("tectonic binary not found")
+        raise ExportError("the document could not be typeset")
 
     monkeypatch.setattr(server, "export_pdf", _boom)
     result = server.export_document("CHILD", "out.pdf")
     assert result["ok"] is False
-    assert result["error_type"] == "TectonicError"
-    assert "tectonic" in result["error"]
+    assert result["error_type"] == "ExportError"
+    assert "typeset" in result["error"]
 
 
 def test_export_document_real_compile(mcp_repo: Path) -> None:
-    from mellon.export import _find_tectonic
-
-    if _find_tectonic() is None:
-        pytest.skip("tectonic binary not available")
     result = server.export_document("CHILD", "real.pdf")
     assert result["ok"] is True
     blob = Path(result["out_path"]).read_bytes()
@@ -1784,25 +1780,11 @@ def test_store_srs_155_good_slug_accepted_by_manage_view(slug_doc, mcp_at, actio
     assert changed(before, snapshot(root)) != []
 
 
-def _tectonic() -> str | None:
-    if os.environ.get("MELLON_TECTONIC"):
-        return os.environ["MELLON_TECTONIC"]
-    found = shutil.which("tectonic")
-    if found:
-        return found
-    built = Path(__file__).resolve().parents[1] / "build" / "dist" / "Mellon" / "tools" / f"tectonic{_EXE}"
-    return str(built) if built.exists() else None
-
-
 def test_store_srs_210_export_changes_no_file(read_only_repo, tmp_path, mcp_at, monkeypatch):
     """MELLON-STORE-SRS-210: when Mellon exports a document, it leaves each data
     file and figure file unchanged. Exporting PARENT, which has a figure, to a
     PDF outside the repository changes no file of the repository."""
     root, _ = read_only_repo
-    tectonic = _tectonic()
-    if tectonic is None:
-        pytest.skip("tectonic isn't available, so a PDF can't be exported here")
-    monkeypatch.setenv("MELLON_TECTONIC", tectonic)
     mcp_at(root)
     before = snapshot(root, include_git=False)
     out = tmp_path / "out" / "parent.pdf"
@@ -3455,9 +3437,7 @@ from tests.pdf_support import (  # noqa: E402
     make_program,
     mcp_calls,
     mcp_export,
-    needs_pdf,
     obj,
-    pdf_standin,
     short,
     small_repo,
     squash,
@@ -3465,7 +3445,6 @@ from tests.pdf_support import (  # noqa: E402
 )
 
 
-@needs_pdf
 def test_pdf_srs_10_export_tool_shows_uncommitted_changes(tmp_path):
     """MELLON-PDF-SRS-10: an export that chooses no version exports the working
     copy, with the document's uncommitted changes (export tool)."""
@@ -3494,7 +3473,7 @@ def test_pdf_srs_26_export_tool_refuses_a_name_not_ending_in_pdf(tmp_path, name)
     root = small_repo(tmp_path / "repo")
     out_dir = tmp_path / "exports"
     out_dir.mkdir()
-    res = mcp_export(root, "DOC", out_dir / name, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", out_dir / name)
     assert res["ok"] is False, f"{name!r} was accepted: {res}"
     assert list(out_dir.iterdir()) == [], "a refused export wrote a file"
 
@@ -3505,7 +3484,7 @@ def test_pdf_srs_26_export_tool_accepts_a_name_ending_in_pdf(tmp_path):
     root = small_repo(tmp_path / "repo")
     out = tmp_path / "exports" / "report.pdf"
     out.parent.mkdir()
-    res = mcp_export(root, "DOC", out, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", out)
     assert res["ok"] is True, res
     assert out.read_bytes()[:5] == b"%PDF-"
 
@@ -3521,7 +3500,7 @@ def test_pdf_srs_27_export_tool_refuses_a_path_inside_dot_git(tmp_path, where):
         "relative": Path(".git") / "x.pdf",
     }[where]
     before = sorted(p.relative_to(root / ".git").as_posix() for p in (root / ".git").rglob("*"))
-    res = mcp_export(root, "DOC", target, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", target)
     assert res["ok"] is False, f"{target} was accepted: {res}"
     after = sorted(p.relative_to(root / ".git").as_posix() for p in (root / ".git").rglob("*"))
     assert [p for p in after if p not in before] == [], "a refused export wrote into .git"
@@ -3536,7 +3515,7 @@ def test_pdf_srs_27_export_tool_refuses_a_prefixed_path_inside_dot_git(tmp_path,
     root = small_repo(tmp_path / "repo")
     target = prefix + str((root / ".git" / "x.pdf").resolve())
     before = sorted(p.relative_to(root / ".git").as_posix() for p in (root / ".git").rglob("*"))
-    res = mcp_export(root, "DOC", target, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", target)
     assert res["ok"] is False, f"{target} was accepted: {res}"
     after = sorted(p.relative_to(root / ".git").as_posix() for p in (root / ".git").rglob("*"))
     assert [p for p in after if p not in before] == [], "a refused export wrote into .git"
@@ -3547,7 +3526,7 @@ def test_pdf_srs_27_export_tool_accepts_a_file_beside_dot_git(tmp_path):
     the repository root isn't inside the .git folder, so it is exported to."""
     root = small_repo(tmp_path / "repo")
     out = root / ".git.pdf"
-    res = mcp_export(root, "DOC", out, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", out)
     assert res["ok"] is True, res
     assert out.read_bytes()[:5] == b"%PDF-"
 
@@ -3581,7 +3560,6 @@ def test_pdf_srs_54_result_lists_each_suspect_and_broken_link(tmp_path):
             ("export_document", {"doc_id": "DOC", "out_path": str(tmp_path / "out.pdf")}),
             ("suspects", {"doc_id": "DOC"}),
         ],
-        env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))},
     )
     assert exported["ok"], exported
     expected = {_link_key(s): s for s in suspects if s["state"] in ("suspect", "broken")}
@@ -3603,7 +3581,6 @@ def test_pdf_srs_54_items_are_in_the_suspects_tool_form(tmp_path):
             ("export_document", {"doc_id": "DOC", "out_path": str(tmp_path / "out.pdf")}),
             ("suspects", {"doc_id": "DOC"}),
         ],
-        env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))},
     )
     expected = {_link_key(s): s for s in suspects if s["state"] in ("suspect", "broken")}
     for item in exported["suspect_links"]:
@@ -3615,7 +3592,7 @@ def test_pdf_srs_56_export_tool_exports_a_document_with_a_broken_link(tmp_path):
     outgoing link: ok, and the PDF is written."""
     root = _linked_repo(tmp_path / "repo", broken=True)
     out = tmp_path / "out.pdf"
-    res = mcp_export(root, "DOC", out, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", out)
     assert res["ok"] is True, res
     assert out.read_bytes()[:5] == b"%PDF-"
 
@@ -3636,7 +3613,6 @@ def test_pdf_srs_61_result_lists_a_figure_the_figure_program_left_out(tmp_path, 
     export tool's result names the object whose figure isn't drawn."""
     root = _figure_repo(tmp_path / "repo")
     env = {
-        "MELLON_TECTONIC": str(pdf_standin(tmp_path)),
         "MELLON_DRAWIO": str(make_program(tmp_path / "fig", "drawio", figure_program)),
     }
     res = mcp_export(root, "DOC", tmp_path / "out.pdf", env=env)
@@ -3649,7 +3625,6 @@ def test_pdf_srs_62_result_says_the_figure_program_was_not_found(tmp_path, monke
     tool's result says so (drawio_found false)."""
     root = _figure_repo(tmp_path / "repo")
     env = hide_drawio(monkeypatch, tmp_path)
-    env["MELLON_TECTONIC"] = str(pdf_standin(tmp_path))
     res = mcp_export(root, "DOC", tmp_path / "out.pdf", env=env)
     assert res["ok"], res
     assert res.get("drawio_found") is False, res
@@ -3660,7 +3635,6 @@ def test_pdf_srs_62_result_doesnt_say_not_found_when_the_program_is_found(tmp_pa
     that fails), the result doesn't say it wasn't found."""
     root = _figure_repo(tmp_path / "repo")
     env = {
-        "MELLON_TECTONIC": str(pdf_standin(tmp_path)),
         "MELLON_DRAWIO": str(make_program(tmp_path / "fig", "drawio", FIGURES_FAIL)),
     }
     res = mcp_export(root, "DOC", tmp_path / "out.pdf", env=env)
@@ -3675,65 +3649,13 @@ def test_pdf_srs_65_export_tool_reports_a_failure_with_its_reason(tmp_path):
     root = small_repo(tmp_path / "repo")
     taken = tmp_path / "taken-by-folder.pdf"
     taken.mkdir()
-    res = mcp_export(root, "DOC", taken, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", taken)
     assert res["ok"] is False, res
     reason = str(res.get("error", ""))
     assert re.search(OS_REASON, reason, re.I), f"no reason given: {res}"
     assert taken.is_dir() and list(taken.iterdir()) == []
 
 
-NEVER_ENDING_CMD = "@echo off\r\n:again\r\nping -n 2 127.0.0.1 >nul\r\ngoto again\r\n"
-
-
-def _processes_running(fragment: str) -> list[str]:
-    import subprocess
-
-    if os.name == "nt":
-        out = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-Command",
-                "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }",
-            ],
-            capture_output=True,
-            text=True,
-        ).stdout
-    else:
-        out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
-    return [line for line in out.splitlines() if fragment in line]
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(
-    os.environ.get("MELLON_SLOW_TESTS") != "1",
-    reason="takes 5 minutes: set MELLON_SLOW_TESTS=1 to run it",
-)
-def test_pdf_srs_70_pdf_program_stopped_after_300_s(tmp_path):
-    """MELLON-PDF-SRS-70: if the PDF program hasn't finished 300 s after its
-    start, Mellon stops it and ends the export: not before 300 s, soon after,
-    and the program no longer runs."""
-    root = small_repo(tmp_path / "repo")
-    bin_dir = tmp_path / "never-ending-pdf-program"
-    bin_dir.mkdir()
-    if os.name == "nt":
-        program = bin_dir / "tectonic.cmd"
-        program.write_text(NEVER_ENDING_CMD, encoding="ascii", newline="")
-    else:
-        program = bin_dir / "tectonic"
-        program.write_text("#!/bin/sh\nexec sleep 100000\n", encoding="ascii", newline="\n")
-        program.chmod(0o755)
-    start = time.monotonic()
-    res = mcp_export(root, "DOC", tmp_path / "out.pdf", env={"MELLON_TECTONIC": str(program)})
-    elapsed = time.monotonic() - start
-    assert res["ok"] is False, res
-    assert elapsed >= 300, f"the export ended after {elapsed:.0f} s, before the 300 s limit"
-    assert elapsed < 360, f"the export ended {elapsed:.0f} s after its start"
-    time.sleep(3)
-    assert _processes_running(str(bin_dir)) == [], "the PDF program still runs"
-
-
-@needs_pdf
 def test_pdf_srs_177_export_tool_changes_no_file_index_or_reference(tmp_path):
     """MELLON-PDF-SRS-177: an export through the export tool, to a path in the
     work tree outside the document folders, changes no working-copy file, the
@@ -3766,7 +3688,6 @@ def test_pdf_srs_5_export_tool_exports_without_a_git_user_name(tmp_path):
         "GIT_CONFIG_GLOBAL": str(home / "none"),
         "GIT_CONFIG_NOSYSTEM": "1",
         "PROGRAMDATA": str(home),
-        "MELLON_TECTONIC": str(pdf_standin(tmp_path)),
     }
     probe = subprocess.run(
         [sys.executable, "-c", "import pygit2, sys; print('user.name' in pygit2.Repository(sys.argv[1]).config)", str(root)],
@@ -3790,7 +3711,7 @@ def test_pdf_srs_5_export_tool_exports_while_another_document_fails_to_load(tmp_
     git_commit_all(root, "other")
     (root / "OTHER" / "OTHER.xml").write_text("<document id=", encoding="utf-8")
     out = tmp_path / "out.pdf"
-    res = mcp_export(root, "DOC", out, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    res = mcp_export(root, "DOC", out)
     assert res["ok"] is True, res
     assert out.read_bytes()[:5] == b"%PDF-"
 
@@ -3820,7 +3741,7 @@ def test_pdf_srs_31_export_tool_refuses_a_device_a_pipe_or_a_colon(tmp_path):
     notes.write_text("notes\n", encoding="utf-8")
     calls = [("export_document", {"doc_id": "DOC", "out_path": p}) for p in _UNSAFE_OUTPUTS]
     calls.append(("export_document", {"doc_id": "DOC", "out_path": "ok.pdf"}))
-    results = mcp_calls(root, calls, env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))})
+    results = mcp_calls(root, calls)
     for path, res in zip(_UNSAFE_OUTPUTS, results):
         assert res["ok"] is False, f"{path!r} was accepted: {res}"
         assert res.get("error_type") == "ValidationError" or "out_path" in json.dumps(res), res
@@ -3839,7 +3760,6 @@ def test_pdf_srs_31_export_tool_refuses_an_existing_pipe_or_device(tmp_path):
     results = mcp_calls(
         root,
         [("export_document", {"doc_id": "DOC", "out_path": p}) for p in ("pipe.pdf", "null.pdf")],
-        env={"MELLON_TECTONIC": str(pdf_standin(tmp_path))},
     )
     for res in results:
         assert res["ok"] is False, res

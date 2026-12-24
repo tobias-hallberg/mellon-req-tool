@@ -6,12 +6,9 @@
   <attr name="execution">Automated</attr>
   <attr name="rung">1 Unit</attr>
   <attr name="rationale">as implemented: mapped from the existing tests, with blind tests written from the requirements alone for what they missed.</attr>
-  <attr name="automated-tests">tests/test_export.py::test_render_table_latex_basic
-tests/test_export.py::test_render_latex_includes_table_object
-tests/test_export.py::test_render_table_latex_guards_leading_bracket_and_star
-tests/test_export.py::test_render_table_latex_escapes_cell_text
-tests/test_export.py::test_render_table_latex_collapses_newlines_in_cells
-tests/test_export.py::test_render_latex_collapses_newlines_in_headings_and_captions
+  <attr name="automated-tests">tests/test_export.py::test_table_object_shows_id_caption_table_and_attributes
+tests/test_export.py::test_pdf_srs_138_line_breaks_in_a_cell_are_kept
+tests/test_export.py::test_newlines_in_headings_and_captions_are_collapsed
 tests/test_export.py::test_pdf_srs_141_table_rows_and_cells_in_table_order</attr>
-  <description>Export a table object: a header row Signal | Latency over a body row; rows whose first cell starts with '[1]', '* ' or ' [2]'; a cell holding '100% &amp; rising_fast'; a header cell and a caption holding blank lines. Expected: the table shows each row and cell, the header row above the rule that ends the header, rows starting with '[' or '*' kept whole, the special characters kept; the object's description is shown in bold as the table's caption, and the object isn't shown as a requirement entry.</description>
+  <description>Export a table object with a header row Signal | Latency over a body row whose first cell starts with '[1]' and holds '100% &amp; rising_fast' and whose second starts with '*'; a caption holding blank lines. Expected: the table shows each row and cell with the characters as typed; the object's ID is above the table, its description is the table's caption on one line, and its attributes are below the table.</description>
 </object>

@@ -721,7 +721,6 @@ from tests.gui_support import (  # noqa: E402
     _copy_fixture,
     _description,
     _external_edit,
-    _fake_tectonic,
     _head as gui_head,
     _make_filter,
     _manifest,
@@ -730,6 +729,7 @@ from tests.gui_support import (  # noqa: E402
     _shown,
     _snapshot,
     _snapshot_diff,
+    _slow_export,
     _start_export,
     _write as gui_write,
 )
@@ -1069,7 +1069,7 @@ def test_gui_srs_6_opening_other_repository_while_export_runs(gui_gui, repo, tmp
     from PySide6.QtCore import QThreadPool
 
     other = _copy_fixture(tmp_path / "other")
-    monkeypatch.setenv("MELLON_TECTONIC", str(_fake_tectonic(tmp_path / "tools", 3)))
+    _slow_export(monkeypatch, 3)
     pe = gui_gui.explorer(repo)
     ed = gui_gui.open_doc(pe, SRS)
     _start_export(gui_gui, ed, repo / "exported.pdf")

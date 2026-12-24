@@ -6,6 +6,33 @@ All notable changes to Mellon. The format follows
 
 ## Unreleased
 
+PDF export is new: a proper layout, and a few seconds instead of minutes.
+
+### Changed
+
+- **PDF export is redesigned.** `MELLON-PDF-SRS`, Accepted on 2026-12-24.
+  - A plain cover page, a contents list of three heading levels, and a header
+    and footer on each page. Every heading level is numbered.
+  - Objects show their text with the line breaks as typed, and their
+    attributes by label. Sub-objects are indented under their object.
+  - Tables are numbered and captioned above. Wide tables wrap inside the page
+    instead of running off it.
+  - An object id in the text links to that object. The PDF is tagged for
+    screen readers, and names the Mellon version that made it.
+  - The font comes with Mellon (IBM Plex Sans), so a PDF looks the same on
+    every computer. Before, it used the computer's fonts, and with some of
+    them a search for an object id found nothing.
+  - Nothing is hyphenated, and a word that is too long breaks instead of
+    leaving the page.
+- **PDF export is more than 100 times faster.** 1,000 objects take 1.4 s, not
+  268 s (Linux, 4 CPUs), and 5,000 objects, which used to time out, 6.5 s.
+- **PDF export needs no other program.** Typst, a typesetter that comes as a
+  Python package, replaces LaTeX and tectonic. No TeX files are downloaded,
+  the installer no longer brings `tools\tectonic.exe`, and the setting
+  `MELLON_TECTONIC` is gone. Figures still need draw.io desktop.
+- **MCP `export_document`** returns `error_type` `ExportError` where it
+  returned `TectonicError`.
+
 ## 0.5.2 — 2026-12-10
 
 The Project Explorer stays responsive while it opens a large repository,

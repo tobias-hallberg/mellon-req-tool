@@ -6,7 +6,6 @@ How Mellon behaves as documents grow, why, and what is left to do. The numbers c
 
 Keep a document to 1,000 objects or fewer, counting headings and information text. A larger specification is better split into components, each with its own set of documents. Nothing enforces this.
 
-- **PDF export sets the limit.** A document has to be issued, and export took 101 s at 1,000 objects and 191 s at 2,000, against tectonic's fixed 300 s timeout. At 5,000 it hits the timeout. 1,000 leaves room for a slower machine or a busy one.
 - **Everything else is comfortable at 1,000.** Field edits and link checks stay fast up to 5,000. Opening, reloading and structural edits take several seconds at 5,000; see the tables below.
 - **Beyond the measurements:** a document much larger than this is hard to review as one piece, and it usually covers several components anyway.
 
@@ -131,7 +130,7 @@ Costs are at 5,000 objects.
 
 **MCP.** The parse cache removed most of the cost of re-reading documents: `set_attribute` 4.9 s → 0.2 s, `trace` 10 s → 0.4 s, `show_object` 8.9 s → 0.4 s. The whole `outline` is 1 MB of JSON, too much for an agent to use, so it now takes `root` and `depth` and an agent can read one section at a time. The other reads have no pagination.
 
-**PDF export.** 58–126 s at 500 objects with the machine busy. On a mostly idle machine, with the installer's tectonic and TeX cache, it took 101 s at 1,000 and 191 s at 2,000, so it grows about linearly. At 5,000 it hits tectonic's fixed 300 s timeout, whose error message wrongly suggests a network problem. Whether it finishes at all without the timeout is unknown. This work didn't change it.
+**PDF export** was the slowest step until Typst replaced tectonic: 101 s at 1,000 objects and 191 s at 2,000 on the reference machine, and never finished at 5,000. On another machine (4 CPUs, Linux), tectonic took 268 s at 1,000 and Typst takes 1.4 s, 6.5 s at 5,000, and a tenth of that for the next export in the same session. Not yet measured on the reference machine.
 
 **Batch editor primitives.** Each editor call loads the document and writes its files on its own, so a bulk operation repeats that work.
 

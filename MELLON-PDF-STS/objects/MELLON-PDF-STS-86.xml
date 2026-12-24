@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-86">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_139_word_longer_than_the_line_stays_on_the_page
+tests/test_export.py::test_pdf_srs_139_long_words_stay_apart_on_the_cover_and_in_the_header
+tests/test_export.py::test_long_objects_break_over_pages_and_lose_nothing</attr>
+  <description>Export words of up to 240 characters with no place to break: in a description, in the cells of a nine-column table, in a heading, in the title, author, date and revision, and in a parent document's ID. Export descriptions longer than a page. Expected: nothing runs off the page or over other text, and nothing is lost.</description>
+</object>

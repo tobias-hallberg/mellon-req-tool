@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-82">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_121_no_type_is_called_a_requirement_but_its_own
+tests/test_export.py::test_pdf_srs_123_blank_attribute_left_out
+tests/test_export.py::test_pdf_srs_124_attributes_are_named_by_their_label</attr>
+  <description>Export an Information object, a requirement whose status is blank, and one with an attribute whose label differs from its name. Expected: nothing calls the Information object a requirement; the blank attribute isn't shown; the attribute is shown by its label and not by its name.</description>
+</object>

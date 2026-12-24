@@ -38,7 +38,7 @@ from PySide6.QtCore import Qt
 
 from ..drawio import DOWNLOAD_URL, find_drawio
 from ..editor import Journal
-from ..export import TectonicError, pdf as export_pdf
+from ..export import ExportError, pdf as export_pdf
 from ..git_ops import GitError, blob_id_at, discover_repo, head_summary
 from ..schema import Document
 from ..suspects import LinkState, LinkStatus
@@ -95,7 +95,7 @@ class _ExportSignals(QObject):
     """Carries a PDF export's outcome back to the GUI thread."""
 
     finished = Signal(int, list)  # bytes written, ids of figures left out
-    failed = Signal(str)  # message for the user (tectonic error, write error)
+    failed = Signal(str)  # message for the user (export error, write error)
     crashed = Signal(object)  # unexpected exception, re-raised on the GUI thread
 
 
@@ -103,9 +103,9 @@ class _ExportSignals(QObject):
 class _ExportJob(QRunnable):
     """Render a document to PDF and write the file, off the GUI thread.
 
-    Tectonic can take minutes (its first run downloads a TeX bundle), so the
-    window must stay responsive. The file is written here as well, so an
-    export still lands if its window is closed meanwhile.
+    A large document takes seconds and draw.io can take longer, so the window
+    must stay responsive. The file is written here as well, so an export still
+    lands if its window is closed meanwhile.
     """
 
     def __init__(
@@ -133,7 +133,7 @@ class _ExportJob(QRunnable):
                 self._doc, folder=self._folder, rev=self._rev, unrendered=missing,
                 parents=self._parents,
             )
-        except TectonicError as e:
+        except ExportError as e:
             self._emit("failed", str(e))
             return
         except Exception as e:  # noqa: BLE001 — reported on the GUI thread

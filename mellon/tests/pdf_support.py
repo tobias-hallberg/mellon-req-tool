@@ -1,11 +1,10 @@
 """Shared helpers for the MELLON-PDF-SRS blind tests (docs/specification.md, step 7).
 
-Documents built on disk in the on-disk format of USAGE.md; stand-in PDF and figure
+Documents built on disk in the on-disk format of USAGE.md; stand-in figure
 programs; the MCP export tool in process and over stdio; readers for the exported PDF
 (text, words, positions, drawing, header and rules, through pypdf); and an offscreen
 driver for the Document Editor's export, its warning, save dialog and notices. Tests
-that need the PDF program (tectonic) or draw.io desktop skip when the program can't
-be found. Fixtures defined here are imported by name into the test modules that use
+that need draw.io desktop skip when it can't be found. Fixtures defined here are imported by name into the test modules that use
 them.
 """
 
@@ -30,39 +29,8 @@ from mellon.drawio import find_drawio
 
 
 # --------------------------------------------------------------------------
-# The PDF program and the figure program
+# The figure program
 # --------------------------------------------------------------------------
-
-
-def _find_pdf_program() -> str | None:
-    """Where a PDF program can be found: MELLON_TECTONIC, PATH, the installed
-    release's copy, a source checkout's tools folder."""
-    env = os.environ.get("MELLON_TECTONIC")
-    if env and Path(env).is_file():
-        return env
-    on_path = shutil.which("tectonic")
-    if on_path:
-        return on_path
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        installed = Path(local) / "Programs" / "Mellon" / "tools" / "tectonic.exe"
-        if installed.is_file():
-            return str(installed)
-    here = Path(__file__).resolve()
-    for tools in (here.parents[1] / "tools", here.parents[2] / "tools"):
-        for name in ("tectonic.exe", "tectonic"):
-            if (tools / name).is_file():
-                return str(tools / name)
-    return None
-
-
-PDF_PROGRAM = _find_pdf_program()
-
-
-needs_pdf = pytest.mark.skipif(
-    PDF_PROGRAM is None,
-    reason="the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH",
-)
 
 
 def make_program(folder: Path, name: str, body: str) -> Path:
@@ -82,22 +50,6 @@ def make_program(folder: Path, name: str, body: str) -> Path:
         )
         launcher.chmod(0o755)
     return launcher
-
-
-# A stand-in PDF program: called as `-X compile --outdir <dir> <file>.tex`, it
-# writes a one-page PDF named after the .tex file into <dir>.
-STANDIN_PDF_PROGRAM = r'''
-import sys
-from pathlib import Path
-from pypdf import PdfWriter
-args = sys.argv[1:]
-out_dir = Path(args[args.index("--outdir") + 1]) if "--outdir" in args else None
-tex = next(Path(a) for a in args if a.endswith(".tex"))
-w = PdfWriter()
-w.add_blank_page(width=595.28, height=841.89)
-with open((out_dir or tex.parent) / (tex.stem + ".pdf"), "wb") as f:
-    w.write(f)
-'''
 
 
 # --------------------------------------------------------------------------
@@ -330,8 +282,6 @@ def mcp_calls(root: Path, calls, *, env: dict[str, str] | None = None, cwd: Path
 
     full_env = dict(os.environ)
     full_env.pop("MELLON_DRAWIO", None)
-    if PDF_PROGRAM:
-        full_env["MELLON_TECTONIC"] = PDF_PROGRAM
     full_env.update(env or {})
     for key in [k for k, v in full_env.items() if v is None]:
         del full_env[key]
@@ -651,10 +601,6 @@ def hide_drawio(monkeypatch, tmp_path: Path) -> dict[str, str]:
         monkeypatch.setenv(key, value)
     assert find_drawio() is None, "precondition: draw.io desktop must not be found"
     return env
-
-
-def pdf_standin(tmp_path: Path) -> Path:
-    return make_program(tmp_path / "standin-bin", "tectonic", STANDIN_PDF_PROGRAM)
 
 
 # Stand-in figure programs, called as `-x -f pdf --crop -o <out> <source>`.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-87">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_object_ids_in_text_lead_to_the_object</attr>
+  <description>Export an object whose description names an object of the document, one that isn't in it, and a word that ends in the first one's ID. Expected: only the first is a link.</description>
+</object>

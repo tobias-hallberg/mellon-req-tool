@@ -43,11 +43,11 @@ uv run mellon-mcp --repo-root path/to/requirements-repo
 uv run pytest
 ```
 
-- **PDF export** needs the `tectonic` binary, either on `PATH` or with `MELLON_TECTONIC` set to its path.
+- **Figures in PDFs** need draw.io desktop. PDF export needs nothing else.
 - **Commits** need a git identity (`git config --global user.name` / `user.email`).
 - **Upgrading from 0.1.** A 0.1 environment depended on the full `pyside6` and may break after `uv sync`. Repair it with `uv sync --reinstall-package pyside6-essentials --reinstall-package shiboken6`.
 
-On Windows, you can use the `Mellon-Setup-<version>.exe` installer instead. It includes the GUI, the MCP server and tectonic; see `INSTALL.md`.
+On Windows, you can use the `Mellon-Setup-<version>.exe` installer instead. It includes the GUI and the MCP server; see `INSTALL.md`.
 
 ## Documentation
 

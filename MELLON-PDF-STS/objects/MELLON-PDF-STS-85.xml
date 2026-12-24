@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-85">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_137_no_hyphen_is_added_at_a_line_break
+tests/test_export.py::test_pdf_srs_138_line_breaks_and_empty_lines_are_kept
+tests/test_export.py::test_pdf_srs_138_line_breaks_in_a_cell_are_kept
+tests/test_export.py::test_long_attribute_values_keep_their_line_breaks</attr>
+  <description>Export a long description of long words; a description and a table cell with line breaks, one of them empty; an attribute value with a line break. Expected: no hyphen is added; each line starts on a new line, and an empty line takes up a line.</description>
+</object>

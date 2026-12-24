@@ -651,10 +651,10 @@ def test_mcp_srs_117_standard_output_holds_only_protocol_messages(raw_run):
     output other than Model Context Protocol messages.
 
     Each line on standard output parses as a JSON-RPC 2.0 message, also while the export
-    runs a stand-in typesetter and draw.io that print to their standard output.
+    runs a stand-in draw.io that prints to its standard output.
     """
-    assert {"tectonic", "drawio"} <= set(raw_run["standin_logs"]), (
-        f"precondition: the stand-ins didn't both run ({sorted(raw_run['standin_logs'])}); "
+    assert {"drawio"} <= set(raw_run["standin_logs"]), (
+        f"precondition: the stand-in didn't run ({sorted(raw_run['standin_logs'])}); "
         f"export answered {raw_run['answers']['export_document']}"
     )
     bad = []

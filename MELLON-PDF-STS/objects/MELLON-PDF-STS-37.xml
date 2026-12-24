@@ -6,8 +6,8 @@
   <attr name="execution">Automated</attr>
   <attr name="rung">1 Unit</attr>
   <attr name="rationale">as implemented: mapped from the existing tests, with blind tests written from the requirements alone for what they missed.</attr>
-  <attr name="automated-tests">tests/test_export.py::test_render_latex_marks_unrendered_figures
-tests/test_export.py::test_render_latex_figure_placeholder_on_table_object
+  <attr name="automated-tests">tests/test_export.py::test_unrendered_figures_are_marked
+tests/test_export.py::test_figure_placeholder_on_table_object
 tests/test_export.py::test_pdf_renders_figures_through_drawio
 tests/test_export.py::test_pdf_survives_drawio_failing_to_run
 tests/test_export.py::test_pdf_without_drawio_keeps_placeholders

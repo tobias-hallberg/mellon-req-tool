@@ -912,20 +912,19 @@ def _edit_properties(gui_gui, ed):
 # --------------------------------------------------------------------------- export running
 
 
-def _fake_tectonic(folder: Path, delay_s: int) -> Path:
-    """A stand-in for the typesetter: waits `delay_s` seconds, then writes a PDF beside each .tex it is given.
-    Export finds it through MELLON_TECTONIC."""
-    folder.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        path = folder / "tectonic.bat"
-        _write(path, f'@echo off\nping -n {delay_s + 1} 127.0.0.1 >nul\n'
-                     'for %%a in (%*) do if /i "%%~xa"==".tex" copy /y "%%~fa" "%%~dpna.pdf" >nul\nexit /b 0\n')
-    else:
-        path = folder / "tectonic"
-        _write(path, f'#!/bin/sh\nsleep {delay_s}\nfor a in "$@"; do case "$a" in *.tex) cp "$a" "${{a%.tex}}.pdf";; '
-                     'esac; done\nexit 0\n')
-        path.chmod(0o755)
-    return path
+def _slow_export(monkeypatch, delay_s: int) -> None:
+    """Make every export take ``delay_s`` seconds longer."""
+    import time
+
+    from mellon.gui import main_window
+
+    real = main_window.export_pdf
+
+    def slow(*args, **kwargs):
+        time.sleep(delay_s)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main_window, "export_pdf", slow)
 
 
 def _start_export(gui_gui, ed, out: Path):

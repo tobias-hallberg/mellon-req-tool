@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-81">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">derived: written with the exporter, from the requirement.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_pdf_srs_117_heading_stays_with_what_follows</attr>
+  <description>Export a heading with an object under it after descriptions of 28 to 44 lines, so that the page ends at different places around the heading. Expected: the heading and the object under it are always on the same page.</description>
+</object>

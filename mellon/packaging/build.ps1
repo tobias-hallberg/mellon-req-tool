@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Build Mellon-Setup-<version>.exe: frozen GUI + MCP server + tectonic.
+    Build Mellon-Setup-<version>.exe: frozen GUI + MCP server.
 
 .DESCRIPTION
     powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 
-    Needs uv, git, Inno Setup 6 and internet access (PyPI, the tectonic
-    release and its TeX bundle). Everything is created under build\ in the
-    package directory; the installer lands in build\Mellon-Setup-<version>.exe.
+    Needs uv, git, Inno Setup 6 and internet access (PyPI). Everything is
+    created under build\ in the package directory; the installer lands in
+    build\Mellon-Setup-<version>.exe.
 #>
 param(
     [string]$Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -15,9 +15,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$TectonicVersion = '0.17.0'
-$TectonicSha256 = 'f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f'
-$TectonicUrl = "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40$TectonicVersion/tectonic-$TectonicVersion-x86_64-pc-windows-msvc.zip"
 $PyInstallerVersion = '6.22.3'
 
 $Pkg = Split-Path -Parent $PSScriptRoot      # ...\mellon\mellon (pyproject.toml)
@@ -81,38 +78,8 @@ sys.exit(0 if img.save(sys.argv[1], 'ICO') else 1)
     $App = "$Build\dist\Mellon"
     Exec { & "$App\mellon-mcp.exe" --version }
 
-    Write-Host "==> tectonic $TectonicVersion"
-    $Tools = "$App\tools"
-    New-Item -ItemType Directory $Tools | Out-Null
-    $zip = "$Build\tectonic.zip"
-    Exec { curl.exe -fsSL -o $zip $TectonicUrl }
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-    if ($hash -ne $TectonicSha256) { throw "tectonic checksum mismatch: $hash" }
-    Expand-Archive $zip -DestinationPath $Tools
-
-    Write-Host '==> Pre-warm the TeX cache (first export then works offline)'
-    $env:TECTONIC_CACHE_DIR = "$Tools\tectonic-cache"
-    $env:MELLON_TECTONIC = "$Tools\tectonic.exe"
-    Exec { git clone --quiet "$Root\req-test.bundle" "$Build\req-test" }
-    Exec { & $py -c @"
-import sys
-from pathlib import Path
-from mellon import export
-from mellon.repo import load_all
-root = Path(sys.argv[1])
-docs = load_all(root)
-for doc_id, d in sorted(docs.items()):
-    # With parents, the PDF ends with the Traceability section, whose
-    # link table uses fonts the rest of the document doesn't.
-    parents = {p: docs[p].document for p in d.document.parents if p in docs}
-    blob = export.pdf(d.document, parents=parents)
-    print('    exporting', doc_id, len(blob), 'bytes')
-# A page break inside a 20 pt heading makes LaTeX's output routine select
-# roman at 20 pt (\normalfont runs before \normalsize), loading lmroman17.
-# Whether a document hits that depends on its layout, so fetch it here.
-export.build_pdf(r'\documentclass{syrs}\begin{document}{\fontsize{20pt}{24pt}\selectfont x}\end{document}')
-"@ "$Build\req-test" }
-    Remove-Item Env:\TECTONIC_CACHE_DIR, Env:\MELLON_TECTONIC
+    Write-Host '==> Export a PDF with the frozen MCP server'
+    Exec { & $py "$PSScriptRoot\smoke_export.py" "$App\mellon-mcp.exe" "$Root\req-test.bundle" }
 
     Write-Host '==> Licence + docs'
     Copy-Item "$Pkg\LICENSE", "$PSScriptRoot\THIRD-PARTY-NOTICES.txt", "$Pkg\TEAM.md" $App

@@ -1,317 +1,443 @@
-"""Tests for src/mellon/export.py — LaTeX/PDF export."""
+"""Tests for src/mellon/export.py — PDF export."""
 
 from __future__ import annotations
 
 import dataclasses
 import io
-import os
 import re
-import subprocess
-import sys
-import zlib
 from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
 
-from mellon import Table, TableCell, TableColumn, TableRow, set_table
+from mellon import Table, TableCell, TableColumn, TableRow, __version__, set_table
 from mellon import export
-from mellon.export import (
-    _LATEX_ESCAPE,
-    _find_tectonic,
-    build_pdf,
-    escape_latex,
-    pdf,
-    render_latex,
-    render_table_latex,
-    unrendered_figures,
-)
+from mellon.export import ExportError, build_content, pdf, typeset, unrendered_figures
 from mellon.loader import load_document
-from mellon.schema import Document, Metadata, OutlineNode, RequirementObject
-
-_needs_tectonic = pytest.mark.skipif(
-    _find_tectonic() is None,
-    reason="tectonic not found: set MELLON_TECTONIC or put tectonic on PATH",
+from mellon.schema import (
+    Attribute,
+    Document,
+    Metadata,
+    OutlineNode,
+    RequirementObject,
 )
 
 
-def test_escape_latex_specials():
-    """Each LaTeX-special char round-trips through the escape map."""
-    for needle, replacement in _LATEX_ESCAPE.items():
-        assert escape_latex(needle) == replacement
-    assert escape_latex("a & b") == r"a \& b"
-    assert escape_latex("100% pure") == r"100\% pure"
-    # Single-pass translation: the `{}` inside `\textbackslash{}` must not
-    # itself get re-escaped, so an input backslash followed by `&` produces
-    # exactly two escaped tokens, not three.
-    assert escape_latex(r"\& lookup") == r"\textbackslash{}\& lookup"
+def _pages(blob: bytes) -> list[str]:
+    return [p.extract_text() for p in PdfReader(io.BytesIO(blob)).pages]
 
 
-def test_render_latex_includes_metadata_and_outline(doc_folder: Path):
+def _text(doc: Document, **kwargs) -> str:
+    """The text of the pages after the cover and the contents, one space
+    between words."""
+    return " ".join(" ".join(_pages(pdf(doc, **kwargs))[2:]).split())
+
+
+def _items(doc: Document, **kwargs) -> dict[str, dict]:
+    return {i["id"]: i for i in build_content(doc, **kwargs)["items"]}
+
+
+def _doc(
+    *outline: OutlineNode, objects: tuple[RequirementObject, ...], **fields
+) -> Document:
+    return Document(**{
+        "id": "DOC", "metadata": Metadata(title="A doc"), "parents": (),
+        "attributes": (), "outline": outline,
+        "objects": {o.id: o for o in objects}, "links": {}, **fields,
+    })
+
+
+def _req(obj_id: str, text: str, **attrs: str) -> RequirementObject:
+    return RequirementObject(obj_id, {"type": "Requirement", **attrs}, text)
+
+
+def _heading(obj_id: str, text: str) -> RequirementObject:
+    return RequirementObject(obj_id, {"type": "Heading"}, text)
+
+
+def test_pdf_shows_metadata_and_outline(doc_folder: Path):
+    cover, contents, body = _pages(pdf(load_document(doc_folder)))
+    for value in ("DOC", "Test doc", "tester", "2026-04-21"):
+        assert value in cover.splitlines()
+    # No rev passed: no revision field.
+    assert "Rev" not in cover + body
+    # DOC-0 is a heading at the top level: a numbered section title.
+    assert re.search(r"^1 *Top heading", contents, re.M)
+    assert re.search(r"^1\s*Top heading$", body, re.M)
+    # DOC-1 is an entry headed by its ID.
+    assert re.search(r"^DOC-1\nThe system shall do X\.$", body, re.M)
+
+
+def test_rev_is_on_the_cover_and_in_the_headers(doc_folder: Path):
+    cover, contents, body = _pages(pdf(load_document(doc_folder), rev="C.04"))
+    assert "Revision\nC.04" in cover
+    assert "Rev. C.04" in contents and "Rev. C.04" in body
+
+
+def test_attribute_subset(doc_folder: Path):
     doc = load_document(doc_folder)
-    tex = render_latex(doc)
-
-    # Uses the bundled syrs document class.
-    assert r"\documentclass{syrs}" in tex
-    # Doc metadata flows into the cover-page setters.
-    assert r"\setDocID{DOC}" in tex
-    assert r"\setDocSubject{Test doc}" in tex
-    assert r"\setDocOwner{tester}" in tex
-    assert r"\setDocDate{2026-04-21}" in tex
-    # No rev passed → no \setDocRev line; class default stands.
-    assert r"\setDocRev" not in tex
-    # DOC-0 is a Heading at outline depth 1 → \syrssection{description}.
-    assert r"\syrssection{Top heading}" in tex
-    # DOC-1 is a Functional object → wrapped in the `requirement` env.
-    assert r"\begin{requirement}{DOC-1}{}" in tex
-    assert r"\shall{The system shall do X.}" in tex
-    # Boilerplate present.
-    assert r"\begin{document}" in tex
-    assert r"\end{document}" in tex
+    # The default attributes don't include "rationale".
+    assert "because" not in _text(doc)
+    text = _text(doc, attrs=("type", "status", "rationale"))
+    assert "rationale because" in text.lower()
 
 
-def test_render_latex_rev_kwarg(doc_folder: Path):
-    """Passing `rev` emits \\setDocRev with the given value."""
-    doc = load_document(doc_folder)
-    tex = render_latex(doc, rev="C.04")
-    assert r"\setDocRev{C.04}" in tex
-
-
-def test_render_latex_attribute_subset(doc_folder: Path):
-    doc = load_document(doc_folder)
-
-    # Default attr subset doesn't include "rationale", so DOC-1's rationale
-    # value ("because") must NOT render.
-    tex_default = render_latex(doc)
-    assert "rationale" not in tex_default
-    assert "because" not in tex_default
-
-    # Asking for it explicitly renders it as an \attrcell{K}{V} cell
-    # inside the \attrs row.
-    tex_with = render_latex(doc, attrs=("type", "status", "rationale"))
-    assert r"\attrcell{rationale}{because}" in tex_with
-    assert r"\attrs{" in tex_with
-
-
-@_needs_tectonic
 def test_pdf_compiles_for_fixture_doc(doc_folder: Path):
-    doc = load_document(doc_folder)
-    blob = pdf(doc)
+    blob = pdf(load_document(doc_folder))
     assert blob.startswith(b"%PDF-")
-    # A real PDF for even a tiny doc is well over 1 KB.
     assert len(blob) > 1000
 
 
-def test_build_pdf_writes_class_file_alongside_tex(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """`syrs.cls` must be staged in the temp dir before tectonic runs.
-
-    Otherwise `\\documentclass{syrs}` won't resolve. We monkeypatch
-    subprocess.run to fail fast and just inspect what landed in the dir.
-    """
-    monkeypatch.setattr(export, "_find_tectonic", lambda *_a, **_k: "tectonic")
-
-    seen: dict[str, list[str]] = {}
-
-    def fake_run(cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        # Locate the temp dir from the --outdir argument.
-        outdir = Path(cmd[cmd.index("--outdir") + 1])
-        seen["files"] = sorted(p.name for p in outdir.iterdir())
-        return type(
-            "R",
-            (),
-            {"returncode": 1, "stdout": "", "stderr": "stub"},
-        )()
-
-    monkeypatch.setattr(export.subprocess, "run", fake_run)
-
-    with pytest.raises(export.TectonicError):
-        build_pdf(r"\documentclass{syrs}\begin{document}hi\end{document}")
-
-    assert "syrs.cls" in seen["files"]
-    assert "doc.tex" in seen["files"]
+# --- objects ----------------------------------------------------------------
 
 
-def test_build_pdf_raises_when_tectonic_missing(monkeypatch: pytest.MonkeyPatch):
-    """If tectonic isn't reachable, build_pdf raises a clear error."""
-    monkeypatch.setattr(export, "_find_tectonic", lambda *_a, **_k: None)
-    with pytest.raises(export.TectonicError, match="tectonic binary not found"):
-        build_pdf(r"\documentclass{article}\begin{document}hi\end{document}")
-
-
-# --- tables ---------------------------------------------------------------
-
-
-def test_render_table_latex_basic():
-    t = Table(
-        columns=(TableColumn("left"), TableColumn("right")),
-        rows=(
-            TableRow((TableCell("Signal"), TableCell("Latency")), header=True),
-            TableRow((TableCell("OVERTEMP"), TableCell("200 ms"))),
+def test_pdf_srs_124_attributes_are_named_by_their_label():
+    doc = _doc(
+        OutlineNode("DOC-1"),
+        objects=(_req("DOC-1", "Text.", **{"verification-method": "Test"}),),
+        attributes=(
+            Attribute("verification-method", "enum", False, ("Test",), "Verified by"),
         ),
     )
-    tex = render_table_latex(t)
-    assert r"\begin{longtable}{lr}" in tex
-    assert r"\toprule" in tex and r"\midrule" in tex and r"\bottomrule" in tex
-    # Header cell is bolded and sits above the midrule.
-    assert tex.index(r"\textbf{Signal}") < tex.index(r"\midrule")
+    text = _text(doc)
+    assert "Verified by Test" in text
+    assert "verification-method" not in text
 
 
-def test_render_table_latex_repeats_leading_header_rows():
-    """Leading header rows end the longtable head, so they repeat on every
-    page the table spans."""
-    t = Table(
-        columns=(TableColumn(), TableColumn()),
-        rows=(
-            TableRow((TableCell("Group", colspan=2),), header=True),
-            TableRow((TableCell("Signal"), TableCell("Latency")), header=True),
-            TableRow((TableCell("OVERTEMP"), TableCell("200 ms"))),
+def test_pdf_srs_123_blank_attribute_left_out():
+    doc = _doc(OutlineNode("DOC-1"), objects=(_req("DOC-1", "Text.", status=" \n"),))
+    assert "status" not in _text(doc).lower()
+
+
+def test_long_attribute_values_keep_their_line_breaks():
+    doc = _doc(
+        OutlineNode("DOC-1"),
+        objects=(_req("DOC-1", "Text.", rationale="first line\nsecond line"),),
+    )
+    page = _pages(pdf(doc, attrs=("rationale",)))[2]
+    assert re.search(r"first line *\nsecond line", page)
+
+
+def test_pdf_srs_121_no_type_is_called_a_requirement_but_its_own():
+    note = RequirementObject("DOC-1", {"type": "Information"}, "Just so you know.")
+    text = _text(_doc(OutlineNode("DOC-1"), objects=(note,)))
+    assert "requirement" not in text.lower()
+
+
+def test_pdf_srs_116_sub_objects_are_indented_under_objects_not_headings():
+    doc = _doc(
+        OutlineNode("DOC-0", (
+            OutlineNode("DOC-1", (OutlineNode("DOC-2", (OutlineNode("DOC-3"),)),)),
+            OutlineNode("DOC-4"),
+        )),
+        objects=(_heading("DOC-0", "H"), *(_req(f"DOC-{n}", f"Text {n}.") for n in (1, 2, 3, 4))),
+    )
+    assert [i.get("indent") for i in _items(doc).values()] == [None, 0, 1, 2, 0]
+    xs = _x_of(pdf(doc), "Text ")
+    assert xs["Text 1."] == xs["Text 4."] < xs["Text 2."] < xs["Text 3."]
+
+
+def _x_of(blob: bytes, prefix: str) -> dict[str, float]:
+    """Where each run of text starting with ``prefix`` starts, from the left."""
+    out: dict[str, float] = {}
+
+    def visit(text, cm, tm, _font, _size):
+        if text.strip().startswith(prefix):
+            out[text.strip()] = round(cm[0] * tm[4] + cm[4], 1)
+
+    for page in PdfReader(io.BytesIO(blob)).pages:
+        page.extract_text(visitor_text=visit)
+    return out
+
+
+def test_pdf_srs_138_line_breaks_and_empty_lines_are_kept():
+    doc = _doc(OutlineNode("DOC-1"), objects=(_req("DOC-1", "One\nTwo\n\nThree"),))
+    page = _pages(pdf(doc))[2]
+    assert re.search(r"^One *\nTwo *\n", page, re.M)
+    ys: dict[str, float] = {}
+
+    def visit(text, cm, tm, _font, _size):
+        for word in ("One", "Two", "Three"):
+            if text.strip() == word:
+                ys[word] = cm[3] * tm[5] + cm[5]
+
+    PdfReader(io.BytesIO(pdf(doc))).pages[2].extract_text(visitor_text=visit)
+    one_line = ys["One"] - ys["Two"]
+    assert ys["Two"] - ys["Three"] == pytest.approx(2 * one_line, rel=0.05)
+
+
+def test_text_that_looks_like_markup_prints_as_typed():
+    """MELLON-PDF-SRS-178: text is placed as text, never read as Typst code."""
+    text = (
+        '#panic("x") #read("/etc/passwd") $x^2$ @ref <lab> *b* _i_ `c` [k] '
+        "= not a heading // not a comment \\ #let #import"
+    )
+    doc = _doc(
+        OutlineNode("DOC-0", (OutlineNode("DOC-1"),)),
+        objects=(_heading("DOC-0", text), _req("DOC-1", text, status=text)),
+        metadata=Metadata(title=text, author=text, date=text),
+    )
+    squash = lambda s: re.sub(r"\s", "", s)  # noqa: E731
+    pages = _pages(pdf(doc, rev=text))
+    assert squash(text) in squash(pages[0])
+    # The heading, the description and the attribute.
+    assert squash(pages[2]).count(squash(text)) >= 3
+
+
+def test_pdf_srs_137_no_hyphen_is_added_at_a_line_break():
+    words = "characterization internationalization straightforwardness " * 12
+    doc = _doc(OutlineNode("DOC-1"), objects=(_req("DOC-1", words.strip()),))
+    assert words.strip() in _text(doc)
+
+
+def test_pdf_srs_139_word_longer_than_the_line_stays_on_the_page():
+    """A word with no place to break, in a description and in a narrow table
+    cell, is broken instead of running off the page. Nothing is added to it."""
+    word = "FAULT_OVERTEMP_SENSOR" * 12
+    row = TableRow(tuple(TableCell(f"FAULT_OVERTEMP_{c}") for c in range(9)))
+    table = Table(tuple(TableColumn() for _ in range(9)), (row,))
+    doc = _doc(
+        OutlineNode("DOC-1"), OutlineNode("DOC-2"),
+        objects=(_req("DOC-1", word), dataclasses.replace(_req("DOC-2", "T"), table=table)),
+    )
+    blob = pdf(doc)
+    text = re.sub(r"\s", "", _pages(blob)[2])
+    assert word in text
+    assert text.count("FAULT_") == 12 + 9
+    ends: list[float] = []
+
+    def visit(run, cm, tm, _font, size):
+        if run.strip():
+            x = cm[0] * tm[4] + cm[4]
+            # Capitals of this font are at most 0.9 of its size wide.
+            ends.append(x + 0.5 * size * abs(cm[0]) * len(run.strip()))
+
+    PdfReader(io.BytesIO(blob)).pages[2].extract_text(visitor_text=visit)
+    assert max(ends) < 595
+
+
+def test_pdf_srs_139_long_words_stay_apart_on_the_cover_and_in_the_header():
+    """A long title, author, date, revision or parent ID with no place to
+    break doesn't run into its neighbour or off the page."""
+    long = "ABCDEFGHIJ" * 7
+    doc = _doc(
+        OutlineNode("DOC-0", (OutlineNode("DOC-1"),)),
+        objects=(_heading("DOC-0", long * 2), _req("DOC-1", "x")),
+        metadata=Metadata(title=long, author=long, date=long), parents=("P" * 80,),
+    )
+    blob = pdf(doc, rev=long, parents={})
+    for page in PdfReader(io.BytesIO(blob)).pages:
+        runs: list[tuple[float, float, float, str]] = []
+
+        def visit(run, cm, tm, _font, size):
+            if re.fullmatch(r"[A-Z]{5,}", run.strip()):
+                size *= abs(cm[0] * tm[0])
+                x = cm[0] * tm[4] + cm[4]
+                y = round(cm[3] * tm[5] + cm[5])
+                # These capitals are at least half their size wide.
+                runs.append((y, x, x + 0.5 * size * len(run.strip()), run))
+
+        page.extract_text(visitor_text=visit)
+        assert max((end for _, _, end, _ in runs), default=0) < 595
+        runs.sort()
+        for (y, _, end, a), (y2, start, _, b) in zip(runs, runs[1:]):
+            assert y != y2 or end <= start + 1, (a, b)
+
+
+def test_pdf_srs_133_attributes_share_a_page_with_the_last_line():
+    for n in range(50, 60):
+        text = "\n".join(f"line {k}." for k in range(n))
+        doc = _doc(OutlineNode("DOC-1"), objects=(_req("DOC-1", text, status="Draft"),))
+        page = next(p for p in _pages(pdf(doc))[2:] if "Draft" in p)
+        assert f"line {n - 1}." in page.split("Draft")[0], n
+
+
+def test_pdf_srs_128_empty_attribute_list_shows_no_attribute():
+    doc = _doc(OutlineNode("DOC-1"), objects=(_req("DOC-1", "Text.", status="Draft"),))
+    text = _text(doc, attrs=())
+    assert "Text." in text and "Requirement" not in text and "Draft" not in text
+
+
+def test_object_ids_in_text_lead_to_the_object():
+    """An ID that this PDF shows is a link to the object; another is text."""
+    doc = _doc(
+        OutlineNode("DOC-1"), OutlineNode("DOC-2"),
+        objects=(_req("DOC-1", "See DOC-2, DOC-99 and XDOC-2."), _req("DOC-2", "Here.")),
+    )
+    assert _items(doc)["DOC-1"]["text"] == [
+        "See ", {"ref": "DOC-2", "here": True}, ", ",
+        {"ref": "DOC-99", "here": False}, " and XDOC-2.",
+    ]
+    page = PdfReader(io.BytesIO(pdf(doc))).pages[2]
+    assert len(page.get("/Annots", [])) == 1
+
+
+def test_long_objects_break_over_pages_and_lose_nothing():
+    words = [f"word{n}" for n in range(3000)]
+    doc = _doc(
+        OutlineNode("DOC-1"), OutlineNode("DOC-2"),
+        objects=(_req("DOC-1", " ".join(words)), _req("DOC-2", "\n".join(words[:200]))),
+    )
+    text = _text(doc).split()
+    assert [w for w in text if w.startswith("word")] == words + words[:200]
+
+
+def test_pdf_srs_112_empty_document():
+    text = _text(_doc(objects=()))
+    assert "This document has no objects." in text
+
+
+# --- headings ---------------------------------------------------------------
+
+
+def test_pdf_srs_115_every_heading_level_is_numbered():
+    """A heading's number extends the number of the heading it is under,
+    also when objects stand between them."""
+    doc = _doc(
+        OutlineNode("DOC-1", (
+            OutlineNode("DOC-2", (
+                OutlineNode("DOC-3", (OutlineNode("DOC-4"), OutlineNode("DOC-5"))),
+            )),
+            OutlineNode("DOC-6", (OutlineNode("DOC-7"),)),
+        )),
+        OutlineNode("DOC-8"),
+        objects=(
+            _heading("DOC-1", "Alpha"), _heading("DOC-2", "Beta"),
+            _heading("DOC-3", "Gamma"), _heading("DOC-4", "Delta"),
+            _heading("DOC-5", "Epsilon"), _req("DOC-6", "Not a heading."),
+            _heading("DOC-7", "Zeta"), _heading("DOC-8", "Eta"),
         ),
     )
-    lines = render_table_latex(t).splitlines()
-    head_end = lines.index(r"\endhead")
-    assert lines[head_end - 1] == r"\midrule"
-    assert r"\textbf{Latency}" in lines[head_end - 2]
-    assert "OVERTEMP" in lines[head_end + 1]
+    body = _pages(pdf(doc))[2]
+    for number, title in (
+        ("1", "Alpha"), ("1.1", "Beta"), ("1.1.1", "Gamma"), ("1.1.1.1", "Delta"),
+        ("1.1.1.2", "Epsilon"), ("1.2", "Zeta"), ("2", "Eta"),
+    ):
+        assert re.search(rf"^{re.escape(number)}\s*{title}$", body, re.M), title
+
+
+def test_pdf_srs_117_heading_stays_with_what_follows():
+    """However many lines come before it, a heading is never the last thing on
+    a page."""
+    for n in range(28, 48, 4):
+        doc = _doc(
+            OutlineNode("DOC-1"), OutlineNode("DOC-2", (OutlineNode("DOC-3"),)),
+            objects=(
+                _req("DOC-1", "\n".join(f"line {k}" for k in range(n))),
+                _heading("DOC-2", "Sticky heading"), _req("DOC-3", "Follows it."),
+            ),
+        )
+        for page in _pages(pdf(doc))[2:]:
+            assert ("Sticky heading" in page) == ("Follows it." in page), n
+
+
+# --- tables -----------------------------------------------------------------
+
+
+def _table_item(*rows: TableRow, cols: int = 2) -> dict:
+    return export._table_content(Table(tuple(TableColumn() for _ in range(cols)), rows))
+
+
+def _row(*texts: str, header: bool = False) -> TableRow:
+    return TableRow(tuple(TableCell(t) for t in texts), header=header)
+
+
+def _cells(cells: list[dict]) -> list[str]:
+    return ["".join(p for p in c["text"] if p) for c in cells]
+
+
+def test_table_repeats_leading_header_rows():
+    item = _table_item(
+        TableRow((TableCell("Both", colspan=2),), header=True),
+        _row("A", "B", header=True),
+        _row("1", "2"),
+    )
+    assert _cells(item["head"]) == ["Both", "A", "B"]
+    assert _cells(item["body"]) == ["1", "2"]
+
+
+def test_table_repeats_leading_header_rows_before_a_later_header_row():
+    item = _table_item(
+        _row("A", "B", header=True), _row("1", "2"),
+        _row("C", "D", header=True), _row("3", "4"),
+    )
+    assert _cells(item["head"]) == ["A", "B"]
+    assert [c["header"] for c in item["body"]] == [False] * 2 + [True] * 2 + [False] * 2
 
 
 @pytest.mark.parametrize(
     "rows",
     [
-        # Only header rows: no body for the head to repeat over.
-        (TableRow((TableCell("a"), TableCell("b")), header=True),),
-        # A header row below the body isn't a page head.
-        (
-            TableRow((TableCell("a"), TableCell("b"))),
-            TableRow((TableCell("c"), TableCell("d")), header=True),
+        pytest.param((_row("1", "2"), _row("A", "B", header=True)), id="trailing"),
+        pytest.param(
+            (
+                TableRow((TableCell("Tall", rowspan=2), TableCell("B")), header=True),
+                TableRow((TableCell("2"),)),
+                _row("3", "4"),
+            ),
+            id="rowspan-into-body",
         ),
-        # A header cell whose rowspan reaches into the body.
-        (
-            TableRow((TableCell("tall", rowspan=2), TableCell("b")), header=True),
-            TableRow((TableCell("c"),)),
-        ),
-        # The same, with a later header row and body row after it.
-        (
-            TableRow((TableCell("tall", rowspan=2), TableCell("b")), header=True),
-            TableRow((TableCell("c"),)),
-            TableRow((TableCell("e"), TableCell("f")), header=True),
-            TableRow((TableCell("g"), TableCell("h"))),
-        ),
-        # No header rows at all.
-        (TableRow((TableCell("a"), TableCell("b"))),),
+        pytest.param((_row("1", "2"),), id="none"),
+        pytest.param((_row("A", "B", header=True),), id="only-headers"),
     ],
-    ids=["all-header", "trailing", "rowspan-into-body", "rowspan-into-body-then-split", "none"],
 )
-def test_render_table_latex_no_repeating_head(rows):
-    t = Table(columns=(TableColumn(), TableColumn()), rows=rows)
-    assert r"\endhead" not in render_table_latex(t)
+def test_table_no_repeating_head(rows):
+    item = _table_item(*rows)
+    assert item["head"] == []
+    assert len(item["body"]) == sum(len(r.cells) for r in rows)
 
 
-def test_render_table_latex_repeats_leading_header_rows_before_a_later_header_row():
-    """The header rows before the first body row repeat even when a later
-    header row follows a body row (MELLON-PDF-SRS-147). The later one stays a
-    bold row in the body, with its own rule below it."""
-    t = Table(
-        columns=(TableColumn(), TableColumn()),
-        rows=(
-            TableRow((TableCell("a"), TableCell("b")), header=True),
-            TableRow((TableCell("c"), TableCell("d"))),
-            TableRow((TableCell("e"), TableCell("f")), header=True),
-            TableRow((TableCell("g"), TableCell("h"))),
-        ),
+def test_table_merged_cells_keep_their_span():
+    item = _table_item(
+        TableRow((TableCell("wide", colspan=2), TableCell("tall", rowspan=2))),
+        _row("a", "b"),
+        cols=3,
     )
-    lines = render_table_latex(t).splitlines()
-    assert lines.count(r"\endhead") == 1
-    head_end = lines.index(r"\endhead")
-    assert lines[head_end - 1] == r"\midrule"
-    assert r"\textbf{a}" in lines[head_end - 2]
-    assert lines[head_end + 1].strip().startswith("c & d")
-    later = next(i for i, line in enumerate(lines) if r"\textbf{e}" in line)
-    assert later > head_end
-    assert lines[later + 1] == r"\midrule"
+    assert [(c["colspan"], c["rowspan"]) for c in item["body"]] == [
+        (2, 1), (1, 2), (1, 1), (1, 1),
+    ]
 
 
-def test_render_table_latex_colspan():
-    t = Table(
-        columns=(TableColumn(), TableColumn()),
-        rows=(TableRow((TableCell("wide", colspan=2),)),),
+def test_table_spans_that_dont_fit_are_clamped():
+    """The loader refuses such a table; one built in memory still exports."""
+    table = Table(
+        (TableColumn(), TableColumn("sideways")),
+        (TableRow((TableCell("x", colspan=9, rowspan=9),)), TableRow(())),
     )
-    assert r"\multicolumn{2}" in render_table_latex(t)
+    obj = dataclasses.replace(_req("DOC-1", "T"), table=table)
+    assert "x" in _text(_doc(OutlineNode("DOC-1"), objects=(obj,)))
 
 
-def test_render_table_latex_rowspan():
-    t = Table(
-        columns=(TableColumn(), TableColumn()),
-        rows=(
-            TableRow((TableCell("tall", rowspan=2), TableCell("b"))),
-            TableRow((TableCell("c"),)),
-        ),
-    )
-    tex = render_table_latex(t)
-    assert r"\multirow{2}{*}{tall}" in tex
-    # The covered slot in row 2 is a blank leading entry: "   & c".
-    body_lines = [ln for ln in tex.splitlines() if "&" in ln]
-    assert any(ln.strip().startswith("& c") for ln in body_lines)
-
-
-def test_render_table_latex_escapes_cell_text():
-    t = Table(
-        columns=(TableColumn(),),
-        rows=(TableRow((TableCell("100% & rising_fast"),)),),
-    )
-    tex = render_table_latex(t)
-    assert r"100\% \& rising\_fast" in tex
-
-
-def test_render_latex_includes_table_object(doc_folder: Path):
+def test_table_object_shows_id_caption_table_and_attributes(doc_folder: Path):
     set_table(
         doc_folder,
         "DOC-1",
         Table(
             columns=(TableColumn("left"), TableColumn("right")),
-            rows=(TableRow((TableCell("Signal"), TableCell("Latency")), header=True),),
+            rows=(_row("Signal", "Latency", header=True), _row("[1] 100% & rising_fast", "* 200")),
         ),
     )
-    tex = render_latex(load_document(doc_folder))
-    assert r"\begin{longtable}" in tex
-    # Caption (the description) renders bold...
-    assert r"\textbf{The system shall do X.}" in tex
-    # ...and the table object is NOT wrapped as a requirement card.
-    assert r"\begin{requirement}{DOC-1}" not in tex
+    text = _text(load_document(doc_folder))
+    assert re.search(
+        r"DOC-1 Table 1: The system shall do X\. Signal Latency "
+        r"\[1\] 100% & rising_fast \* 200 .*Draft",
+        text,
+    ), text
 
 
-def test_render_table_latex_guards_leading_bracket_and_star():
-    """A row starting with `[` or `*` must not be eaten by `\\\\` / `\\toprule`.
+def test_pdf_srs_143_tables_are_numbered_in_order():
+    table = Table((TableColumn(),), (_row("x"),))
+    objs = [dataclasses.replace(_req(f"DOC-{n}", f"T{n}"), table=table) for n in (3, 1, 2)]
+    text = _text(_doc(*(OutlineNode(o.id) for o in objs), objects=tuple(objs)))
+    assert re.findall(r"Table \d+: T\d", text) == ["Table 1: T3", "Table 2: T1", "Table 3: T2"]
 
-    Both look ahead (past whitespace) for an optional `[...]` / `*`; an empty
-    group in front of the row ends that lookahead.
-    """
-    t = Table(
-        columns=(TableColumn(), TableColumn()),
-        rows=(
-            TableRow((TableCell("[1] first"), TableCell("x"))),
-            TableRow((TableCell("* starred"), TableCell("y"))),
-            TableRow((TableCell(" [2] padded"), TableCell("z"))),
-            TableRow((TableCell("plain"), TableCell("[3] not first"))),
-        ),
+
+def test_pdf_srs_138_line_breaks_in_a_cell_are_kept():
+    obj = dataclasses.replace(
+        _req("DOC-1", "T"), table=Table((TableColumn(),), (_row("one\ntwo"),))
     )
-    lines = render_table_latex(t).splitlines()
-    # Cell text is collapsed to one line (leading space dropped) and guarded.
-    assert r"  {}[1] first & x \\" in lines
-    assert r"  {}* starred & y \\" in lines
-    assert r"  {}[2] padded & z \\" in lines
-    # Only a row's first cell is at risk; elsewhere the text is untouched.
-    assert r"  plain & [3] not first \\" in lines
-
-
-def test_render_table_latex_collapses_newlines_in_cells():
-    """A blank line in a cell is a `\\par`, which breaks `\\textbf` (header)."""
-    t = Table(
-        columns=(TableColumn(),),
-        rows=(TableRow((TableCell("two\n\nlines"),), header=True),),
-    )
-    assert r"\textbf{two lines}" in render_table_latex(t)
+    page = _pages(pdf(_doc(OutlineNode("DOC-1"), objects=(obj,))))[2]
+    assert re.search(r"^one *\ntwo", page, re.M)
 
 
 # --- one-line text: headings, captions, metadata ----------------------------
@@ -323,37 +449,28 @@ def _replace_in(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
-def test_render_latex_collapses_newlines_in_headings_and_captions(
-    doc_folder: Path,
-):
-    """Blank lines in a heading break `\\addcontentsline`; in a table caption
-    they break `\\textbf`. Both render on one line."""
+def test_newlines_in_headings_and_captions_are_collapsed(doc_folder: Path):
     _replace_in(
         doc_folder / "objects" / "DOC-0.xml", "Top heading", "Top\n\n   heading"
     )
-    set_table(
-        doc_folder,
-        "DOC-1",
-        Table(columns=(TableColumn(),), rows=(TableRow((TableCell("x"),)),)),
-    )
+    set_table(doc_folder, "DOC-1", Table((TableColumn(),), (_row("x"),)))
     _replace_in(
         doc_folder / "objects" / "DOC-1.xml",
         "The system shall do X.",
         "Caption\n\nline two",
     )
-    tex = render_latex(load_document(doc_folder))
-    assert r"\syrssection{Top heading}" in tex
-    assert r"\textbf{Caption line two}" in tex
+    items = _items(load_document(doc_folder))
+    assert items["DOC-0"]["title"] == ["Top heading"]
+    assert items["DOC-1"]["text"] == ["Caption line two"]
 
 
-def test_render_latex_collapses_newlines_in_metadata(doc_folder: Path):
+def test_newlines_in_metadata_are_collapsed(doc_folder: Path):
     manifest = doc_folder / "DOC.xml"
     _replace_in(manifest, "<title>Test doc</title>", "<title>Test\n\ndoc</title>")
     _replace_in(manifest, "<author>tester</author>", "<author>a\n\nb</author>")
-    tex = render_latex(load_document(doc_folder), rev="A\n\n1")
-    assert r"\setDocSubject{Test doc}" in tex
-    assert r"\setDocOwner{a b}" in tex
-    assert r"\setDocRev{A 1}" in tex
+    content = build_content(load_document(doc_folder), rev="A\n\n1")
+    assert (content["title"], content["author"]) == ("Test doc", "a b")
+    assert ("Revision", ["A 1"]) in content["fields"]
 
 
 # --- figures ----------------------------------------------------------------
@@ -364,6 +481,14 @@ def _attach_figure(doc_folder: Path, obj_id: str) -> None:
     figures.mkdir(exist_ok=True)
     (figures / f"{obj_id}.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8"
+    )
+
+
+def _figure_pdf(width: str = "4cm", height: str = "3cm") -> bytes:
+    import typst
+
+    return typst.compile(
+        f"#set page(width: {width}, height: {height}, margin: 1mm)\nBig diagram".encode()
     )
 
 
@@ -386,93 +511,73 @@ def test_unrendered_figures_lists_exported_objects_with_figures(
     assert unrendered_figures(load_document(doc_folder)) == ["DOC-0", "DOC-1"]
 
 
-def test_render_latex_marks_unrendered_figures(doc_folder: Path):
+def test_unrendered_figures_are_marked(doc_folder: Path):
     """Each attached figure leaves a visible placeholder, never silence."""
-    tex = render_latex(load_document(doc_folder))
-    assert r"\figureplaceholder" not in tex
-
+    assert "not rendered" not in _text(load_document(doc_folder))
     _attach_figure(doc_folder, "DOC-1")
     _attach_figure(doc_folder, "DOC-0")
-    tex = render_latex(load_document(doc_folder))
-    # Requirement card: the placeholder sits inside the card.
-    card = tex[tex.index(r"\begin{requirement}{DOC-1}") :]
-    card = card[: card.index(r"\end{requirement}")]
-    assert (
-        r"\figureplaceholder{[Figure DOC-1.svg not rendered in PDF export]}"
-        in card
-    )
-    # Heading: right after the heading macro.
-    assert (
-        "\\syrssection{Top heading}\n"
-        r"\figureplaceholder{[Figure DOC-0.svg not rendered in PDF export]}"
-        in tex
-    )
+    text = _text(load_document(doc_folder))
+    note = "[Figure DOC-{}.svg not rendered in PDF export]".format
+    assert re.search(
+        rf"Top heading {re.escape(note(0))} DOC-1 .*{re.escape(note(1))}", text
+    ), text
 
 
-def test_render_latex_figure_placeholder_on_table_object(doc_folder: Path):
-    set_table(
-        doc_folder,
-        "DOC-1",
-        Table(columns=(TableColumn(),), rows=(TableRow((TableCell("x"),)),)),
-    )
+def test_figure_placeholder_on_table_object(doc_folder: Path):
+    set_table(doc_folder, "DOC-1", Table((TableColumn(),), (_row("cell"),)))
     _attach_figure(doc_folder, "DOC-1")
-    tex = render_latex(load_document(doc_folder))
-    assert tex.index(r"\end{longtable}") < tex.index(
-        r"\figureplaceholder{[Figure DOC-1.svg not rendered in PDF export]}"
-    )
+    text = _text(load_document(doc_folder))
+    assert text.index("cell") < text.index("[Figure DOC-1.svg not rendered")
 
 
-def test_render_latex_rendered_figure_in_card_takes_description_as_caption(
-    doc_folder: Path,
-):
-    _attach_figure(doc_folder, "DOC-1")
-    tex = render_latex(load_document(doc_folder), figures={"DOC-1": "fig-0.pdf"})
-    card = tex[tex.index(r"\begin{requirement}{DOC-1}") :]
-    card = card[: card.index(r"\end{requirement}")]
-    # The figure replaces the \shall row; the description is its caption.
-    assert r"\syrsfigure{fig-0.pdf}{The system shall do X.}" in card
-    assert r"\shall" not in card
-    assert r"\figureplaceholder" not in card
-    # Attributes still print under it.
-    assert r"\attrs{" in card
+def _with_figure(doc_folder: Path, monkeypatch, obj_id: str, figure: bytes | None = None) -> str:
+    """The exported text with ``obj_id``'s figure drawn by a stand-in draw.io."""
+    _attach_figure(doc_folder, obj_id)
+    _fake_drawio(monkeypatch, {0}, figure or _figure_pdf())
+    missing: list[str] = []
+    text = _text(load_document(doc_folder), folder=doc_folder, unrendered=missing)
+    assert missing == []
+    assert text.count("Big diagram") == 1
+    return text
 
 
-def test_render_latex_rendered_figure_on_heading_has_bare_number(doc_folder: Path):
-    _attach_figure(doc_folder, "DOC-0")
-    tex = render_latex(load_document(doc_folder), figures={"DOC-0": "fig-0.pdf"})
-    assert "\\syrssection{Top heading}\n\\syrsfigure{fig-0.pdf}{}" in tex
+def test_rendered_figure_takes_description_as_caption(doc_folder: Path, monkeypatch):
+    text = _with_figure(doc_folder, monkeypatch, "DOC-1")
+    assert re.search(r"Figure 1: The system shall do X\.", text)
+    assert text.count("The system shall do X.") == 1
 
 
-def test_render_latex_rendered_figure_on_table_has_bare_number(doc_folder: Path):
-    set_table(
-        doc_folder,
-        "DOC-1",
-        Table(columns=(TableColumn(),), rows=(TableRow((TableCell("x"),)),)),
-    )
-    _attach_figure(doc_folder, "DOC-1")
-    tex = render_latex(load_document(doc_folder), figures={"DOC-1": "fig-0.pdf"})
-    assert tex.index(r"\end{longtable}") < tex.index(r"\syrsfigure{fig-0.pdf}{}")
+def test_rendered_figure_on_heading_has_bare_number(doc_folder: Path, monkeypatch):
+    text = _with_figure(doc_folder, monkeypatch, "DOC-0")
+    assert re.search(r"Top heading Big diagram Figure 1 DOC-1", text), text
 
 
-def test_render_latex_figure_caption_is_one_escaped_line(doc_folder: Path):
+def test_rendered_figure_on_table_has_bare_number(doc_folder: Path, monkeypatch):
+    set_table(doc_folder, "DOC-1", Table((TableColumn(),), (_row("cell"),)))
+    text = _with_figure(doc_folder, monkeypatch, "DOC-1")
+    assert re.search(r"cell Big diagram Figure 1 (?!:)", text), text
+
+
+def test_figure_caption_is_one_line(doc_folder: Path, monkeypatch):
     _replace_in(
         doc_folder / "objects" / "DOC-1.xml",
         "The system shall do X.",
         "Signal flow &amp; timing\n\n(100% load)",
     )
-    _attach_figure(doc_folder, "DOC-1")
-    tex = render_latex(load_document(doc_folder), figures={"DOC-1": "fig-0.pdf"})
-    assert r"\syrsfigure{fig-0.pdf}{Signal flow \& timing (100\% load)}" in tex
+    text = _with_figure(doc_folder, monkeypatch, "DOC-1")
+    assert "Figure 1: Signal flow & timing (100% load)" in text
 
 
 def test_unrendered_figures_skips_rendered_ones(doc_folder: Path):
-    _attach_figure(doc_folder, "DOC-0")
     _attach_figure(doc_folder, "DOC-1")
+    _attach_figure(doc_folder, "DOC-0")
     doc = load_document(doc_folder)
     assert unrendered_figures(doc, {"DOC-1": "fig-1.pdf"}) == ["DOC-0"]
 
 
-def _fake_drawio(monkeypatch, rendered: set[int]) -> list[list[Path]]:
+def _fake_drawio(
+    monkeypatch, rendered: set[int], figure: bytes = b"%PDF-figure"
+) -> list[list[Path]]:
     """draw.io "installed": renders the figures at the given indices."""
     calls: list[list[Path]] = []
 
@@ -481,7 +586,7 @@ def _fake_drawio(monkeypatch, rendered: set[int]) -> list[list[Path]]:
         out = {}
         for n in rendered:
             out[n] = Path(out_dir) / f"fig-{n}.pdf"
-            out[n].write_bytes(b"%PDF-figure")
+            out[n].write_bytes(figure)
         return out
 
     monkeypatch.setattr(export.drawio, "find_drawio", lambda *_a, **_k: "draw.io.exe")
@@ -489,15 +594,16 @@ def _fake_drawio(monkeypatch, rendered: set[int]) -> list[list[Path]]:
     return calls
 
 
-def _capture_build(monkeypatch) -> dict:
+def _capture_typeset(monkeypatch) -> dict:
     seen: dict = {}
 
-    def fake_build(tex, assets=None, *, repo_root=None):
-        seen["tex"] = tex
+    def fake(content, assets=None):
+        seen["items"] = {i["id"]: i for i in content["items"]}
+        seen["trace"] = content["trace"]
         seen["assets"] = {n: Path(p).read_bytes() for n, p in (assets or {}).items()}
         return b"%PDF-doc"
 
-    monkeypatch.setattr(export, "build_pdf", fake_build)
+    monkeypatch.setattr(export, "typeset", fake)
     return seen
 
 
@@ -505,7 +611,7 @@ def test_pdf_renders_figures_through_drawio(doc_folder: Path, monkeypatch):
     _attach_figure(doc_folder, "DOC-0")
     _attach_figure(doc_folder, "DOC-1")
     calls = _fake_drawio(monkeypatch, rendered={1})  # DOC-0's figure fails
-    seen = _capture_build(monkeypatch)
+    seen = _capture_typeset(monkeypatch)
     missing: list[str] = []
 
     pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
@@ -513,28 +619,28 @@ def test_pdf_renders_figures_through_drawio(doc_folder: Path, monkeypatch):
     # One draw.io run over the exported figures, in outline order.
     assert calls == [[doc_folder / "figures" / "DOC-0.svg",
                       doc_folder / "figures" / "DOC-1.svg"]]
-    assert r"\syrsfigure{fig-1.pdf}{The system shall do X.}" in seen["tex"]
+    assert seen["items"]["DOC-1"]["figure"] == "fig-1.pdf"
     assert seen["assets"] == {"fig-1.pdf": b"%PDF-figure"}
-    assert r"\figureplaceholder{[Figure DOC-0.svg" in seen["tex"]
+    assert "DOC-0.svg not rendered" in seen["items"]["DOC-0"]["note"]
     assert missing == ["DOC-0"]
 
 
 def test_pdf_without_drawio_keeps_placeholders(doc_folder: Path, monkeypatch):
     _attach_figure(doc_folder, "DOC-1")
     monkeypatch.setattr(export.drawio, "find_drawio", lambda *_a, **_k: None)
-    seen = _capture_build(monkeypatch)
+    seen = _capture_typeset(monkeypatch)
     missing: list[str] = []
 
     pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
 
-    assert r"\syrsfigure" not in seen["tex"]
+    assert seen["items"]["DOC-1"]["figure"] is None
     assert seen["assets"] == {}
     assert missing == ["DOC-1"]
 
 
 def test_pdf_does_not_start_drawio_without_figures(doc_folder: Path, monkeypatch):
     calls = _fake_drawio(monkeypatch, rendered=set())
-    _capture_build(monkeypatch)
+    _capture_typeset(monkeypatch)
     pdf(load_document(doc_folder), folder=doc_folder)
     assert calls == []
 
@@ -547,190 +653,178 @@ def test_pdf_survives_drawio_failing_to_run(doc_folder: Path, monkeypatch):
         raise export.drawio.DrawioError("could not run draw.io")
 
     monkeypatch.setattr(export.drawio, "export_pdfs", boom)
-    seen = _capture_build(monkeypatch)
+    seen = _capture_typeset(monkeypatch)
     missing: list[str] = []
     pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
-    assert r"\figureplaceholder" in seen["tex"]
+    assert seen["items"]["DOC-1"]["note"]
     assert missing == ["DOC-1"]
 
 
-def test_build_pdf_stages_assets_next_to_tex(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr(export, "_find_tectonic", lambda *_a, **_k: "tectonic")
-    asset = tmp_path / "rendered.pdf"
-    asset.write_bytes(b"%PDF-figure")
-    seen: dict[str, bytes] = {}
+@pytest.mark.parametrize("size", [("40cm", "30cm"), ("10cm", "90cm")], ids=["wide", "tall"])
+def test_pdf_scales_a_large_figure_down(doc_folder: Path, monkeypatch, size):
+    """MELLON-PDF-SRS-154: a figure larger than the page is drawn smaller, in
+    proportion, so nothing of it is cut off."""
+    _with_figure(doc_folder, monkeypatch, "DOC-1", _figure_pdf(*size))
+    w, h = (float(s[:-2]) for s in size)
+    blob = pdf(load_document(doc_folder), folder=doc_folder)
+    scales = []
 
-    def fake_run(cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        outdir = Path(cmd[cmd.index("--outdir") + 1])
-        seen["fig"] = (outdir / "fig-0.pdf").read_bytes()
-        return type("R", (), {"returncode": 1, "stdout": "", "stderr": "stub"})()
+    def visit(operator, _args, cm, _tm):
+        if operator == b"Do":
+            scales.append((cm[0], cm[3]))
 
-    monkeypatch.setattr(export.subprocess, "run", fake_run)
-    with pytest.raises(export.TectonicError):
-        build_pdf("x", {"fig-0.pdf": asset})
-    assert seen["fig"] == b"%PDF-figure"
+    page = PdfReader(io.BytesIO(blob)).pages[2]
+    page.extract_text(visitor_operand_before=visit)
+    (sx, sy) = scales[-1]
+    drawn_w, drawn_h = abs(sx), abs(sy)
+    # An embedded page is placed with a unit square or with its own size.
+    if drawn_w <= 1:
+        drawn_w, drawn_h = drawn_w * w * 28.35, drawn_h * h * 28.35
+    assert drawn_w <= 468 and drawn_h <= 680
+    assert drawn_w / drawn_h == pytest.approx(w / h, rel=0.02)
 
 
-@_needs_tectonic
-def test_pdf_compiles_with_a_rendered_figure(doc_folder: Path, monkeypatch, tmp_path):
-    """Through the real tectonic, with a real PDF as the "rendered" figure —
-    one built by build_pdf itself, so the test needs no draw.io. The figure
-    is far larger than the card, so it is scaled down to fit."""
-    figure_pdf = tmp_path / "figure.pdf"
-    figure_pdf.write_bytes(build_pdf(
-        "\\documentclass{article}\\usepackage[paperwidth=40cm,paperheight=30cm]"
-        "{geometry}\\pagestyle{empty}\\begin{document}Big diagram\\end{document}"
-    ))
+# --- typesetting ------------------------------------------------------------
+
+
+def test_typeset_failure_raises_export_error(doc_folder: Path, tmp_path: Path):
+    """A figure file that isn't a PDF stops the export with the reason."""
     _attach_figure(doc_folder, "DOC-1")
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"not a pdf")
+    content = build_content(load_document(doc_folder), figures={"DOC-1": "fig-0.pdf"})
+    with pytest.raises(ExportError, match="could not be typeset"):
+        typeset(content, {"fig-0.pdf": broken})
 
-    def fake_export(exe, svgs, out_dir):
-        out = Path(out_dir) / "fig-0.pdf"
-        out.write_bytes(figure_pdf.read_bytes())
-        return {0: out}
 
-    monkeypatch.setattr(export.drawio, "find_drawio", lambda *_a, **_k: "draw.io.exe")
-    monkeypatch.setattr(export.drawio, "export_pdfs", fake_export)
+def test_typeset_crash_raises_export_error(monkeypatch, doc_folder: Path):
+    """A crash inside Typst isn't an ``Exception``; it still ends the export
+    with an error that the callers report."""
+    import typst
+
+    class PanicException(BaseException):
+        pass
+
+    def crash(*_a, **_k):
+        raise PanicException("index out of bounds")
+
+    monkeypatch.setattr(typst, "compile", crash)
+    with pytest.raises(ExportError, match="index out of bounds"):
+        pdf(load_document(doc_folder))
+
+
+def test_typeset_lets_a_keyboard_interrupt_through(monkeypatch, doc_folder: Path):
+    import typst
+
+    def stop(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(typst, "compile", stop)
+    with pytest.raises(KeyboardInterrupt):
+        pdf(load_document(doc_folder))
+
+
+def test_export_starts_no_program(doc_folder: Path, monkeypatch):
+    """MELLON-PDF-SRS-67: an export without figures runs no program at all."""
+    import subprocess
+
+    def refuse(*args, **_k):
+        raise AssertionError(f"started {args}")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    assert pdf(load_document(doc_folder), folder=doc_folder).startswith(b"%PDF-")
+
+
+def test_pdf_srs_67_export_runs_no_program_of_the_repository(doc_folder: Path, tmp_path: Path, monkeypatch):
+    """A draw.io program inside the document's repository isn't run, also when
+    PATH names its folder: the figure gets a placeholder."""
+    import os
+
+    import pygit2
+
+    repo = doc_folder.parent
+    if not (repo / ".git").exists():
+        pygit2.init_repository(str(repo))
+    _attach_figure(doc_folder, "DOC-1")
+    tools = repo / "tools"
+    tools.mkdir()
+    marker = tmp_path / "it-ran"
+    for name in ("draw.io", "drawio"):
+        if os.name == "nt":
+            (tools / f"{name}.bat").write_text(f'@echo off\necho x> "{marker}"\n')
+        else:
+            (tools / name).write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+            (tools / name).chmod(0o755)
+    monkeypatch.delenv("MELLON_DRAWIO", raising=False)
+    monkeypatch.setenv("PATH", str(tools))
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.setenv(var, str(tmp_path / "none"))
     missing: list[str] = []
-    blob = pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
-    assert blob.startswith(b"%PDF-")
-    assert missing == []
+    pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
+    assert missing == ["DOC-1"]
+    assert not marker.exists()
+
+
+def test_pdf_embeds_the_bundled_font(doc_folder: Path):
+    """The PDF looks the same on every computer: it uses Mellon's own font,
+    whatever the computer has."""
+    reader = PdfReader(io.BytesIO(pdf(load_document(doc_folder), rev="1")))
+    fonts = {
+        str(f.get_object()["/BaseFont"]).split("+")[-1]
+        for page in reader.pages
+        for f in page["/Resources"].get("/Font", {}).values()
+    }
+    assert fonts and all(f.startswith("IBMPlexSans") for f in fonts), fonts
 
 
 # --- cover page / running header --------------------------------------------
 
 
-def test_syrs_class_has_no_stamped_placeholders():
-    """The class must not stamp ADAS/SyRS boilerplate or placeholder cover
-    values on every export: every field defaults to empty and is hidden."""
-    cls = export._read_bundled(export._CLASS_FILE)
-    # Comments and the \ProvidesClass banner never reach the PDF.
-    code = "\n".join(
-        ln.split("%%")[0]
-        for ln in cls.splitlines()
-        if not ln.startswith(r"\ProvidesClass")
-    )
-    for stamped in (
-        "ADAS",
-        "System Requirements Specification",
-        "Project Name",
-        "Internal Use Only",
-        "Document Owner",
-        "29148",
-        "DOC-SYRS-XXXX",
-        "{QM}",
-        "{A.00}",
-        "{2026-01-01}",
-    ):
-        assert stamped not in code, stamped
-    assert r"pdftitle={\@docSubject}" in code
-    assert r"pdfauthor={\@docOwner}" in code
-
-
-def test_render_latex_empty_title_sets_no_subject(doc_folder: Path):
-    """An empty title is left out of the cover and the page headers; the
-    document ID doesn't stand in for it (MELLON-PDF-SRS-82)."""
-    _replace_in(doc_folder / "DOC.xml", "<title>Test doc</title>", "<title></title>")
-    assert r"\setDocSubject" not in render_latex(load_document(doc_folder))
-
-
-def _pdf_info_string(blob: bytes, key: str) -> str | None:
-    """Read `/<key>` from a PDF's document info dict.
-
-    xdvipdfmx writes that dict (recognisable by its `/Producer`; bookmark
-    entries carry a `/Title` too) into a compressed object stream, with
-    values as UTF-16 hex (`<feff...>`) or literal `(...)` strings.
-    """
-    info = re.compile(rb"<<((?:(?!<<|>>).)*?/Producer(?:(?!<<|>>).)*)>>", re.S)
-    value = re.compile(
-        rb"/" + key.encode()
-        + rb"\s*(?:<([0-9A-Fa-f]+)>|\(((?:[^()\\]|\\.)*)\))"
-    )
-    chunks = [blob]
-    for m in re.finditer(rb"stream\r?\n", blob):
-        end = blob.find(b"endstream", m.end())
-        try:
-            chunks.append(zlib.decompress(blob[m.end() : end]))
-        except zlib.error:
-            continue
-    for chunk in chunks:
-        for d in info.finditer(chunk):
-            m = value.search(d.group(1))
-            if m is None:
-                continue
-            if m.group(1) is not None:
-                return bytes.fromhex(m.group(1).decode()).decode("utf-16")
-            return m.group(2).decode("latin-1")
-    return None
-
-
-@_needs_tectonic
-def test_pdf_compiles_awkward_inputs_and_sets_pdf_info(doc_folder: Path):
-    """End to end through the real tectonic: a heading with a blank line and
-    a leading `[`, a table whose rows start with `[` / `*`, a caption and a
-    header cell with blank lines, an attached figure, non-ASCII metadata,
-    and a "₁" whose UTF-8 bytes in tectonic's output used to crash the
-    cp1252 decode on Windows. pdftitle/pdfauthor come from the metadata."""
+def _set_info(doc_folder: Path) -> None:
     manifest = doc_folder / "DOC.xml"
     _replace_in(
         manifest, "<title>Test doc</title>", "<title>Brake &amp; Steer åäö</title>"
     )
     _replace_in(manifest, "<author>tester</author>", "<author>T. Hällberg</author>")
-    _replace_in(
-        manifest, '<ref id="DOC-1"/>', '<ref id="DOC-1"/><ref id="DOC-2"/>'
-    )
-    _replace_in(
-        doc_folder / "objects" / "DOC-0.xml",
-        "Top heading",
-        "[Draft] Top\n\nheading",
-    )
-    _replace_in(
-        doc_folder / "objects" / "DOC-1.xml",
-        "The system shall do X.",
-        "The system shall keep V₁ below 5 V.",
-    )
-    _attach_figure(doc_folder, "DOC-1")
-    (doc_folder / "objects" / "DOC-2.xml").write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<object id="DOC-2"><attr name="type">Information</attr>'
-        '<attr name="status">Draft</attr>'
-        "<description>Signal\n\ntable</description></object>\n",
-        encoding="utf-8",
-    )
-    set_table(
-        doc_folder,
-        "DOC-2",
-        Table(
-            columns=(TableColumn("left"), TableColumn("right")),
-            rows=(
-                TableRow(
-                    (TableCell("[unit]\n\nname"), TableCell("ms")), header=True
-                ),
-                TableRow((TableCell("[1] OVERTEMP"), TableCell("200"))),
-                TableRow((TableCell("* derated"), TableCell("[400]"))),
-            ),
-        ),
-    )
-    doc = load_document(doc_folder)
-    assert unrendered_figures(doc) == ["DOC-1"]
-
-    blob = pdf(doc, rev="B.02")
-    assert blob.startswith(b"%PDF-")
-    assert _pdf_info_string(blob, "Title") == "Brake & Steer åäö"
-    assert _pdf_info_string(blob, "Author") == "T. Hällberg"
 
 
-@_needs_tectonic
-def test_pdf_compiles_with_minimal_metadata(doc_folder: Path):
-    """No title, rev, date or author: cover and header hide those fields
-    instead of printing placeholders, and an empty first header line stays
-    legal LaTeX. The PDF title falls back to the doc id."""
-    manifest = doc_folder / "DOC.xml"
-    _replace_in(manifest, "<title>Test doc</title>", "<title></title>")
-    _replace_in(manifest, "<author>tester</author>", "<author></author>")
-    _replace_in(manifest, "<date>2026-04-21</date>", "<date></date>")
+def test_pdf_info_comes_from_the_metadata(doc_folder: Path):
+    _set_info(doc_folder)
+    info = PdfReader(io.BytesIO(pdf(load_document(doc_folder)))).metadata
+    assert info.title == "Brake & Steer åäö"
+    assert info.author == "T. Hällberg"
+
+
+def test_pdf_srs_106_info_names_the_mellon_version(doc_folder: Path):
+    info = PdfReader(io.BytesIO(pdf(load_document(doc_folder)))).metadata
+    assert info["/Keywords"] == f"Mellon {__version__}"
+
+
+def test_empty_title_is_left_out(doc_folder: Path):
+    """MELLON-PDF-SRS-82: the document ID doesn't stand in for the title, on
+    the cover or in the headers. Only the PDF's Title property is the ID."""
+    _replace_in(doc_folder / "DOC.xml", "<title>Test doc</title>", "<title></title>")
     blob = pdf(load_document(doc_folder))
-    assert blob.startswith(b"%PDF-")
-    assert _pdf_info_string(blob, "Title") == "DOC"
+    cover, contents, _ = _pages(blob)
+    assert cover.split().count("DOC") == 1
+    assert contents.splitlines()[0].split()[0] == "DOC"
+    assert PdfReader(io.BytesIO(blob)).metadata.title == "DOC"
+
+
+def test_cover_without_metadata_shows_the_id_alone(doc_folder: Path):
+    """MELLON-PDF-SRS-82, -83: no field, no label and no placeholder text."""
+    doc = dataclasses.replace(
+        load_document(doc_folder), parents=(),
+        metadata=Metadata(title=" ", author="\n", date="\t"),
+    )
+    assert _pages(pdf(doc, rev=" "))[0].split() == ["DOC"]
+
+
+def test_pdf_srs_81_cover_shows_each_field_once(doc_folder: Path):
+    cover = _pages(pdf(load_document(doc_folder), rev="7"))[0]
+    for value in ("DOC", "Test doc", "tester", "2026-04-21"):
+        assert cover.splitlines().count(value) == 1, value
+    assert "Date\n2026-04-21" in cover
 
 
 # --- page numbers -----------------------------------------------------------
@@ -775,7 +869,6 @@ def multipage_pdf_text() -> list[str]:
 _PAGE_NUMBER = re.compile(r"Page (\d+) of (\d+)")
 
 
-@_needs_tectonic
 def test_pdf_srs_104_pages_after_cover_show_their_number_and_the_total(
     multipage_pdf_text: list[str],
 ):
@@ -789,7 +882,6 @@ def test_pdf_srs_104_pages_after_cover_show_their_number_and_the_total(
     assert set(_PAGE_NUMBER.findall(multipage_pdf_text[0])) <= {("1", str(total))}
 
 
-@_needs_tectonic
 def test_pdf_srs_104_contents_page_numbers_match_the_printed_page_numbers(
     multipage_pdf_text: list[str],
 ):
@@ -804,7 +896,7 @@ def test_pdf_srs_104_contents_page_numbers_match_the_printed_page_numbers(
     ]
     starts = []
     for num, title, listed in entries:
-        heading = re.compile(rf"^{num}\. {title}$", re.M)
+        heading = re.compile(rf"^{num}\s*{title}$", re.M)
         on = [
             k for k, text in enumerate(multipage_pdf_text, start=1)
             if heading.search(text)
@@ -817,344 +909,12 @@ def test_pdf_srs_104_contents_page_numbers_match_the_printed_page_numbers(
     assert starts[0] == 3 and starts[0] < starts[1] < starts[2]
 
 
-# --- tectonic lookup --------------------------------------------------------
-
-
-@pytest.fixture
-def clean_tectonic_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Drop every env var that steers tectonic lookup or its subprocess, and
-    give PATH one empty absolute folder. Returns that folder."""
-    for var in ("MELLON_TECTONIC", "TECTONIC_CACHE_DIR", "NoDefaultCurrentDirectoryInExePath"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.delattr(sys, "frozen", raising=False)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    monkeypatch.setenv("PATH", str(bin_dir))
-    return bin_dir
-
-
-def _touch(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"")
-    return path
-
-
-def _program(folder: Path, name: str, marker: Path | None = None) -> Path:
-    """A runnable program called ``name`` in ``folder`` (a .bat on Windows),
-    which writes ``marker`` when it runs."""
-    folder.mkdir(parents=True, exist_ok=True)
-    target = marker if marker is not None else folder / "unused-marker"
-    if sys.platform == "win32":
-        prog = folder / f"{name}.bat"
-        prog.write_text(f'@echo off\r\necho ran> "{target}"\r\n', encoding="ascii")
-    else:
-        prog = folder / name
-        prog.write_text(f'#!/bin/sh\necho ran > "{target}"\n', encoding="ascii")
-        prog.chmod(0o755)
-    return prog
-
-
-def test_find_tectonic_env_override_wins(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    app = tmp_path / "Mellon"
-    _touch(app / "tools" / "tectonic.exe")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "mellon.exe"))
-    _program(clean_tectonic_env, "tectonic")
-    custom = str(tmp_path / "custom" / "tectonic.exe")
-    monkeypatch.setenv("MELLON_TECTONIC", custom)
-    # Returned as-is even though it doesn't exist: a wrong explicit path
-    # should fail loudly at run time, not silently fall back.
-    assert _find_tectonic() == custom
-
-
-def test_find_tectonic_frozen_prefers_bundled_tools(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    app = tmp_path / "Mellon"
-    bundled = _touch(app / "tools" / "tectonic.exe")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "mellon.exe"))
-    on_path = _program(clean_tectonic_env, "tectonic")
-    assert _find_tectonic() == str(bundled)
-
-    # No bundled copy -> PATH, as before.
-    bundled.unlink()
-    assert Path(_find_tectonic()) == on_path
-
-
-def test_find_tectonic_ignores_exe_tools_when_not_frozen(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    app = tmp_path / "python"
-    _touch(app / "tools" / "tectonic.exe")
-    monkeypatch.setattr(sys, "executable", str(app / "python.exe"))
-    on_path = _program(clean_tectonic_env, "tectonic")
-    assert Path(_find_tectonic()) == on_path
-
-
-# MELLON-PDF-SRS-67: an export runs no program file inside the repository or
-# directly in the folder Mellon was started in, unless the user named it.
-
-_TINY_TEX = r"\documentclass{article}\begin{document}hi\end{document}"
-
-
-def test_pdf_srs_67_program_in_start_folder_is_not_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    """A tectonic program committed to the repository the export starts in
-    isn't found and doesn't run (Windows finds a bare name in the current
-    folder first)."""
-    repo = tmp_path / "repo"
-    marker = tmp_path / "ran.txt"
-    _program(repo, "tectonic", marker)
-    monkeypatch.chdir(repo)
-    assert _find_tectonic() is None
-    with pytest.raises(export.TectonicError, match="not found"):
-        build_pdf(_TINY_TEX)
-    assert not marker.exists(), "the program in the start folder ran"
-
-
-def test_pdf_srs_67_program_inside_repository_is_not_found(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    """A PATH entry inside the repository, or a relative one, is left out."""
-    repo = tmp_path / "repo"
-    _program(repo / "tools", "tectonic")
-    elsewhere = tmp_path / "elsewhere"
-    _program(elsewhere / "bin", "tectonic")
-    monkeypatch.chdir(elsewhere)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "tools"), "bin"]))
-    assert _find_tectonic(repo) is None
-
-
-def test_pdf_srs_67_program_on_path_outside_repository_is_found(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    repo = tmp_path / "repo"
-    _program(repo / "tools", "tectonic")
-    monkeypatch.chdir(repo)
-    outside = _program(clean_tectonic_env, "tectonic")
-    monkeypatch.setenv(
-        "PATH", os.pathsep.join([str(repo / "tools"), str(clean_tectonic_env)])
-    )
-    assert Path(_find_tectonic(repo)) == outside
-
-
-def test_pdf_srs_67_program_named_in_setting_is_used_inside_repository(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    repo = tmp_path / "repo"
-    named = _program(repo, "tectonic")
-    monkeypatch.chdir(repo)
-    monkeypatch.setenv("MELLON_TECTONIC", str(named))
-    assert Path(_find_tectonic(repo)) == named
-
-
-def test_pdf_srs_67_installed_build_started_in_its_folder_finds_its_program(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    """The start folder is left out, not the folders under it: the installed
-    build starts in its own folder and runs tools/tectonic from there."""
-    app = tmp_path / "Mellon"
-    bundled = _touch(app / "tools" / "tectonic.exe")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "mellon.exe"))
-    monkeypatch.chdir(app)
-    assert _find_tectonic(tmp_path / "repo") == str(bundled)
-
-
-def test_pdf_srs_67_installed_program_inside_repository_is_not_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-):
-    app = tmp_path / "repo" / "Mellon"
-    _touch(app / "tools" / "tectonic.exe")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "mellon.exe"))
-    assert _find_tectonic(tmp_path / "repo") is None
-
-
-def test_pdf_srs_67_export_looks_up_programs_outside_the_documents_repository(
-    monkeypatch: pytest.MonkeyPatch, doc_folder: Path
-):
-    """An export of a document leaves its repository out of both lookups."""
-    doc = load_document(doc_folder)
-    first = next(iter(doc.objects.values()))
-    doc = dataclasses.replace(
-        doc,
-        objects={
-            **doc.objects,
-            first.id: dataclasses.replace(first, figure_path=f"figures/{first.id}.svg"),
-        },
-    )
-    seen: dict[str, object] = {}
-
-    def fake_tectonic(repo_root=None):
-        seen["tectonic"] = repo_root
-        return None
-
-    def fake_drawio(repo_root=None):
-        seen["drawio"] = repo_root
-        return None
-
-    monkeypatch.setattr(export, "_find_tectonic", fake_tectonic)
-    monkeypatch.setattr(export.drawio, "find_drawio", fake_drawio)
-    with pytest.raises(export.TectonicError):
-        pdf(doc, folder=doc_folder)
-    assert seen == {"tectonic": doc_folder.parent, "drawio": doc_folder.parent}
-
-
-# --- tectonic subprocess ----------------------------------------------------
-
-
-class _FakeRun:
-    """Stand-in for `subprocess.run` that records every call.
-
-    `returncodes` gives one exit code per expected call; a 0 drops a stub
-    `doc.pdf` into `--outdir` so `build_pdf` finds its output.
-    """
-
-    def __init__(self, *returncodes: int) -> None:
-        self.returncodes = list(returncodes)
-        self.calls: list[tuple[list[str], dict]] = []
-
-    def __call__(self, cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        self.calls.append((cmd, kwargs))
-        rc = self.returncodes.pop(0)
-        if rc == 0:
-            outdir = Path(cmd[cmd.index("--outdir") + 1])
-            (outdir / "doc.pdf").write_bytes(b"%PDF-stub")
-        return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="stub")
-
-    def env(self, i: int) -> dict[str, str]:
-        return self.calls[i][1]["env"]
-
-
-_TEX = r"\documentclass{syrs}\begin{document}hi\end{document}"
-
-
-@pytest.fixture
-def fake_tectonic(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_tectonic_env
-) -> Path:
-    """Point the lookup at a (non-existent) binary in `tmp_path/tools/`."""
-    exe = tmp_path / "tools" / "tectonic.exe"
-    monkeypatch.setattr(export, "_find_tectonic", lambda *_a, **_k: str(exe))
-    return exe
-
-
-def test_build_pdf_subprocess_hygiene(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    """No console window, no inherited stdin, UTF-8 output, bounded time."""
-    run = _FakeRun(0)
-    monkeypatch.setattr(export.subprocess, "run", run)
-    assert build_pdf(_TEX) == b"%PDF-stub"
-
-    ((cmd, kwargs),) = run.calls
-    assert cmd[0] == str(fake_tectonic)
-    assert kwargs["stdin"] is subprocess.DEVNULL
-    assert kwargs["capture_output"] is True
-    # Not `text=True`: that decodes with the locale codepage (cp1252 on
-    # Windows), which crashes on tectonic's UTF-8 output.
-    assert "text" not in kwargs
-    assert kwargs["encoding"] == "utf-8"
-    assert kwargs["errors"] == "replace"
-    assert kwargs["timeout"] == export._TECTONIC_TIMEOUT_S == 300
-    expected_flags = (
-        subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    )
-    assert kwargs["creationflags"] == expected_flags
-
-
-def test_build_pdf_failure_raises_once(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    run = _FakeRun(1)
-    monkeypatch.setattr(export.subprocess, "run", run)
-    with pytest.raises(export.TectonicError, match="tectonic exited 1"):
-        build_pdf(_TEX)
-    assert len(run.calls) == 1
-
-
-def test_build_pdf_cold_cache_offline_gets_a_hint(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    def offline(cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        return subprocess.CompletedProcess(
-            cmd, 101, stdout="",
-            stderr="this bundle isn't cached, and we couldn't get it from "
-            "the internet. Error: ...",
-        )
-
-    monkeypatch.setattr(export.subprocess, "run", offline)
-    with pytest.raises(export.TectonicError, match="needs internet access"):
-        build_pdf(_TEX)
-
-
-def test_build_pdf_timeout_raises_tectonic_error(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    calls: list[list[str]] = []
-
-    def hang(cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        calls.append(cmd)
-        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-
-    monkeypatch.setattr(export.subprocess, "run", hang)
-    with pytest.raises(export.TectonicError, match="did not finish within 300 s"):
-        build_pdf(_TEX)
-    assert len(calls) == 1
-
-
-def test_build_pdf_unrunnable_binary_raises_tectonic_error(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    def missing(cmd, **kwargs):  # noqa: ANN001 — mirroring stdlib
-        raise FileNotFoundError(2, "No such file", cmd[0])
-
-    monkeypatch.setattr(export.subprocess, "run", missing)
-    with pytest.raises(export.TectonicError, match="could not run tectonic"):
-        build_pdf(_TEX)
-
-
-def test_build_pdf_uses_bundled_cache_dir(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path
-):
-    """`tectonic-cache/` next to the binary is passed to tectonic."""
-    cache = fake_tectonic.parent / "tectonic-cache"
-    cache.mkdir(parents=True)
-    run = _FakeRun(0)
-    monkeypatch.setattr(export.subprocess, "run", run)
-    build_pdf(_TEX)
-    assert run.env(0)["TECTONIC_CACHE_DIR"] == str(cache)
-
-
-def test_build_pdf_cache_dir_respects_caller_and_absence(
-    monkeypatch: pytest.MonkeyPatch, fake_tectonic: Path, tmp_path: Path
-):
-    run = _FakeRun(0, 0)
-    monkeypatch.setattr(export.subprocess, "run", run)
-    # No bundled cache folder -> nothing injected.
-    build_pdf(_TEX)
-    assert "TECTONIC_CACHE_DIR" not in run.env(0)
-    # A caller-set cache dir wins over the bundled one.
-    (fake_tectonic.parent / "tectonic-cache").mkdir(parents=True)
-    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(tmp_path / "mine"))
-    build_pdf(_TEX)
-    assert run.env(1)["TECTONIC_CACHE_DIR"] == str(tmp_path / "mine")
-
-
 # --- Traceability section ---------------------------------------------------
 
 
 def _parent_doc(*objects: RequirementObject) -> Document:
     """PARENT, the doc_folder fixture's declared parent: a heading over
     ``objects``."""
-    heading = RequirementObject(
-        "PARENT-0", {"type": "Heading"}, "Parent heading"
-    )
     return Document(
         id="PARENT",
         metadata=Metadata(title="Parent doc"),
@@ -1163,39 +923,29 @@ def _parent_doc(*objects: RequirementObject) -> Document:
         outline=(
             OutlineNode("PARENT-0", tuple(OutlineNode(o.id) for o in objects)),
         ),
-        objects={o.id: o for o in (heading, *objects)},
+        objects={o.id: o for o in (_heading("PARENT-0", "Parent heading"), *objects)},
         links={},
     )
 
 
-def _req(obj_id: str, text: str) -> RequirementObject:
-    return RequirementObject(obj_id, {"type": "Requirement"}, text)
+def _trace_text(doc: Document, *parent_objects: RequirementObject) -> str:
+    text = _text(doc, parents={"PARENT": _parent_doc(*parent_objects)})
+    return text[text.index("Traceability"):]
 
 
-def _trace_section(tex: str) -> str:
-    return tex[tex.index(r"\syrssection{Traceability}"):]
-
-
-def test_render_latex_traceability_link_table_and_uncovered(doc_folder: Path):
+def test_traceability_link_table_and_uncovered(doc_folder: Path):
     doc = load_document(doc_folder)  # DOC-1 links to PARENT-42
-    parent = _parent_doc(
-        _req("PARENT-42", "Covered."), _req("PARENT-43", "Not covered.")
+    trace = _trace_text(
+        doc, _req("PARENT-42", "Covered."), _req("PARENT-43", "Not covered.")
     )
-    tex = render_latex(doc, parents={"PARENT": parent})
-    # The section closes the document, after the last requirement card.
-    trace = _trace_section(tex)
-    assert tex.index(r"\begin{requirement}{DOC-1}") < tex.index(trace)
-    assert trace.rstrip().endswith(r"\end{document}")
-    assert r"\syrssubsection{Links to PARENT}" in trace
-    # A link table: the requirement's id and its parent. No link state, no
-    # row for headings, and no object text repeated here.
-    assert r"\syrsmono{DOC-1} & \syrsmono{PARENT-42} \\" in trace
+    assert "Links to PARENT Object Linked objects DOC-1 PARENT-42" in trace
+    # No row for headings, no object text, no link state.
     assert "DOC-0" not in trace and "Top heading" not in trace
     assert "The system shall do X." not in trace
-    assert "OK" not in trace and "SUSPECT" not in trace
+    assert "OK" not in trace and "suspect" not in trace.lower()
     # Only the unlinked parent requirement is uncovered; headings never are.
-    uncovered = trace[trace.index(r"\syrssubsection{Uncovered objects in PARENT}"):]
-    assert r"\syrsmono{PARENT-43}" in uncovered
+    uncovered = trace[trace.index("Uncovered objects in PARENT"):]
+    assert "PARENT-43" in uncovered
     assert "Not covered." not in uncovered
     assert "PARENT-42" not in uncovered
     assert "PARENT-0" not in uncovered
@@ -1203,18 +953,16 @@ def test_render_latex_traceability_link_table_and_uncovered(doc_folder: Path):
     assert "PARENT: 1 of 2 objects have a link from this document." in trace
 
 
-def test_render_latex_traceability_needs_parents(doc_folder: Path):
+def test_traceability_needs_parents(doc_folder: Path):
     """No ``parents`` passed, or a document without declared parents: the
     PDF has no Traceability section."""
     doc = load_document(doc_folder)
-    assert r"\syrssection{Traceability}" not in render_latex(doc)
+    assert "Traceability" not in _text(doc)
     orphan = dataclasses.replace(doc, parents=())
-    assert r"\syrssection{Traceability}" not in render_latex(orphan, parents={})
+    assert "Traceability" not in _text(orphan, parents={})
 
 
-def test_render_latex_traceability_untraced_and_non_parent_links(
-    doc_folder: Path,
-):
+def test_traceability_untraced_and_non_parent_links(doc_folder: Path):
     """A link to a document that isn't a declared parent doesn't count."""
     (doc_folder / "links" / "DOC-1.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -1223,62 +971,50 @@ def test_render_latex_traceability_untraced_and_non_parent_links(
         "</links>\n",
         encoding="utf-8",
     )
-    doc = load_document(doc_folder)
-    trace = _trace_section(render_latex(
-        doc, parents={"PARENT": _parent_doc(_req("PARENT-42", "Covered."))}
-    ))
-    assert r"\syrsmono{DOC-1} & \textcolor{inkFour}{none} \\" in trace
+    trace = _trace_text(load_document(doc_folder), _req("PARENT-42", "Covered."))
+    assert "DOC-1 none" in trace
     assert "OTHER-1" not in trace
     assert "0 of 1 objects link to a parent document." in trace
-    assert r"\syrsmono{PARENT-42}" in trace  # now uncovered
+    assert "PARENT-42" in trace  # now uncovered
 
 
-def test_render_latex_traceability_all_covered_and_missing_parent(
-    doc_folder: Path,
-):
+def test_traceability_all_covered_and_missing_parent(doc_folder: Path):
     doc = load_document(doc_folder)
-    covered = render_latex(
-        doc, parents={"PARENT": _parent_doc(_req("PARENT-42", "Covered."))}
-    )
+    covered = _trace_text(doc, _req("PARENT-42", "Covered."))
     assert "Every object in PARENT has a link from this document." in covered
     # A declared parent that isn't loaded is named, not dropped.
-    missing = render_latex(doc, parents={})
+    missing = _text(doc, parents={})
     assert "PARENT could not be loaded" in missing
-    assert r"\syrsmono{DOC-1} & \syrsmono{PARENT-42} \\" in missing
+    assert "DOC-1 PARENT-42" in missing
 
 
-def test_render_latex_traceability_escapes_ids(doc_folder: Path):
-    """Ids reach LaTeX escaped, like the rest of the document."""
+def test_traceability_shows_ids_as_they_are(doc_folder: Path):
     doc = load_document(doc_folder)
     doc = dataclasses.replace(
         doc,
         objects={**doc.objects, "DOC_1": _req("DOC_1", "x")},
         outline=doc.outline + (OutlineNode("DOC_1"),),
     )
-    trace = _trace_section(render_latex(
-        doc, parents={"PARENT": _parent_doc(_req("PARENT_9", "x"))}
-    ))
-    assert r"\syrsmono{DOC\_1} & \textcolor{inkFour}{none}" in trace
-    assert r"\syrsmono{PARENT\_9}" in trace
+    trace = _trace_text(doc, _req("PARENT_9", "x"))
+    assert "DOC_1 none" in trace
+    assert "PARENT_9" in trace
+
+
+def test_traceability_with_an_object_not_in_the_outline(doc_folder: Path):
+    """A link from an object the PDF doesn't show counts as coverage, and
+    leads nowhere: the export doesn't fail on it."""
+    doc = load_document(doc_folder)
+    doc = dataclasses.replace(doc, outline=())
+    assert "1 of 1 objects have a link" in _trace_text(doc, _req("PARENT-42", "x"))
 
 
 def test_pdf_passes_parents_through(doc_folder: Path, monkeypatch):
-    seen = _capture_build(monkeypatch)
+    seen = _capture_typeset(monkeypatch)
     pdf(
         load_document(doc_folder),
         parents={"PARENT": _parent_doc(_req("PARENT-42", "a"))},
     )
-    assert r"\syrssection{Traceability}" in seen["tex"]
-
-
-@_needs_tectonic
-def test_pdf_compiles_with_traceability_section(doc_folder: Path):
-    blob = pdf(
-        load_document(doc_folder),
-        rev="1",
-        parents={"PARENT": _parent_doc(_req("PARENT-42", "a"), _req("PARENT-43", "b"))},
-    )
-    assert blob.startswith(b"%PDF")
+    assert seen["trace"]["parents"] == [["PARENT"]]
 
 
 # MELLON-PDF-SRS blind tests
@@ -1286,7 +1022,6 @@ import collections  # noqa: E402
 
 from tests.pdf_support import (  # noqa: E402
     FIGURES_WRITE_EMPTY_FILES,
-    PDF_PROGRAM,
     Pdf,
     _attrs_repo,
     _body,
@@ -1302,7 +1037,6 @@ from tests.pdf_support import (  # noqa: E402
     make_program,
     mcp_calls,
     mcp_export,
-    needs_pdf,
     obj,
     short,
     squash,
@@ -1330,7 +1064,6 @@ def words(text: str) -> collections.Counter:
     return collections.Counter(text.split())
 
 
-@needs_pdf
 def test_pdf_srs_73_placeholder_when_the_figure_program_writes_an_empty_file(tmp_path):
     """MELLON-PDF-SRS-73 and -75 (test case of MELLON-PDF-SRS-58): a figure the
     figure program can't draw (it writes an empty figure PDF) is shown as a
@@ -1360,8 +1093,6 @@ COVER_REV = "R5.4"
 def cover_pdfs(tmp_path_factory):
     """One document exported with each cover field set, then with each of
     title, author, date and revision empty in turn: {case: page 1 text}."""
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = tmp_path_factory.mktemp("cover") / "repo"
     objs = [obj("DOC-1", "Body text of the document.")]
     write_doc(root, "DOC", objs, **COVER)
@@ -1385,7 +1116,6 @@ def cover_pdfs(tmp_path_factory):
     return {case: Pdf(root.parent / f"{case}.pdf").texts[0] for case in cases}
 
 
-@needs_pdf
 def test_pdf_srs_80_cover_shows_id_title_author_and_date(cover_pdfs):
     """MELLON-PDF-SRS-80: the first page is a cover page showing the document
     ID and the document's title, author and date."""
@@ -1410,28 +1140,24 @@ def _field_left_out(cover_pdfs, case: str, value: str, *, labelled: bool) -> Non
                 assert removed[word] >= 1, f"the {case} field's label {label!r} is still shown"
 
 
-@needs_pdf
 def test_pdf_srs_82_empty_title_left_out(cover_pdfs):
     """MELLON-PDF-SRS-82: when the title is empty, the cover leaves the field
     out, with no placeholder text: nothing takes the title's place."""
     _field_left_out(cover_pdfs, "title", COVER["title"], labelled=False)
 
 
-@needs_pdf
 def test_pdf_srs_82_empty_author_left_out(cover_pdfs):
     """MELLON-PDF-SRS-82: when the author is empty, the cover leaves out the
     author field, label and value, with no placeholder text."""
     _field_left_out(cover_pdfs, "author", COVER["author"], labelled=True)
 
 
-@needs_pdf
 def test_pdf_srs_82_empty_date_left_out(cover_pdfs):
     """MELLON-PDF-SRS-82: when the date is empty, the cover leaves out the date
     field, label and value, with no placeholder text."""
     _field_left_out(cover_pdfs, "date", COVER["date"], labelled=True)
 
 
-@needs_pdf
 def test_pdf_srs_82_empty_revision_left_out(cover_pdfs):
     """MELLON-PDF-SRS-82: when the revision to show is empty (no revision label,
     no issue), the cover leaves out the revision field, with no placeholder text."""
@@ -1440,36 +1166,30 @@ def test_pdf_srs_82_empty_revision_left_out(cover_pdfs):
 
 @pytest.fixture(scope="module")
 def issue_cover(issue_repo, tmp_path_factory):
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     out = tmp_path_factory.mktemp("issue-out") / "out.pdf"
     res = mcp_export(issue_repo, "DOC", out)
     assert res["ok"], res
     return Pdf(out).texts[0]
 
 
-@needs_pdf
 def test_pdf_srs_84_export_tool_without_label_shows_current_issue(issue_cover):
     """MELLON-PDF-SRS-84: with no revision label, the cover shows the
     document's current issue as the revision."""
     assert "4.2.10" in squash(issue_cover), f"current issue 4.2.10 not on the cover: {issue_cover!r}"
 
 
-@needs_pdf
 def test_pdf_srs_84_current_issue_is_the_highest_in_issue_order(issue_cover):
     """MELLON-PDF-SRS-84, boundary of current issue: 4.2.10 comes after 4.2.9 in
     issue order, so the cover doesn't show 4.2.9 as the revision."""
     assert not re.search(r"4\.2\.9(?![0-9])", issue_cover), issue_cover
 
 
-@needs_pdf
 def test_pdf_srs_84_unreachable_issue_isnt_the_current_issue(issue_cover):
     """MELLON-PDF-SRS-84, boundary of current issue: an issue tag on a commit
     the latest commit doesn't reach isn't shown."""
     assert "9.9.9" not in issue_cover, issue_cover
 
 
-@needs_pdf
 def test_pdf_srs_84_export_tool_shows_the_revision_label(issue_repo, tmp_path):
     """MELLON-PDF-SRS-84: given the revision label X.1, the cover shows X.1 as
     the revision."""
@@ -1514,8 +1234,6 @@ def struct_pdf(tmp_path_factory):
     """DOC: two level 1 headings, each with two level 2 headings, a level 3
     heading, requirements whose IDs aren't in outline order, a parent PAR whose
     outline isn't in ID order; exported with revision label R7.3."""
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = tmp_path_factory.mktemp("struct") / "repo"
     write_doc(
         root,
@@ -1576,7 +1294,6 @@ def _section_page(pdf: Pdf, num: str, title: str) -> int | None:
     return None
 
 
-@needs_pdf
 def test_pdf_srs_98_pages_are_a4_portrait(struct_pdf):
     """MELLON-PDF-SRS-98: each page of the exported PDF is A4 portrait,
     595.28 by 841.89 points."""
@@ -1588,7 +1305,6 @@ def test_pdf_srs_98_pages_are_a4_portrait(struct_pdf):
         assert abs(width - A4_W) < 0.5 and abs(height - A4_H) < 0.5, f"page {index} is {width} x {height}"
 
 
-@needs_pdf
 def test_pdf_srs_99_contents_after_cover_lists_sections_with_pages(struct_pdf):
     """MELLON-PDF-SRS-99: after the cover page comes a table of contents that
     lists each numbered section of the top two levels, the Traceability section
@@ -1617,7 +1333,6 @@ def _bookmarks(pdf: Pdf):
     return flat
 
 
-@needs_pdf
 def test_pdf_srs_100_bookmark_for_each_contents_entry(struct_pdf):
     """MELLON-PDF-SRS-100: the exported PDF has a bookmark for each section the
     table of contents lists, opening the page the section starts on."""
@@ -1627,7 +1342,6 @@ def test_pdf_srs_100_bookmark_for_each_contents_entry(struct_pdf):
         assert (squash(title), page) in marks, f"no bookmark for {num} {title} on page {page}: {marks}"
 
 
-@needs_pdf
 def test_pdf_srs_101_header_shows_id_title_revision_and_date(struct_pdf):
     """MELLON-PDF-SRS-101: each page after the cover shows in its header the
     document ID, the title, the revision the cover shows and the date."""
@@ -1640,7 +1354,6 @@ def test_pdf_srs_101_header_shows_id_title_revision_and_date(struct_pdf):
         assert "2026-03-14" in header, f"page {index + 1}: no date in {header!r}"
 
 
-@needs_pdf
 def test_pdf_srs_105_search_finds_each_place_an_id_is_shown(struct_pdf):
     """MELLON-PDF-SRS-105: a search for an object ID finds each place the PDF
     shows it: DOC-11's own entry, its Traceability row, and the 40 places a
@@ -1653,7 +1366,6 @@ def test_pdf_srs_105_search_finds_each_place_an_id_is_shown(struct_pdf):
     )
 
 
-@needs_pdf
 def test_pdf_srs_109_objects_in_outline_order(struct_pdf):
     """MELLON-PDF-SRS-109: the objects are shown in outline order, each object
     before its sub-objects, not in object ID order."""
@@ -1737,8 +1449,6 @@ def _generated_outline(seed: int):
 
 @pytest.fixture(scope="module", params=[11, 22, 33], ids=["seed11", "seed22", "seed33"])
 def generated_pdf(request, tmp_path_factory):
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     outline, markers, expected = _generated_outline(request.param)
     root = tmp_path_factory.mktemp(f"generated{request.param}") / "repo"
     write_doc(root, "DOC", outline)
@@ -1749,7 +1459,6 @@ def generated_pdf(request, tmp_path_factory):
     return Pdf(out), markers, expected
 
 
-@needs_pdf
 def test_pdf_srs_109_generated_outlines_shown_in_outline_order(generated_pdf):
     """MELLON-PDF-SRS-109 (T11): for seeded random outlines, with object numbers
     shuffled, each object is shown in outline order, before its sub-objects."""
@@ -1763,7 +1472,6 @@ def test_pdf_srs_109_generated_outlines_shown_in_outline_order(generated_pdf):
     assert positions == sorted(positions), [m for _, m in sorted(zip(positions, markers))]
 
 
-@needs_pdf
 def test_pdf_srs_114_generated_outlines_number_top_two_heading_levels(generated_pdf):
     """MELLON-PDF-SRS-114 (T11): for seeded random outlines, the headings of the
     top two outline levels are numbered in outline order, 1, 2 at the top level
@@ -1778,7 +1486,6 @@ def test_pdf_srs_114_generated_outlines_number_top_two_heading_levels(generated_
                 assert not numbered.match(line), f"{oid} is numbered: {line!r}"
 
 
-@needs_pdf
 def test_pdf_srs_114_top_two_heading_levels_numbered(struct_pdf):
     """MELLON-PDF-SRS-114: the headings of the top two outline levels are
     numbered in outline order 1, 1.1, 1.2, 2, 2.1, 2.2."""
@@ -1786,7 +1493,6 @@ def test_pdf_srs_114_top_two_heading_levels_numbered(struct_pdf):
         assert _section_page(struct_pdf, num, title), f"no heading {num} {title}"
 
 
-@needs_pdf
 def test_pdf_srs_114_objects_other_than_headings_have_no_number(struct_pdf):
     """MELLON-PDF-SRS-114: an object that isn't a heading gets no number."""
     numbered = re.compile(r"^\d+(\.\d+)*\.?\s")
@@ -1799,7 +1505,6 @@ def test_pdf_srs_114_objects_other_than_headings_have_no_number(struct_pdf):
                 assert not numbered.match(line), f"{oid} is numbered: {line!r}"
 
 
-@needs_pdf
 def test_pdf_srs_119_object_id_above_description(struct_pdf):
     """MELLON-PDF-SRS-119: an object that isn't a heading is shown with its ID
     above its description."""
@@ -1820,7 +1525,6 @@ def pdf_trace_section(pdf: Pdf) -> str:
     return text[starts[0] :]
 
 
-@needs_pdf
 def test_pdf_srs_161_traceability_last_numbered_section_on_a_new_page(struct_pdf):
     """MELLON-PDF-SRS-161: a document with a parent ends with a numbered
     Traceability section that starts on a new page."""
@@ -1839,7 +1543,6 @@ def test_pdf_srs_161_traceability_last_numbered_section_on_a_new_page(struct_pdf
         assert start not in after, f"object text {start} comes after Traceability"
 
 
-@needs_pdf
 def test_pdf_srs_167_rows_in_outline_order_with_each_parent_id(struct_pdf):
     """MELLON-PDF-SRS-167: the Traceability section lists each object other than
     a heading, in outline order, with the IDs of the parent objects it links
@@ -1857,7 +1560,6 @@ def test_pdf_srs_167_rows_in_outline_order_with_each_parent_id(struct_pdf):
     assert "none" in row["DOC-23"].lower(), row["DOC-23"]
 
 
-@needs_pdf
 def test_pdf_srs_170_uncovered_parent_objects_in_parent_outline_order(struct_pdf):
     """MELLON-PDF-SRS-170: the uncovered objects of the parent are listed in the
     parent's outline order (PAR-6, PAR-2, PAR-7), not in ID order."""
@@ -1871,8 +1573,6 @@ def test_pdf_srs_170_uncovered_parent_objects_in_parent_outline_order(struct_pdf
 @pytest.fixture(scope="module")
 def attrs_pdfs(tmp_path_factory):
     """The attributes document exported with no attribute list and with ['rationale']."""
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = _attrs_repo(tmp_path_factory.mktemp("attrs") / "repo")
     default, rationale = root.parent / "default.pdf", root.parent / "rationale.pdf"
     results = mcp_calls(
@@ -1886,7 +1586,6 @@ def attrs_pdfs(tmp_path_factory):
     return {"default": Pdf(default), "rationale": Pdf(rationale)}
 
 
-@needs_pdf
 def test_pdf_srs_125_export_tool_default_attributes(attrs_pdfs):
     """MELLON-PDF-SRS-125: with no attribute list, the export tool's PDF shows
     the attributes type, status, priority and verification-method, in that
@@ -1894,7 +1593,6 @@ def test_pdf_srs_125_export_tool_default_attributes(attrs_pdfs):
     _check_default_attributes(attrs_pdfs["default"])
 
 
-@needs_pdf
 def test_pdf_srs_122_attribute_without_value_left_out(attrs_pdfs):
     """MELLON-PDF-SRS-122: below the description, the PDF shows each chosen
     attribute the object has a value for (type, status), and leaves out one it
@@ -1914,7 +1612,6 @@ def test_pdf_srs_122_attribute_without_value_left_out(attrs_pdfs):
     assert status_y and max(status_y) < desc_y, "status isn't below the description"
 
 
-@needs_pdf
 def test_pdf_srs_126_export_tool_shows_only_the_listed_attributes(attrs_pdfs):
     """MELLON-PDF-SRS-126: given the list ['rationale'], the PDF shows rationale
     and none of the object's other attributes."""
@@ -1971,8 +1668,6 @@ CHAR_CASES = {
 def chars_text(tmp_path_factory):
     """Squashed text between the markers of a description holding each
     character of MELLON-PDF-SRS-135."""
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = tmp_path_factory.mktemp("chars") / "repo"
     desc = "BEGINMARK " + " ".join(CHAR_CASES.values()) + " ENDMARK"
     write_doc(root, "DOC", [obj("DOC-1", desc)])
@@ -1986,7 +1681,6 @@ def chars_text(tmp_path_factory):
     return text[start + len("BEGINMARK") : end]
 
 
-@needs_pdf
 @pytest.mark.parametrize("case", list(CHAR_CASES), ids=list(CHAR_CASES))
 def test_pdf_srs_135_character_shown_as_held(chars_text, case):
     """MELLON-PDF-SRS-135: in a description, the PDF shows each ASCII letter and
@@ -1996,14 +1690,12 @@ def test_pdf_srs_135_character_shown_as_held(chars_text, case):
     assert token in chars_text, f"{token!r} isn't shown as held: {chars_text!r}"
 
 
-@needs_pdf
 def test_pdf_srs_135_description_shown_character_for_character(chars_text):
     """MELLON-PDF-SRS-135: the whole description, whitespace aside, is shown
     character for character as held."""
     assert chars_text == squash(" ".join(CHAR_CASES.values()))
 
 
-@needs_pdf
 @pytest.mark.parametrize("start", ["[", "*"], ids=["bracket", "star"])
 def test_pdf_srs_135_letters_after_a_line_starting_with_bracket_or_star(tmp_path, start):
     """MELLON-PDF-SRS-135 (rationale CF-P24): a description line that starts with
@@ -2034,8 +1726,6 @@ SPLIT_BODY_ROWS = [(False, [f"S{i:03d}a", f"S{i:03d}b"]) for i in range(1, 81)]
 
 @pytest.fixture(scope="module")
 def tables_pdf(tmp_path_factory):
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = tmp_path_factory.mktemp("tables") / "repo"
     grid = [(False, [f"R{r}C{c}" for c in (1, 2, 3)]) for r in (1, 2, 3)]
 
@@ -2069,7 +1759,6 @@ def tables_pdf(tmp_path_factory):
     return Pdf(out)
 
 
-@needs_pdf
 def test_pdf_srs_141_table_rows_and_cells_in_table_order(tables_pdf):
     """MELLON-PDF-SRS-141: an object's table is shown with each of its rows and
     cells, in the table's order (row by row)."""
@@ -2091,7 +1780,6 @@ def _column_offset(pdf: Pdf, digit: str) -> float:
     raise AssertionError(f"the {digit} table isn't shown")
 
 
-@needs_pdf
 def test_pdf_srs_146_cells_aligned_as_the_column_says(tables_pdf):
     """MELLON-PDF-SRS-146: cells are aligned as their column's alignment says.
     In one-column tables of a 1-digit and an 8-digit cell, the narrow cell starts
@@ -2113,7 +1801,6 @@ def _continuation_pages(pdf: Pdf, body_prefix: str):
     return pages[1:]
 
 
-@needs_pdf
 def test_pdf_srs_147_leading_header_rows_repeat_on_each_page(tables_pdf):
     """MELLON-PDF-SRS-147: a table's leading header rows are repeated at the top
     of each page the table continues onto (2 header rows, 80 body rows)."""
@@ -2126,7 +1813,6 @@ def test_pdf_srs_147_leading_header_rows_repeat_on_each_page(tables_pdf):
             assert ys and max(ys) > first_body, f"page {index + 1}: header row {header} isn't above the rows"
 
 
-@needs_pdf
 def test_pdf_srs_147_leading_header_row_repeats_when_a_body_row_follows_it(tables_pdf):
     """MELLON-PDF-SRS-147: with rows header, body, header, then 80 body rows, the
     leading header row is repeated at the top of each page the table continues
@@ -2148,8 +1834,6 @@ def test_pdf_srs_147_leading_header_row_repeats_when_a_body_row_follows_it(table
 def two_parents_section(tmp_path_factory):
     """DOC with parents UPA (3 objects) and UPB (5 objects): DOC-1 -> UPA-1,
     DOC-2 -> UPB-1, DOC-3 -> UPA-2 and UPB-1, DOC-4 none, DOC-0 a heading."""
-    if PDF_PROGRAM is None:
-        pytest.skip("the PDF program (tectonic) wasn't found: set MELLON_TECTONIC or put tectonic on PATH")
     root = tmp_path_factory.mktemp("parents") / "repo"
     write_doc(root, "UPA", [obj(f"UPA-{n}", f"Upper a {n}.") for n in (1, 2, 3)])
     write_doc(root, "UPB", [obj(f"UPB-{n}", f"Upper b {n}.") for n in (1, 2, 3, 4, 5)])
@@ -2179,7 +1863,6 @@ def two_parents_section(tmp_path_factory):
     return lines[start:]
 
 
-@needs_pdf
 def test_pdf_srs_163_outgoing_coverage_counts_an_object_once(two_parents_section):
     """MELLON-PDF-SRS-163: the Traceability section states the direct outgoing
     coverage by the parents: 3 of the 4 counted objects (DOC-3, linked to both
@@ -2189,7 +1872,6 @@ def test_pdf_srs_163_outgoing_coverage_counts_an_object_once(two_parents_section
     assert not re.search(r"(?<![\d.])4 of [45](?![\d])", text), text
 
 
-@needs_pdf
 def test_pdf_srs_164_incoming_coverage_for_each_parent(two_parents_section):
     """MELLON-PDF-SRS-164: for each parent, the Traceability section states the
     parent's direct incoming coverage by the document: UPA 2 of 3, UPB 1 of 5."""
@@ -2198,7 +1880,6 @@ def test_pdf_srs_164_incoming_coverage_for_each_parent(two_parents_section):
         assert lines, f"no line states {parent}: {count}: {two_parents_section}"
 
 
-@needs_pdf
 def test_pdf_srs_172_export_tool_names_a_parent_that_didnt_load(tmp_path):
     """MELLON-PDF-SRS-172: if a parent document has a load error, the export
     succeeds and the Traceability section names the parent and states that it

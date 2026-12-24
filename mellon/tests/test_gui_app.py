@@ -70,8 +70,8 @@ def test_excepthook_log_falls_back_to_temp_dir(tmp_path: Path, monkeypatch):
 
 def test_main_waits_for_a_running_export_before_returning(qtbot, monkeypatch):
     """Quitting mid-export: `main` must let the export job finish before
-    returning. Left to Python's exit, the export's temp folder is deleted
-    under tectonic and the PDF is lost."""
+    returning. Left to Python's exit, the
+    export is cut off and the PDF is lost."""
     import threading
     import time
     from types import SimpleNamespace
@@ -203,7 +203,6 @@ from tests.gui_support import (  # noqa: E402
     _commit_accepting,
     _doc_dirty,
     _explorer_of_main,
-    _fake_tectonic,
     _head,
     _mcp_script,
     _obj_file,
@@ -625,7 +624,6 @@ def test_gui_srs_20_error_in_export_job_is_logged(gui_gui, repo, run_main, qtbot
     for owner, name in ((shutil, "copyfile"), (shutil, "copy"), (shutil, "copy2"), (shutil, "move"),
                         (os, "replace"), (os, "rename"), (Path, "replace"), (Path, "rename"), (Path, "write_bytes")):
         failing_in_job(owner, name)
-    monkeypatch.setenv("MELLON_TECTONIC", str(_fake_tectonic(tmp_path / "tools", 0)))
     run_main([str(repo)])
     ed = gui_gui.open_doc(_explorer_of_main(), SRS)
     _start_export(gui_gui, ed, out)

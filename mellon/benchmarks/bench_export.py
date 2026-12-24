@@ -10,11 +10,9 @@ ROOT = Path(sys.argv[1]).resolve()
 doc = load_document(ROOT / "SRS")
 parents = {"SYS": load_document(ROOT / "SYS")}
 start = time.perf_counter()
-tex = export.render_latex(doc, parents=parents)
-print(f"render_latex {time.perf_counter() - start:.2f}s, {len(tex):,d} bytes", flush=True)
-start = time.perf_counter()
-try:
-    pdf = export.build_pdf(tex)
-    print(f"build_pdf {time.perf_counter() - start:.1f}s, {len(pdf):,d} bytes", flush=True)
-except Exception as e:
-    print(f"build_pdf FAILED after {time.perf_counter() - start:.1f}s: {str(e)[-1500:]}", flush=True)
+content = export.build_content(doc, parents=parents)
+print(f"build_content {time.perf_counter() - start:.2f}s", flush=True)
+for run in ("first", "second"):  # the first one also reads the fonts
+    start = time.perf_counter()
+    pdf = export.typeset(content)
+    print(f"typeset, {run} {time.perf_counter() - start:.2f}s, {len(pdf):,d} bytes", flush=True)

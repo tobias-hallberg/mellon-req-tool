@@ -37,8 +37,7 @@ A DOORS-like requirements management tool. Requirements live as XML files in a g
 │   ├── src/mellon/             source
 │   ├── tests/                  pytest suite
 │   ├── benchmarks/             scale benchmarks (not packaged, not run in CI)
-│   ├── packaging/              Windows installer: build.ps1, mellon.spec, mellon.iss, notices
-│   └── tools/                  (gitignored) a place to keep a tectonic binary; set MELLON_TECTONIC to it
+│   └── packaging/              Windows installer: build.ps1, mellon.spec, mellon.iss, notices
 ├── req-test.bundle             test fixture (committed)
 └── req-test/                   unpacked fixture (.gitignored, auto-cloned)
 ```
@@ -84,8 +83,8 @@ All run from inside `mellon/`:
 | `search.py` | `search_objects`: case-insensitive substring scan with ranked hits |
 | `diff.py` | `compare_document(repo_root, doc_id, ref_a, ref_b)`: what changed between two versions (git refs or `WORKING_COPY`): added, deleted, modified, moved, link reviewed, with field deltas and both states. `document_versions` / `default_versions` feed the Compare dialog |
 | `merge.py` | Resolve a git merge that stopped with conflicts in documents: `pending`, `plan`, `resolve`. Renumbers the later of two objects created under one id (with their links), merges objects per field, link files as sets and outlines by position; only same-field conflicts go to the user (with trace context). GUI: Project Explorer banner + `MergeDialog` |
-| `export.py` | LaTeX/PDF export via Jinja2 + tectonic (`templates/syrs/`); tectonic lookup `MELLON_TECTONIC` → `<exe-dir>/tools` → PATH (`programs.which`), never inside the repository or directly in the start folder. Figures are rendered by draw.io (`export.pdf(doc, folder=…)`) |
-| `programs.py` | `which` and `allowed`: find the PDF program and draw.io in absolute `PATH` entries only, leaving out the repository and the start folder, so a program committed to a repository never runs |
+| `export.py` | PDF export with Typst, in the process: `build_content` (document → plain data), `typeset` (data + `templates/document/document.typ` → PDF), `pdf` (both, with figures rendered by draw.io: `export.pdf(doc, folder=…)`). Document text reaches the template as strings only. Look at the PDF after a template change (`pdftoppm`) |
+| `programs.py` | `which` and `allowed`: find draw.io in absolute `PATH` entries only, leaving out the repository and the start folder, so a program committed to a repository never runs |
 | `drawio.py` | draw.io desktop integration (stdlib + lxml only — the frozen MCP exe has no Qt): `find_drawio` (`MELLON_DRAWIO` → Windows install dirs → PATH), `is_drawio_svg`, `BLANK_DRAWIO_SVG`, `open_in_drawio`, `qt_svg` (QtSvg-friendly rewrite: `light-dark()` colours, HTML labels), `export_pdfs` (one batch CLI run → cropped vector PDFs) |
 | `mcp/server.py` | FastMCP stdio server, 47 tools (14 read / 27 write / 6 git+review) |
 | `mcp/serialize.py` | dataclass → JSON-serializable dicts |
@@ -109,8 +108,7 @@ Outside `src/`, **`mellon/packaging/`** holds the Windows installer:
 - `mellon.iss` is the Inno Setup script (per-user install to `%LOCALAPPDATA%\Programs\Mellon`).
 - `launch_gui.py` / `launch_mcp.py` are the entry scripts.
 - `THIRD-PARTY-NOTICES.txt` ships with the installer.
-
-The installer bundles tectonic 0.17.0 and a pre-warmed TeX cache.
+- `smoke_export.py` exports a PDF with the frozen server, as a check during the build.
 
 Tests mirror the layout: one `tests/test_<module>.py` per source module. `tests/conftest.py` auto-clones `req-test.bundle` into `../req-test/` on first run.
 
@@ -133,7 +131,7 @@ Tests mirror the layout: one `tests/test_<module>.py` per source module. `tests/
 
 ## Cloud sessions (claude.ai/code)
 
-The cloud environment's setup script is `tools/cloud-setup.sh`, pasted into the environment's settings. It installs the Qt libraries for offscreen GUI tests, the PDF program (tectonic 0.17.0, on `PATH`), Python 3.12, and the released Mellon at `/opt/mellon-release/bin`.
+The cloud environment's setup script is `tools/cloud-setup.sh`, pasted into the environment's settings. It installs the Qt libraries for offscreen GUI tests, Python 3.12, and the released Mellon at `/opt/mellon-release/bin`.
 
 - First `uv sync --all-groups` in `mellon/`. Run the tests with `QT_QPA_PLATFORM=offscreen uv run pytest -n auto`.
 - The VM is Linux. Windows behaviour (drive and share paths, the installer, the frozen exe) and draw.io figures are checked on Windows: CI's Windows job, or locally.

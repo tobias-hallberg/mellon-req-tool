@@ -1,8 +1,8 @@
 """Tests for the GUI's PDF export action.
 
-The actual `tectonic` shell-out is monkeypatched away — we exercise the
+The actual typesetting is monkeypatched away — we exercise the
 plumbing (file dialog wiring, status messages, settings persistence,
-TectonicError handling) and trust `test_export.py` for the rendering
+ExportError handling) and trust `test_export.py` for the rendering
 pipeline.
 """
 
@@ -285,7 +285,7 @@ def test_export_cancelled_when_dialog_returns_empty(window, monkeypatch):
     assert "cancel" in w._status.currentMessage().lower()
 
 
-def test_export_surfaces_tectonic_error(window, tmp_path, monkeypatch, qtbot):
+def test_export_surfaces_export_error(window, tmp_path, monkeypatch, qtbot):
     from mellon.gui import main_window as mw
 
     w, _ = window
@@ -298,7 +298,7 @@ def test_export_surfaces_tectonic_error(window, tmp_path, monkeypatch, qtbot):
     )
 
     def boom(doc, **k):
-        raise mw.TectonicError("tectonic exploded")
+        raise mw.ExportError("typesetting exploded")
 
     monkeypatch.setattr(mw, "export_pdf", boom)
 
@@ -313,7 +313,7 @@ def test_export_surfaces_tectonic_error(window, tmp_path, monkeypatch, qtbot):
 
     _export_and_wait(qtbot, w)
 
-    assert any("tectonic exploded" in m for m in box_messages)
+    assert any("typesetting exploded" in m for m in box_messages)
     assert not target.exists()
 
 
@@ -341,7 +341,7 @@ def test_export_remembers_last_directory(window, tmp_path, monkeypatch, qtbot):
 def test_export_runs_off_the_gui_thread_one_at_a_time(
     window, tmp_path, monkeypatch, qtbot
 ):
-    """A slow tectonic run (first-time bundle download) must not freeze the
+    """A slow export must not freeze the
     window, and a second Export while one runs must not start another."""
     import threading
 
@@ -487,7 +487,7 @@ def test_export_write_error_is_shown_in_a_dialog(window, tmp_path, monkeypatch, 
     assert w._status.currentMessage() == "Export failed."
 
 
-@pytest.mark.parametrize("outcome", ["written", "tectonic_error", "crash"])
+@pytest.mark.parametrize("outcome", ["written", "export_error", "crash"])
 def test_export_job_outliving_its_signals_does_not_raise(
     window, tmp_path, monkeypatch, outcome
 ):
@@ -496,15 +496,15 @@ def test_export_job_outliving_its_signals_does_not_raise(
     (it reached the excepthook and the log file), and the PDF still lands."""
     import shiboken6
 
-    from mellon.export import TectonicError
+    from mellon.export import ExportError
     from mellon.gui import main_window as mw
 
     w, _ = window
     doc = w.controller.document(w._doc_id)
 
     def fake_pdf(doc, **k):
-        if outcome == "tectonic_error":
-            raise TectonicError("tectonic failed")
+        if outcome == "export_error":
+            raise ExportError("typesetting failed")
         if outcome == "crash":
             raise ValueError("unexpected")
         return b"%PDF-late"
@@ -529,8 +529,6 @@ from tests.pdf_support import (  # noqa: E402
     FIGURES_WRITE_EMPTY_FILES,
     FIGURES_WRITE_NOTHING,
     OS_REASON,
-    PDF_PROGRAM,
-    STANDIN_PDF_PROGRAM,
     Pdf,
     _attrs_repo,
     _broken_parent_repo,
@@ -547,27 +545,10 @@ from tests.pdf_support import (  # noqa: E402
     hide_drawio,
     id_positions,
     make_program,
-    needs_pdf,
     obj,
-    pdf_standin,
     small_repo,
     squash,
     write_doc,
-)
-
-
-# A PDF program that waits until the file named by BLIND_RELEASE exists (at
-# most 60 s), then writes a one-page PDF.
-BLOCKING_PDF_PROGRAM = (
-    r'''
-import os, time
-from pathlib import Path
-release = Path(os.environ["BLIND_RELEASE"])
-deadline = time.monotonic() + 60
-while not release.exists() and time.monotonic() < deadline:
-    time.sleep(0.05)
-'''
-    + STANDIN_PDF_PROGRAM
 )
 
 
@@ -576,7 +557,6 @@ while not release.exists() and time.monotonic() < deadline:
 # ==========================================================================
 
 
-@needs_pdf
 def test_pdf_srs_2_export_action_writes_pdf_of_the_open_document(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-2: the Document Editor's Export action exports the open
     document to a PDF file (at the path chosen in the save dialog)."""
@@ -596,7 +576,6 @@ def test_pdf_srs_2_export_action_writes_pdf_of_the_open_document(gui, tmp_path, 
     )
     write_doc(root, "OTHER", [obj("OTHER-1", "Belongs to another document.")])
     git_commit_all(root, "docs")
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     out = tmp_path / "exports" / "doc.pdf"
     out.parent.mkdir()
     win = gui.open(root, "DOC")
@@ -619,7 +598,6 @@ def test_pdf_srs_3_ctrl_e_starts_the_export(gui, tmp_path, monkeypatch):
     from PySide6.QtTest import QTest
 
     root = small_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     action = gui.export_action(win)
     assert QKeySequence("Ctrl+E") in action.shortcuts(), "Ctrl+E isn't a shortcut of the Export action"
@@ -643,10 +621,18 @@ def test_pdf_srs_7_windows_respond_to_input_while_an_export_runs(gui, tmp_path, 
     write_doc(root, "DOC", [obj("DOC-1", "One"), obj("DOC-2", "Two"), obj("DOC-3", "Three")])
     write_doc(root, "OTHER", [obj("OTHER-1", "Uno"), obj("OTHER-2", "Dos"), obj("OTHER-3", "Tres")])
     git_commit_all(root, "docs")
-    release = tmp_path / "release"
-    blocking = make_program(tmp_path / "bin", "tectonic", BLOCKING_PDF_PROGRAM)
-    monkeypatch.setenv("MELLON_TECTONIC", str(blocking))
-    monkeypatch.setenv("BLIND_RELEASE", str(release))
+    import threading
+
+    from mellon.gui import main_window
+
+    release = threading.Event()
+    real = main_window.export_pdf
+
+    def held(*args, **kwargs):
+        release.wait(timeout=60)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main_window, "export_pdf", held)
 
     from mellon.service.document import DocumentService
 
@@ -663,17 +649,15 @@ def test_pdf_srs_7_windows_respond_to_input_while_an_export_runs(gui, tmp_path, 
         gui.qtbot.waitUntil(lambda: "OTHER-2" in gui.inspector_texts(other), timeout=5000)
         assert exporting.is_exporting(), "the export ended before the selections took effect"
     finally:
-        release.write_text("go", encoding="utf-8")
+        release.set()
         gui.wait_idle(exporting)
 
 
-@needs_pdf
 def test_pdf_srs_10_export_action_shows_uncommitted_changes(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-10: an export that chooses no version exports the working
     copy, with the document's uncommitted changes (Export action, window opened
     after the change)."""
     root = _uncommitted_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     out = tmp_path / "out.pdf"
     win = gui.open(root, "DOC")
     gui.export(win, out)
@@ -699,7 +683,6 @@ def test_pdf_srs_58_notice_lists_a_figure_the_figure_program_left_out(
     no figure PDF, or an empty one, the Document Editor shows the notice of
     figures not drawn, listing that object (and not the object without one)."""
     root = _figure_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     monkeypatch.setenv("MELLON_DRAWIO", str(make_program(tmp_path / "fig", "drawio", figure_program)))
     win = gui.open(root, "DOC")
     gui.export(win, tmp_path / "out.pdf")
@@ -713,7 +696,6 @@ def test_pdf_srs_59_notice_says_the_figure_program_was_not_found(gui, tmp_path, 
     of figures not drawn names the figure program and says it wasn't found."""
     root = _figure_repo(tmp_path / "repo")
     hide_drawio(monkeypatch, tmp_path)
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     win = gui.open(root, "DOC")
     gui.export(win, tmp_path / "out.pdf")
     notices = [n for n in gui.notices() if id_positions(n, "DOC-1")]
@@ -729,7 +711,6 @@ def test_pdf_srs_59_notice_doesnt_say_not_found_when_the_program_fails(gui, tmp_
     """MELLON-PDF-SRS-59, other side: when the figure program is found but
     fails, the notice lists the figure and doesn't say the program wasn't found."""
     root = _figure_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     monkeypatch.setenv("MELLON_DRAWIO", str(make_program(tmp_path / "fig", "drawio", FIGURES_FAIL)))
     win = gui.open(root, "DOC")
     gui.export(win, tmp_path / "out.pdf")
@@ -740,10 +721,9 @@ def test_pdf_srs_59_notice_doesnt_say_not_found_when_the_program_fails(gui, tmp_
 
 def test_pdf_srs_65_export_action_reports_a_failure_with_its_reason(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-65: an export from the Export action that fails for a
-    reason other than the PDF program (the output path is a folder) shows that
+    reason other than typesetting (the output path is a folder) shows that
     the export failed, with the reason, and writes no file."""
     root = small_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", str(pdf_standin(tmp_path)))
     taken = tmp_path / "taken-by-folder.pdf"
     taken.mkdir()
     win = gui.open(root, "DOC")
@@ -755,36 +735,30 @@ def test_pdf_srs_65_export_action_reports_a_failure_with_its_reason(gui, tmp_pat
     assert list(taken.iterdir()) == []
 
 
-@needs_pdf
 def test_pdf_srs_84_export_action_shows_current_issue(gui, issue_repo, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-84: the Export action's cover shows the document's current
     issue as the revision."""
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     out = tmp_path / "out.pdf"
     win = gui.open(issue_repo, "DOC")
     gui.export(win, out)
     assert "4.2.10" in squash(Pdf(out).texts[0])
 
 
-@needs_pdf
 def test_pdf_srs_125_export_action_default_attributes(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-125: the Export action's PDF shows the attributes type,
     status, priority and verification-method, in that order, and no other."""
     root = _attrs_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     out = tmp_path / "out.pdf"
     win = gui.open(root, "DOC")
     gui.export(win, out)
     _check_default_attributes(Pdf(out))
 
 
-@needs_pdf
 def test_pdf_srs_172_export_action_names_a_parent_that_didnt_load(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-172: if a parent document has a load error, the export
     succeeds and the Traceability section names the parent and states that it
     didn't load (Export action)."""
     root = _broken_parent_repo(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     out = tmp_path / "out.pdf"
     win = gui.open(root, "DOC")
     gui.warning_choice = "export"
@@ -793,13 +767,11 @@ def test_pdf_srs_172_export_action_names_a_parent_that_didnt_load(gui, tmp_path,
     _check_names_unloaded_parent(Pdf(out))
 
 
-@needs_pdf
 def test_pdf_srs_177_export_action_changes_no_file_index_or_reference(gui, tmp_path, monkeypatch):
     """MELLON-PDF-SRS-177: an export through the Export action, started in the
     repository folder, to a path outside the document folders, changes no
     working-copy file, the index or a reference: git status shows only the PDF."""
     root = _clean_repo_for_177(tmp_path / "repo")
-    monkeypatch.setenv("MELLON_TECTONIC", PDF_PROGRAM)
     monkeypatch.chdir(root)
     (root / "out").mkdir()
     win = gui.open(root, "DOC")
