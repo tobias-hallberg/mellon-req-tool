@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-SRS-246">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="rationale">analysis: a trace of IDs alone tells a reviewer nothing until each object is opened. Built on 2026-12-24.</attr>
+  <description>The trace view should show the first line of the description of each object in the trace.</description>
+</object>

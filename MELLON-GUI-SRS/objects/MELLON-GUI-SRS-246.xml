@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-246">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Quality</attr>
+  <attr name="rationale">analysis: a rationale or a list of test IDs has several lines, and one line showed only its end. Above 8 lines, the field scrolls, so that the description stays in view. Built on 2026-12-24.</attr>
+  <description>The Inspector should show the value of a text attribute on as many lines as the value needs, up to 8 lines.</description>
+</object>

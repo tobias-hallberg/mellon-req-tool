@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-244">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Quality</attr>
+  <attr name="rationale">analysis: with a long rationale in a row, the object ID and the description sat centred far below the row's top, so the eye had to search each row for its text. Built on 2026-12-24.</attr>
+  <description>The grid should start the text of each cell of a row at the top of the row.</description>
+</object>

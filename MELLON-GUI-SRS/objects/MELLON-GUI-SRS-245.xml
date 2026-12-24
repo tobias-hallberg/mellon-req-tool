@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-GUI-SRS-245">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Quality</attr>
+  <attr name="rationale">analysis: with one fixed width, IDs as long as Mellon's own were cut off, and MELLON-PDF-SRS-81 and -82 looked the same. Built on 2026-12-24.</attr>
+  <description>Until the user sets the width of the column of object IDs, the grid should show each object ID of up to 30 characters in full.</description>
+</object>
