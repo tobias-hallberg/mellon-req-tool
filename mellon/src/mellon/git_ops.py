@@ -18,6 +18,7 @@ Scope:
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import threading
@@ -134,12 +135,80 @@ def subtree_id(tree: pygit2.Tree, rel: str) -> pygit2.Oid | None:
     return entry.id if isinstance(entry, pygit2.Tree) else None
 
 
-# What differs between two folders, by their ids. An id names its contents, so
-# an answer holds for good, in any repository. Bounded by the names it holds.
+# What differs between two folders, by their ids, per git directory. An id names
+# its contents, so an answer holds for good. Bounded by the names it holds.
 _CHANGED_NAMES_LIMIT = 500_000
-_changed_names: dict[tuple[pygit2.Oid | None, pygit2.Oid | None], frozenset[str]] = {}
+_Changes = dict[tuple[pygit2.Oid | None, pygit2.Oid | None], frozenset[str]]
+_changed_names: dict[str, _Changes] = {}
 _changed_names_held = 0
 _changed_names_lock = threading.Lock()
+
+# The first history in a large repository takes seconds, so its answers are
+# also kept in the git directory, for the next process.
+_CHANGES_FILE = "mellon-changes.json"
+_CHANGES_VERSION = 1
+# Fewer new answers are quick to work out again, and not worth a disk write.
+_SAVE_AFTER_CHANGES = 200
+# An import changes thousands of names in one commit. There are few of those,
+# so they are worked out again instead of making the file large.
+_SAVED_NAMES_LIMIT = 500
+_changes_saved: dict[str, int] = {}  # git directory → answers on disk
+
+
+def _load_changes(gitdir: str) -> None:
+    """Read the kept answers, once per process. Anything unusable is skipped:
+    it only costs the time to work it out again."""
+    global _changed_names_held
+    with _changed_names_lock:
+        if gitdir in _changes_saved:
+            return
+        _changes_saved[gitdir] = 0
+        known = _changed_names.setdefault(gitdir, {})
+        try:
+            data = json.loads((Path(gitdir) / _CHANGES_FILE).read_bytes())
+            if data["version"] != _CHANGES_VERSION:
+                return
+            for old, new, names in data["changes"]:
+                if not all(isinstance(name, str) for name in names):
+                    continue
+                key = (
+                    pygit2.Oid(hex=old) if old else None,
+                    pygit2.Oid(hex=new) if new else None,
+                )
+                if key not in known:
+                    known[key] = frozenset(names)
+                    _changed_names_held += len(names) + 1
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        _changes_saved[gitdir] = len(known)
+
+
+def _save_changes(gitdir: str) -> None:
+    """Write the answers when there are enough new ones. A failure only costs
+    the next process the time to work them out."""
+    with _changed_names_lock:
+        known = dict(_changed_names.get(gitdir, {}))
+        if len(known) - _changes_saved.get(gitdir, 0) < _SAVE_AFTER_CHANGES:
+            return
+        _changes_saved[gitdir] = len(known)
+    changes = [
+        (str(old) if old else None, str(new) if new else None, sorted(names))
+        for (old, new), names in known.items()
+        if len(names) <= _SAVED_NAMES_LIMIT
+    ]
+    data = json.dumps({"version": _CHANGES_VERSION, "changes": changes})
+    with contextlib.suppress(OSError):
+        _replace_file(Path(gitdir) / _CHANGES_FILE, data.encode("utf-8"))
+
+
+def forget_changes() -> None:
+    """Drop what this process knows about past commits, so that the next
+    question reads git. For the CI gate, which shouldn't trust kept answers."""
+    global _changed_names_held
+    with _changed_names_lock:
+        _changed_names.clear()
+        _changes_saved.clear()
+        _changed_names_held = 0
 
 
 # Requirements: MELLON-TRACE-SRS-58, MELLON-TRACE-SRS-61
@@ -157,7 +226,7 @@ def changed_names(
         return frozenset()
     key = (old, new)
     with _changed_names_lock:
-        names = _changed_names.get(key)
+        names = _changed_names.get(repo.path, {}).get(key)
     if names is not None:
         return names
     if old is None:
@@ -176,9 +245,11 @@ def changed_names(
     with _changed_names_lock:
         if _changed_names_held > _CHANGED_NAMES_LIMIT:
             _changed_names.clear()
+            _changes_saved.update(dict.fromkeys(_changes_saved, 0))
             _changed_names_held = 0
-        if key not in _changed_names:
-            _changed_names[key] = names
+        known = _changed_names.setdefault(repo.path, {})
+        if key not in known:
+            known[key] = names
             _changed_names_held += len(names) + 1
     return names
 
@@ -926,6 +997,7 @@ def log_for_path(
         return []
 
     paths = [rel_path] if isinstance(rel_path, str) else list(rel_path)
+    _load_changes(repo.path)
     results: list[dict] = []
     walker = repo.walk(head_oid, pygit2.GIT_SORT_TOPOLOGICAL)
     if stop_oid is not None:
@@ -949,6 +1021,7 @@ def log_for_path(
             if len(results) >= max_entries:
                 break
 
+    _save_changes(repo.path)
     return results
 
 

@@ -854,7 +854,8 @@ src/mellon/
   editor.py      all mutations; atomic LF writes, write journal (all-or-nothing
                  operations, undo data), text sanitiser, _child_path guard
   git_ops.py     pygit2 wrappers: discover_repo, check_repo_root, last_commit_for_path(s),
-                 commit, discard_paths, show_blob_at, blob_id_at, log_for_path,
+                 commit, discard_paths, show_blob_at, blob_id_at, log_for_path
+                 (what each commit changed is kept in .git/mellon-changes.json),
                  head_summary, dirty_paths_under, current_issue, create_issue_tag
   check.py       mellon-check: pass/fail gate over load errors, validation, link states
   suspects.py    scan_document, scan_repo, ack_all

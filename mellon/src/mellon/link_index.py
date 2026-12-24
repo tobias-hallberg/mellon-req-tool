@@ -31,6 +31,7 @@ from .git_ops import (
     _replace_file,
     _short,
     changed_names,
+    forget_changes,
     last_commit_for_paths,
     subtree_id,
 )
@@ -119,6 +120,7 @@ def from_scratch() -> Iterator[None]:
         _use_disk = False
         _known.clear()
         _loaded_gitdirs.clear()
+    forget_changes()
     try:
         yield
     finally:

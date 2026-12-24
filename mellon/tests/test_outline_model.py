@@ -174,11 +174,11 @@ def test_headings_render_with_chapter_numbers(outline_model):
 
 
 @_needs_fixture
-def test_non_heading_rows_keep_ref_id_prefix(outline_model):
+def test_non_heading_rows_start_with_their_object_number(outline_model):
     model = outline_model.outline_pane._outline_model
 
     label = _label_for(model, "VCU3-SRS-10")
-    assert label is not None and label.startswith("VCU3-SRS-10")
+    assert label is not None and label.startswith("10: ")
 
     label1 = _label_for(model, "VCU3-SRS-1")
-    assert label1 is not None and label1.startswith("VCU3-SRS-1")
+    assert label1 is not None and label1.startswith("1: ")

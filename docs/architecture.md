@@ -62,6 +62,7 @@ Each component exists for a feature area of the specification ([specification.md
 | `suspects.write_ack` | `links/<id>.xml` | yes, through `editor._write_tree` |
 | GUI commit dialog | manifest put back after a failed commit (`main_window.py`) | no; an atomic write through `Journal.restore` |
 | `link_index._save` | `.git/mellon-link-index.json` | no (a cache) |
+| `git_ops._save_changes` | `.git/mellon-changes.json` | no (a cache) |
 
 ## Interfaces (A2)
 
@@ -70,6 +71,7 @@ Each component exists for a feature area of the specification ([specification.md
 | **Document files** (work tree) | Manifest, objects, links, figures, views, filters, rules; UTF-8 XML with LF, 2-space indent; format in `USAGE.md`. | Mellon owns the format. Mellon, the user's git client, draw.io and hand edits all write the files. | A file that doesn't parse makes its document a load error (file, line, message, conflict-marker hint). Writes go to `.<name>.<pid>.tmp` then `os.replace`, retried 5 times at 50 ms when Windows reports the file busy; there is no flush to disk (`fsync`). A multi-file operation is rolled back from an in-memory journal if it raises. |
 | **Git repository** via pygit2 | History, trees and blobs (suspect hashes, compare, history, merge), status (dirty files), index, commits, tags, merge state. | The user's git repository. Mellon reads all of it and writes commits, index entries and tags; the external git client does the rest. | Refusals raise `GitError` → `ServiceError(GIT)`: merge or other operation in progress, `index.lock` present, no identity, tip moved during a commit. A refused commit commits nothing; paths may be left staged. |
 | **Link index** `.git/mellon-link-index.json` | `{version: 1, docs: {doc: {commit, hashes: {obj_id: short hash or null}}}}` | Mellon (cache). Each process keeps its own copy in memory. | Unreadable or wrong-version file is ignored (costs a history walk). Written after a walk of 50 commits or more, atomically; a failed write is ignored. Entries that parse are trusted without a check. `mellon-check` ignores the file. |
+| **Changes** `.git/mellon-changes.json` | `{version: 1, changes: [[old folder id, new folder id, [file names]]]}` | Mellon (cache). Each process keeps its own copy in memory. | Written after a history lookup that worked out 200 answers or more, atomically; a failed write is ignored. An unusable file is ignored. Folder ids name contents, so an entry never goes stale; entries that parse are trusted. `mellon-check` ignores the file. |
 | **MCP** (stdio, JSON-RPC) | 47 tools; results `{ok, affected_files, message, error?, error_type?}` for writes; read shapes in `STATUS.md`. | Mellon defines the tools; the agent's client starts the server. | Root refused at start → exit 2. A missing document is a JSON-RPC error; other failures are `ok: false` with a stable `error_type`. Read-only is enforced at each write tool and again in the service. Tools run one at a time on the event loop (see [Concurrency](#concurrency-and-shared-resources-a9)). |
 | **GUI** | Windows, dialogs, banners, status bar. | Mellon. | Expected failures show in the status bar for a few seconds, or in a dialog. Uncaught exceptions go to the error log and a rate-limited dialog (one per 10 s). |
 | **`mellon-check`** CLI | `--repo-root`; one line per problem on stdout; exit 0, 1, 2. | Mellon. | Root refused → exit 2. `ServiceError` → exit 2. A repo with no documents exits 0. |
@@ -165,7 +167,7 @@ Neither touches `RepoCache` or the loader's cache. `link_index` keeps its memory
 | git index | libgit2 and git. | `index.lock` checked before commit and discard. |
 | Branch ref | Commits from several processes. | `create_commit` with the HEAD read at the start is refused if the tip moved. Tags are created at the HEAD read afterwards. |
 | Tags | Created by Mellon and git clients. | Creating an existing name is refused. |
-| `.git/mellon-link-index.json` | Read once per process, rewritten after long walks. | Atomic replace; last writer wins, which only costs a walk. |
+| `.git/mellon-link-index.json`, `.git/mellon-changes.json` | Read once per process, rewritten after long walks. | Atomic replace; last writer wins, which only costs a walk. |
 | Loader parse cache | Process memory, keyed by path, mtime and size. | Files changed in the last 2 s aren't kept, as in git. |
 | libgit2 object cache | Process-wide, 256 MB by default. | None; see `SCALING.md` on the cliff it caused. |
 
@@ -272,7 +274,7 @@ Values and decisions this page couldn't determine. Each needs an answer from a p
 1. Power loss during a write: can a file end up empty or partly written without a flush? Should writes be flushed?
 2. Memory use at 1,000 and 5,000 objects, and a budget.
 3. Performance with many documents in one repository.
-4. Size of `.git/mellon-link-index.json` and of the GUI error log, and whether either needs a limit.
+4. Size of `.git/mellon-link-index.json` and `.git/mellon-changes.json`, and of the GUI error log, and whether either needs a limit.
 5. Which draw.io versions work.
 6. Whether macOS is supported.
 7. Whether editing should be refused while a merge is in progress (open question Q4).

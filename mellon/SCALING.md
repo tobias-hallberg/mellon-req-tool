@@ -130,7 +130,7 @@ Costs are at 5,000 objects.
 | New object | 2.1 s → 0.9 s |
 | Open window, second in process | 3.3 s → 2.7 s |
 | Has-incoming filter | 1.9 s → 0.01 s |
-| History of an object, 5,000 commits: first | 5–8 s, window frozen → 13 s, window responds |
+| History of an object, 5,000 commits: first | 5–8 s, window frozen → 13–16 s, window responds; 0.2 s in later sessions |
 | History of an object, 5,000 commits: later | 5–8 s → 0.2 s |
 
 - **Row heights** are measured by the grid itself, which remembers the height of each text at each width. Qt used to measure every cell of every row, about 295,000 Python `data()` calls.
@@ -139,7 +139,7 @@ Costs are at 5,000 objects.
 
 **Model resets.** Create, delete, move, undo and F5 still reset the grid model. Row inserts and removes would avoid that.
 
-**First history.** The first history in a very large repository still reads every commit's trees once per session. Keeping the answer on disk, as `link_index` does, would remove it.
+**First history.** The first history in a very large repository reads every commit's trees, once per clone: the answers are kept in `.git/mellon-changes.json` (0.4 MB for 5,000 commits).
 
 **MCP.** The parse cache removed most of the cost of re-reading documents: `set_attribute` 4.9 s → 0.2 s, `trace` 10 s → 0.4 s, `show_object` 8.9 s → 0.4 s. The whole `outline` is 1 MB of JSON, too much for an agent to use, so it now takes `root` and `depth` and an agent can read one section at a time. The other reads have no pagination.
 

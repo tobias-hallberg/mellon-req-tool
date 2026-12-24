@@ -50,7 +50,8 @@ The GUI is easier to read, and faster in large documents.
   0.01 s.
 - **The History tab no longer blocks the window.** It reads on another thread
   and says *Reading history…* meanwhile. In a document of 5,000 objects and
-  5,000 commits the first history takes 13 s and later ones 0.2 s; every one
+  5,000 commits the first history takes about 15 s and later ones 0.2 s, also
+  after a restart, because the answers are kept in `.git/mellon-changes.json`; every one
   used to take 5–8 s, with the window frozen.
 - **The grid is easier to read.** Object ids are shown in full, each row's
   text starts at the top of the row, and columns get a width that suits the
