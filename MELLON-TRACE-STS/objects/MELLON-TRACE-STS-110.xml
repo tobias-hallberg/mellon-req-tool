@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-TRACE-STS-110">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">3 GUI and MCP</attr>
+  <attr name="rationale">analysis: one link shows the text of each level, as every level is shown the same way.</attr>
+  <attr name="automated-tests">tests/test_gui_links.py::test_trace_view_says_what_each_object_is</attr>
+  <description>Open the trace view for an object with a trace up. Expect beside the parent object's ID the first line of the parent object's description.</description>
+</object>

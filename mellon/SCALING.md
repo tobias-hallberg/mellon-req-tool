@@ -122,11 +122,24 @@ Files are compared by blob id before anything is parsed, so the cost follows how
 
 Costs are at 5,000 objects.
 
-**Model resets.** Create, delete, move, undo and F5 still reset the grid model, 3.5–4.6 s under load. Most of that is Qt measuring every cell of every row, about 295,000 Python `data()` calls. The text-height cache already removed the description layout. Either measure rows in one pass of our own, or move structural edits to row inserts and removes.
+**Done after 0.5.2,** measured old → new on another machine (4 CPUs, Linux, offscreen) and not yet on the reference machine:
 
-**Reverse-link index.** The has-incoming filter scans every link in the repo for each object: 5–14 s depending on load. An active filter like that also re-runs after each field edit, which would undo the fast edit path.
+| At 5,000 objects | Old → new |
+|---|---|
+| F5 reload | 1.7 s → 0.5 s |
+| New object | 2.1 s → 0.9 s |
+| Open window, second in process | 3.3 s → 2.7 s |
+| Has-incoming filter | 1.9 s → 0.01 s |
+| History of an object, 5,000 commits: first | 5–8 s, window frozen → 13 s, window responds |
+| History of an object, 5,000 commits: later | 5–8 s → 0.2 s |
 
-**History walks.** `log_for_path` walks history until it finds 10 changes. With the History tab visible, selecting an object costs about 4.8 s when the object rarely changes (measured before this work). MCP `inspect_object` with history took 15 s under load. `link_index` shows how to avoid reading the large tree for every commit.
+- **Row heights** are measured by the grid itself, which remembers the height of each text at each width. Qt used to measure every cell of every row, about 295,000 Python `data()` calls.
+- **Incoming links** come from an index that each document keeps of its own links by target.
+- **History** keeps which files each commit changed, so only the first lookup reads the large trees.
+
+**Model resets.** Create, delete, move, undo and F5 still reset the grid model. Row inserts and removes would avoid that.
+
+**First history.** The first history in a very large repository still reads every commit's trees once per session. Keeping the answer on disk, as `link_index` does, would remove it.
 
 **MCP.** The parse cache removed most of the cost of re-reading documents: `set_attribute` 4.9 s → 0.2 s, `trace` 10 s → 0.4 s, `show_object` 8.9 s → 0.4 s. The whole `outline` is 1 MB of JSON, too much for an agent to use, so it now takes `root` and `depth` and an agent can read one section at a time. The other reads have no pagination.
 

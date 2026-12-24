@@ -263,11 +263,14 @@ panes, and pane sizes are saved per document:
   or "No requirements match the current filter." [Clear filters].
 - **Right:** `RightPane` tabs:
   - **Inspector:** attributes, description, and outgoing and incoming links.
+    A text attribute has a field of up to 8 lines (`TextField`): Enter
+    starts a new line, Ctrl+Enter or focus-out saves.
     A suspect outgoing link has an Ack button in a writable window.
     Right-click an outgoing link for Jump, and for Remove when the window is
     writable.
   - **History:** the git log of the selected object's file, with "View at
-    this commit…". It loads only while the tab is visible.
+    this commit…". It loads only while the tab is visible, on another thread
+    (`Job`), with "Reading history…" when that takes more than 0.1 s.
 
 **Editing**
 
@@ -288,7 +291,10 @@ panes, and pane sizes are saved per document:
   doesn't fit is refused with a status-bar message.
 - Before any action (New, Delete, Link, Commit, …), text that was typed but
   not committed is saved first (`flush_pending_edits`).
-- Description rows grow to fit (no ellipsis).
+- Description rows grow to fit (no ellipsis). `_OutlineTableView` measures
+  rows itself and remembers each text's height, with the same result as Qt's.
+- Columns the user never sized get a width that suits the document
+  (`_apply_default_widths`): the id column fits the longest id.
 
 **Shortcuts and actions**
 

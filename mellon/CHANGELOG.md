@@ -7,6 +7,7 @@ All notable changes to Mellon. The format follows
 ## Unreleased
 
 PDF export is new: a proper layout, and a few seconds instead of minutes.
+The GUI is easier to read, and faster in large documents.
 
 ### Changed
 
@@ -32,6 +33,29 @@ PDF export is new: a proper layout, and a few seconds instead of minutes.
   `MELLON_TECTONIC` is gone. Figures still need draw.io desktop.
 - **MCP `export_document`** returns `error_type` `ExportError` where it
   returned `TectonicError`.
+- **Large documents respond faster.** At 5,000 objects (Linux, 4 CPUs,
+  offscreen): reload (F5) 1.7 s → 0.5 s, a new object 2.1 s → 0.9 s, opening
+  another window 3.3 s → 2.7 s, and a filter on incoming links 1.9 s →
+  0.01 s.
+- **The History tab no longer blocks the window.** It reads on another thread
+  and says *Reading history…* meanwhile. In a document of 5,000 objects and
+  5,000 commits the first history takes 13 s and later ones 0.2 s; every one
+  used to take 5–8 s, with the window frozen.
+- **The grid is easier to read.** Object ids are shown in full, each row's
+  text starts at the top of the row, and columns get a width that suits the
+  document until you set one.
+- **The Inspector shows long text attributes on several lines,** up to 8, and
+  then scrolls. Enter starts a new line; Ctrl+Enter, or leaving the field,
+  saves. The headings above the object are named by their text, not their id.
+- **The History tab** puts the commit message first and shows it whole, and
+  leaves out the Issue column when no commit has one.
+- **The trace view** shows the first line of each object's description.
+- Every platform gets the same widget style.
+
+### Fixed
+
+- Warnings in the commit dialog could hardly be read in the light theme.
+- A box in the document map cut off its object counts when it showed coverage.
 
 ## 0.5.2 — 2026-12-10
 
