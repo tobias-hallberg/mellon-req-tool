@@ -366,9 +366,20 @@ def test_a_commit_redraws_the_suspect_marks(qtbot, map_repo: Path) -> None:
     assert _view(w).boxes["SW"].box.suspect == 0
 
 
-def test_box_has_room_for_the_counts_beside_the_coverage(qtbot, map_repo: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("points", [None, 16], ids=["usual-font", "large-font"])
+@pytest.mark.parametrize(
+    "counts",
+    [
+        "Requirement 1234 · Heading 123",
+        "Requirement 1234 · Heading 123 · Information 1234 · Test Case 1234 · Rationale 12",
+    ],
+    ids=["two-types", "five-types"],
+)
+def test_box_has_room_for_the_counts_beside_the_coverage(
+    qtbot, map_repo: Path, monkeypatch, points, counts
+) -> None:
     """MELLON-TRACE-SRS-204, -240: the counts were cut off when the coverage
-    percentage was shown beside them."""
+    percentage was shown beside them, or when the font was taller."""
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QFont, QFontMetricsF
 
@@ -376,8 +387,13 @@ def test_box_has_room_for_the_counts_beside_the_coverage(qtbot, map_repo: Path, 
 
     w = _explorer(qtbot, map_repo)
     view = _view(w)
+    monkeypatch.setattr(document_map, "_counts_text", lambda _box: counts)
+    if points:
+        font = QFont(view.font())
+        font.setPointSizeF(points)
+        view.setFont(font)
+    view.set_map(view.dmap)
     item = next(i for i in view.boxes.values() if i.box.coverage_percent is not None)
-    monkeypatch.setattr(document_map, "_counts_text", lambda _box: "Requirement 1234 · Heading 123")
     areas = []
 
     class Painter:
@@ -388,7 +404,7 @@ def test_box_has_room_for_the_counts_beside_the_coverage(qtbot, map_repo: Path, 
             return getattr(self._p, name)
 
         def drawText(self, rect, flags, text):
-            if text.startswith("Requirement 1234"):
+            if text == counts:
                 areas.append(QRectF(rect))
             self._p.drawText(rect, flags, text)
 
@@ -401,7 +417,7 @@ def test_box_has_room_for_the_counts_beside_the_coverage(qtbot, map_repo: Path, 
     font = QFont(view.font())
     font.setPointSizeF(max(font.pointSizeF() - 1, 7))
     needed = QFontMetricsF(font).boundingRect(
-        areas[0], int(Qt.TextFlag.TextWordWrap), "Requirement 1234 · Heading 123"
+        areas[0], int(Qt.TextFlag.TextWordWrap), counts
     )
     assert needed.height() <= areas[0].height() + 1
 

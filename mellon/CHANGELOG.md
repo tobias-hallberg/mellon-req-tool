@@ -71,7 +71,8 @@ The GUI is easier to read, and faster in large documents.
 ### Fixed
 
 - Warnings in the commit dialog could hardly be read in the light theme.
-- A box in the document map cut off its object counts when it showed coverage.
+- A box in the document map cut off its object counts when it showed coverage,
+  had many object types or used a tall font. Boxes now grow to fit.
 
 ## 0.5.2 — 2026-12-10
 
