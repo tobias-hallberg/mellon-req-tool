@@ -366,6 +366,46 @@ def test_a_commit_redraws_the_suspect_marks(qtbot, map_repo: Path) -> None:
     assert _view(w).boxes["SW"].box.suspect == 0
 
 
+def test_box_has_room_for_the_counts_beside_the_coverage(qtbot, map_repo: Path, monkeypatch) -> None:
+    """MELLON-TRACE-SRS-204, -240: the counts were cut off when the coverage
+    percentage was shown beside them."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QFont, QFontMetricsF
+
+    from mellon.gui.widgets import document_map
+
+    w = _explorer(qtbot, map_repo)
+    view = _view(w)
+    item = next(i for i in view.boxes.values() if i.box.coverage_percent is not None)
+    monkeypatch.setattr(document_map, "_counts_text", lambda _box: "Requirement 1234 · Heading 123")
+    areas = []
+
+    class Painter:
+        def __init__(self, painter):
+            self._p = painter
+
+        def __getattr__(self, name):
+            return getattr(self._p, name)
+
+        def drawText(self, rect, flags, text):
+            if text.startswith("Requirement 1234"):
+                areas.append(QRectF(rect))
+            self._p.drawText(rect, flags, text)
+
+    from PySide6.QtGui import QImage, QPainter
+
+    image = QImage(400, 300, QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    item.paint(Painter(painter), None)
+    painter.end()
+    font = QFont(view.font())
+    font.setPointSizeF(max(font.pointSizeF() - 1, 7))
+    needed = QFontMetricsF(font).boundingRect(
+        areas[0], int(Qt.TextFlag.TextWordWrap), "Requirement 1234 · Heading 123"
+    )
+    assert needed.height() <= areas[0].height() + 1
+
+
 # --- tracing a document --------------------------------------------------------
 
 

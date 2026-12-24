@@ -40,7 +40,7 @@ from ..drawio import DOWNLOAD_URL, find_drawio
 from ..editor import Journal
 from ..export import ExportError, pdf as export_pdf
 from ..git_ops import GitError, blob_id_at, discover_repo, head_summary
-from ..schema import Document
+from ..schema import Document, attribute_display_name
 from ..suspects import LinkState, LinkStatus
 from ..service import DocumentService, ErrorCode, ServiceError
 from . import branding, icons
@@ -1761,6 +1761,7 @@ class DocumentEditorWindow(QMainWindow):
             pre_checked=self.grid_pane.current_visible_attrs(),
             existing_names=existing,
             parent=self,
+            labels={n: attribute_display_name(n, doc.attribute(n)) for n in attributes},
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return

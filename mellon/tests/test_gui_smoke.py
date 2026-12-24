@@ -113,8 +113,7 @@ def test_inspector_populates_on_object_select(window) -> None:
             labels.append(lbl.text())
     assert any("VCU3-SyRS-42" in label for label in labels)
     # Breadcrumb shows the outline ancestry.
-    bc = window.inspector._breadcrumb.text()
-    assert "VCU3-SRS-1" in bc or "VCU3-SRS-0" in bc
+    assert "Overtemperature Protection" in window.inspector._breadcrumb.text()
 
 
 def test_inspector_shows_empty_state_before_any_selection(qtbot) -> None:

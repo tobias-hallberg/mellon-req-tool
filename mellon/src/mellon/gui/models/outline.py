@@ -13,6 +13,7 @@ from PySide6.QtGui import QFont, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QApplication
 
 from ...schema import Document, OutlineNode, RequirementObject
+from .. import plain
 from ..controller import RepoController
 
 
@@ -105,6 +106,7 @@ class OutlineModel(QStandardItemModel):
             item.setData(None, Qt.ItemDataRole.FontRole)
         if item.text() != label:
             item.setText(label)
+            item.setToolTip(plain.text(label))  # the pane is often too narrow
 
     # Requirements: MELLON-GUI-SRS-47
     def _item_for(self, node: OutlineNode, doc: Document) -> QStandardItem:

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -59,6 +60,10 @@ class ManageFiltersDialog(QDialog):
         buttons.accepted.connect(self.accept)
 
         layout = QVBoxLayout(self)
+        self._none = QLabel("This document has no saved filters. Make one from the Filters menu.")
+        self._none.setStyleSheet("color: palette(mid);")
+        self._none.setWordWrap(True)
+        layout.addWidget(self._none)
         layout.addLayout(body)
         layout.addWidget(buttons)
 
@@ -95,6 +100,7 @@ class ManageFiltersDialog(QDialog):
         return {f.name for f in doc.filters if f.slug != slug}
 
     def _update_buttons(self) -> None:
+        self._none.setVisible(self._list.count() == 0)
         has_selection = self._selected_slug() is not None
         self._rename_btn.setEnabled(has_selection)
         self._delete_btn.setEnabled(has_selection)

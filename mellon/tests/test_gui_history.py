@@ -401,7 +401,7 @@ def test_ver_srs_230_history_tab_view_at_this_commit_shows_values_from_that_comm
     qtbot.wait(50)
     view = [v for v in hist.findChildren(QAbstractItemView) if v.model() and v.model().rowCount() and v.model().columnCount() > 1][0]
     m = view.model()
-    rows = [r for r in range(m.rowCount()) if first.startswith(str(m.data(m.index(r, 0))))]
+    rows = [r for r in range(m.rowCount()) if first.startswith(str(m.data(m.index(r, HistoryTab.COLUMNS.index("Hash")))))]
     assert rows, f"the History tab doesn't list {first[:7]}"
     view.selectRow(rows[0])
     qtbot.wait(20)

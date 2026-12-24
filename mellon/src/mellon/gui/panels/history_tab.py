@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QStackedWidget,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -48,6 +49,22 @@ _HASH_ROLE = Qt.ItemDataRole.UserRole + 1
 _GRACE_S = 0.1
 
 
+class _WrappedText(QStyledItemDelegate):
+    """Cells as high as their wrapped text. Qt's own hint leaves out the style
+    sheet's padding when it wraps, and so cuts the last line."""
+
+    _PADDING = 24  # both sides, with the style's own margins
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        width = max(option.rect.width() - self._PADDING, 1)
+        text = option.fontMetrics.boundingRect(
+            QRect(0, 0, width, 10_000), Qt.TextFlag.TextWordWrap, index.data() or ""
+        )
+        size.setHeight(max(size.height(), text.height() + 10))
+        return size
+
+
 # Requirements: MELLON-VER-SRS-220
 class HistoryTab(QWidget):
     # A commit's short hash: compare the document there with the latest commit.
@@ -56,7 +73,7 @@ class HistoryTab(QWidget):
     EMPTY_MESSAGE = "Select a requirement to view its history."
     LOADING_MESSAGE = "Reading history…"
 
-    COLUMNS = ("Hash", "Issue", "Date", "Author", "Message")
+    COLUMNS = ("Message", "Date", "Author", "Issue", "Hash")
 
     # Requirements: MELLON-VER-SRS-228
     def __init__(self, controller: RepoController, parent: QWidget | None = None) -> None:
@@ -97,9 +114,17 @@ class HistoryTab(QWidget):
         )
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSortingEnabled(False)
+        self._table.setItemDelegate(_WrappedText(self._table))
         self._table.itemDoubleClicked.connect(self._on_row_double_clicked)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         header = self._table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # The pane is narrow, so a message takes the lines it needs.
+        # Rows are fitted once the columns have their new widths.
+        self._fit_rows = QTimer(self)
+        self._fit_rows.setSingleShot(True)
+        self._fit_rows.timeout.connect(self._table.resizeRowsToContents)
+        header.sectionResized.connect(lambda *_: self._fit_rows.start(0))
         header.setSectionResizeMode(
             self.COLUMNS.index("Message"), QHeaderView.ResizeMode.Stretch
         )
@@ -257,26 +282,38 @@ class HistoryTab(QWidget):
         for row, commit in enumerate(commits):
             short_hash = commit.get("short_hash", "")
             ts = commit.get("timestamp")
-            date = (
+            when = (
                 datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
                 if isinstance(ts, (int, float))
                 else ""
             )
-            cells = (
-                short_hash,
-                commit.get("issue", ""),
-                date,
-                commit.get("author", ""),
-                commit.get("message", ""),
-            )
-            for col, text in zip(range(len(cols)), cells):
-                item = QTableWidgetItem(text)
+            cells = {
+                "Message": commit.get("message", ""),
+                "Date": when,
+                "Author": commit.get("author", ""),
+                "Issue": commit.get("issue", ""),
+                "Hash": short_hash,
+            }
+            for col, name in enumerate(cols):
+                text = cells[name]
+                # The pane is narrow: the time of day is in the tooltip.
+                item = QTableWidgetItem(text[:10] if name == "Date" else text)
                 item.setData(_HASH_ROLE, short_hash)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+                item.setToolTip(plain.text(text))
                 self._table.setItem(row, col, item)
         self._table.resizeColumnToContents(cols.index("Hash"))
         self._table.resizeColumnToContents(cols.index("Issue"))
         self._table.resizeColumnToContents(cols.index("Date"))
         self._table.resizeColumnToContents(cols.index("Author"))
+        # The message gets the room: no column for issues when no listed commit
+        # is one, and a long name is cut (its tooltip has all of it).
+        self._table.setColumnHidden(
+            cols.index("Issue"), not any(c.get("issue") for c in commits)
+        )
+        author = cols.index("Author")
+        self._table.setColumnWidth(author, min(self._table.columnWidth(author), 90))
+        self._fit_rows.start(0)
 
     # --- row interactions -------------------------------------------------
 

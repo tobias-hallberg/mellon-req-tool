@@ -167,6 +167,8 @@ class ObjectsGridModel(QAbstractTableModel):
         return len(self._columns)
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         if orientation == Qt.Orientation.Horizontal:
@@ -182,6 +184,9 @@ class ObjectsGridModel(QAbstractTableModel):
         col = self._columns[index.column()]
         if role == OBJ_ID_ROLE:
             return row.obj_id
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            # A row's cells start on the same line, however tall one is.
+            return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         if role == OBJ_STATE_ROLE:
             return self._state_for(row.obj_id)
         if role == OBJ_LINK_STATES_ROLE:

@@ -178,6 +178,7 @@ class BoxItem(QGraphicsObject):
         # MELLON-TRACE-SRS-240, -222: the combined coverage by the child
         # documents, in the bottom right corner.
         pct = box.coverage_percent
+        bottom = self._rect.height() - 4
         if self._view.show_coverage and pct is not None:
             text = _combined_text(box)
             tw = fm_small.horizontalAdvance(text) + 8
@@ -192,10 +193,11 @@ class BoxItem(QGraphicsObject):
             p.drawRoundedRect(r, 3, 3)
             p.setPen(QColor(t[token]))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
-            w -= tw + 4
+            # On the last line, below the counts' first one.
+            bottom = r.top()
         p.setPen(QColor(t["fg_2"]))
         p.drawText(
-            QRectF(pad, y, w, self._rect.height() - y - 4),
+            QRectF(pad, y, w, bottom - y),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
             _counts_text(box),
         )

@@ -20,7 +20,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QFileDialog,
@@ -45,6 +45,7 @@ from .. import settings as _settings_mod
 from ..controller import RepoController
 from ..dialogs.figure_view import FigureViewDialog
 from ..delegates import (
+    ID_FONT_FAMILIES,
     AttrDelegate,
     IdColumnDelegate,
     MultiLineTextDelegate,
@@ -158,6 +159,12 @@ class _ObjectsProxy(QSortFilterProxyModel):
         return False
 
 
+# Default column widths, in pixels (see `_apply_default_widths`).
+_CELL_SLACK = 24  # the cell's padding, and a little air
+_MIN_ID_WIDTH, _MAX_ID_WIDTH = 110, 320
+_TEXT_COLUMN_WIDTH = 360
+_LONG_VALUE = 40  # characters
+
 # Enough for every text cell of a large document, at a few column widths.
 _CELL_HEIGHT_CACHE_LIMIT = 100_000
 
@@ -206,7 +213,7 @@ class _OutlineTableView(QTableView):
             if not self.isColumnHidden(i)
         ]
 
-    # Requirements: MELLON-GUI-SRS-67, MELLON-GUI-SRS-172
+    # Requirements: MELLON-GUI-SRS-67
     def sizeHintForRow(self, row: int) -> int:  # type: ignore[override]
         """The height the row needs, as Qt works it out, but remembered by text.
 
@@ -652,6 +659,7 @@ class GridPane(QWidget):
             | QTableView.EditTrigger.EditKeyPressed
             | QTableView.EditTrigger.AnyKeyPressed
         )
+        self._widths_set_for: tuple | None = None
         # One persistent description-column delegate, reused across model
         # resets so its table-editor signals stay connected. Re-creating it in
         # `_install_delegates` would drop the connection on every doc switch.
@@ -1155,11 +1163,13 @@ class GridPane(QWidget):
         if not doc_id:
             return
         widths = self._read_widths(doc_id, bucket)
-        if not widths:
-            return
         header = self.table.horizontalHeader()
         self._suspend_width_save = True
         try:
+            shown = (doc_id, self._model.columns)
+            if shown != self._widths_set_for:
+                self._widths_set_for = shown
+                self._apply_default_widths()
             for idx in range(self._model.columnCount()):
                 if not self._model.is_user_attribute_column(idx):
                     continue
@@ -1168,6 +1178,36 @@ class GridPane(QWidget):
                     header.resizeSection(idx, widths[name])
         finally:
             self._suspend_width_save = False
+
+    def _apply_default_widths(self) -> None:
+        """Widths that suit the document, for columns the user hasn't sized:
+        the longest ID in full, long text wide enough to read, and the rest as
+        wide as its name and values."""
+        doc = self._controller.document(self._controller.current_doc_id())
+        header = self.table.horizontalHeader()
+        mono = QFont(self.table.font())
+        mono.setFamilies(ID_FONT_FAMILIES)
+        longest = max(doc.objects, key=len, default="")
+        id_width = QFontMetrics(mono).horizontalAdvance(longest) + _CELL_SLACK
+        header.resizeSection(
+            self._model.column_index("id"), min(max(id_width, _MIN_ID_WIDTH), _MAX_ID_WIDTH)
+        )
+        bold = QFont(self.table.font())
+        bold.setBold(True)
+        cell, head = QFontMetrics(self.table.font()), QFontMetrics(bold)
+        for idx, name in enumerate(self._model.columns):
+            if name in ("state", "id", "heading_or_text"):
+                continue
+            label = self._model.headerData(idx, Qt.Orientation.Horizontal) or name
+            values = {obj.attrs.get(name, "") for obj in doc.objects.values()}
+            value = max(values, key=len, default="")
+            if len(value) > _LONG_VALUE or "\n" in value:
+                width = _TEXT_COLUMN_WIDTH
+            else:
+                width = cell.horizontalAdvance(value) + _CELL_SLACK
+            header.resizeSection(
+                idx, max(min(width, _TEXT_COLUMN_WIDTH), head.horizontalAdvance(label) + _CELL_SLACK)
+            )
 
     def _on_section_resized(self, idx: int, _old: int, new: int) -> None:
         if self._suspend_width_save:

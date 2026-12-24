@@ -134,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     # Before anything reads a preference.
     migrate_native_settings()
 
+    # One look on every platform: the native styles ignore parts of the theme
+    # (a dark window with light check boxes, say).
+    app.setStyle("Fusion")
     font = QFont()
     font.setFamilies(["Inter", "Segoe UI", "system-ui", "sans-serif"])
     font.setPointSize(10)

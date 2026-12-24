@@ -317,6 +317,53 @@ def test_reload_commits_pending_inspector_text(window):
     assert "Because F5." in content
 
 
+# --- inspector text fields ---------------------------------------------------
+
+
+def _rationale(w):
+    w.controller.select_object("VCU3-SRS", "VCU3-SRS-10")
+    return w.inspector._attr_widgets["rationale"]
+
+
+def test_inspector_text_field_grows_with_its_text_up_to_a_limit(window):
+    w, _ = window
+    w.resize(1400, 900)
+    w.show()
+    field = _rationale(w)
+    field.setText("One line.")
+    one = field.height()
+    field.setText("One line.\nAnother.\nA third.")
+    three = field.height()
+    field.setText("\n".join("line" for _ in range(100)))
+    most = field.height()
+    assert one < three < most
+    assert most < (field.MAX_LINES + 2) * field.fontMetrics().lineSpacing()
+
+
+def test_inspector_text_field_saves_several_lines_on_ctrl_enter(window, qtbot):
+    from PySide6.QtCore import Qt
+
+    w, root = window
+    field = _rationale(w)
+    field.setText("")
+    qtbot.keyClicks(field, "First")
+    qtbot.keyClick(field, Qt.Key.Key_Return)
+    qtbot.keyClicks(field, "Second")
+    qtbot.keyClick(field, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert w.controller.document("VCU3-SRS").objects["VCU3-SRS-10"].attrs["rationale"] == "First\nSecond"
+    content = (root / "VCU3-SRS" / "objects" / "VCU3-SRS-10.xml").read_text(encoding="utf-8")
+    assert "First\nSecond" in content
+
+
+def test_inspector_shows_the_headings_above_the_object(window):
+    w, _ = window
+    w.controller.select_object("VCU3-SRS", "VCU3-SRS-1")
+    assert w.inspector._breadcrumb.text() == "Overtemperature Protection"
+    w.controller.select_object("VCU3-SRS", "VCU3-SRS-0")
+    assert w.inspector._breadcrumb.isHidden()
+
+
+
 # --- inspector auto-commit -------------------------------------------------
 
 

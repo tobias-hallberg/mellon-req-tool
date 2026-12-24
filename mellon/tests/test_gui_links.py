@@ -167,6 +167,18 @@ def test_trace_view_shows_two_roots_with_chain(window):
     assert "VCU3-SyRS-42" in syrs42.text()
 
 
+def test_trace_view_says_what_each_object_is(window):
+    from mellon.gui.dialogs.trace_view import TARGET_ROLE, TraceView
+
+    w, _ = window
+    dlg = TraceView(w.controller, "VCU3-STS", "VCU3-STS-1")
+    up_root = dlg._model.item(0)
+    text = w.controller.document("VCU3-SRS").objects["VCU3-SRS-1"].description
+    description = up_root.child(0, 1)
+    assert description.text() == text.splitlines()[0]
+    assert description.data(TARGET_ROLE) == ("VCU3-SRS", "VCU3-SRS-1")
+
+
 def test_trace_view_double_click_selects_target(window):
     from PySide6.QtWidgets import QDialog
     from mellon.gui.dialogs.trace_view import TARGET_ROLE, TraceView

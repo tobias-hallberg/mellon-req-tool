@@ -323,7 +323,7 @@ class Geometry:
     """Sizes the layout works in (scene pixels)."""
 
     box_width: float = 200.0
-    box_height: float = 84.0
+    box_height: float = 100.0
     box_gap: float = 40.0  # between two boxes in a row
     lane_gap: float = 16.0  # between a passing line and its neighbours
     row_gap: float = 76.0
