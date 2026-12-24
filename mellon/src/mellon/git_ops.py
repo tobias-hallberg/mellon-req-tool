@@ -22,8 +22,9 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 import pygit2
 
@@ -250,14 +251,19 @@ def _sequencer_in_progress(repo: pygit2.Repository) -> bool:
     return bool(words) and words[0] in ("pick", "p", "revert")
 
 
-# Requirements: MELLON-VER-SRS-117, MELLON-VER-SRS-118, MELLON-VER-SRS-120
-def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
-    """Raise GitError while a merge (or rebase, cherry-pick, ...) is unfinished."""
-    if (
+def operation_in_progress(repo: pygit2.Repository) -> bool:
+    """True while a merge (or rebase, cherry-pick, ...) is unfinished."""
+    return (
         repo.state() != pygit2.GIT_REPOSITORY_STATE_NONE
         or repo.index.conflicts is not None
         or _sequencer_in_progress(repo)
-    ):
+    )
+
+
+# Requirements: MELLON-VER-SRS-117, MELLON-VER-SRS-118, MELLON-VER-SRS-120
+def _refuse_during_merge(repo: pygit2.Repository, then: str) -> None:
+    """Raise GitError while a merge (or rebase, cherry-pick, ...) is unfinished."""
+    if operation_in_progress(repo):
         raise GitError(
             "a merge (or another git operation) is in progress; "
             f"finish the merge in your git client, then {then}"
@@ -840,6 +846,44 @@ def dirty_paths_under(
     return out
 
 
+# The files the on-disk format defines, by their path in a document's folder.
+_DOCUMENT_FILE_RE = re.compile(
+    r"(?:objects|links|views|filters)/[^/]+\.xml|figures/[^/]+\.svg"
+)
+_DOCUMENT_DIRS = ("", "objects/", "links/", "views/", "filters/", "figures/")
+
+
+# Requirements: MELLON-PDF-SRS-90, MELLON-PDF-SRS-91
+def uncommitted_documents(
+    repo: pygit2.Repository, folders: Mapping[str, str]
+) -> set[str]:
+    """The documents of `folders` (id → repo-relative folder) that have an
+    uncommitted document file.
+
+    Unlike `dirty_paths_under`, only files that the on-disk format defines
+    count, so a backup or a PDF in the folder doesn't, and such a file counts
+    even when git ignores it: no commit holds it.
+    """
+    out: set[str] = set()
+    for path, flags in repo.status(ignored=True).items():
+        ignored = bool(flags & pygit2.GIT_STATUS_IGNORED)
+        if not (ignored or flags & _UNCOMMITTED_MASK) or is_side_file(path):
+            continue
+        for doc_id, folder in folders.items():
+            if ignored and path.endswith("/"):  # a whole folder, not listed further
+                hit = path in {f"{folder}/{d}" for d in _DOCUMENT_DIRS} or (
+                    f"{folder}/".startswith(path)
+                )
+            else:
+                name = path[len(folder) + 1:] if path.startswith(f"{folder}/") else ""
+                hit = name in (f"{doc_id}.xml", f"{doc_id}.rules.xml") or bool(
+                    _DOCUMENT_FILE_RE.fullmatch(name)
+                )
+            if hit:
+                out.add(doc_id)
+    return out
+
+
 # Requirements: MELLON-TRACE-SRS-117, MELLON-VER-SRS-62, MELLON-VER-SRS-217, MELLON-VER-SRS-222
 def log_for_path(
     repo: pygit2.Repository,
@@ -1028,6 +1072,42 @@ def issue_tags(
         out.append((_issue_key(issue_str), issue_str, tag_name, target_commit.id))
     out.sort(key=lambda t: t[0], reverse=True)
     return [(issue, name, oid) for _key, issue, name, oid in out]
+
+
+# Requirements: MELLON-PDF-SRS-88
+def commit_date(repo: pygit2.Repository, oid: pygit2.Oid) -> str:
+    """The committer date of `oid` as YYYY-MM-DD, in the committer's own time
+    zone, so that it reads the same on every computer."""
+    who = repo[oid].peel(pygit2.Commit).committer
+    zone = timezone(timedelta(minutes=who.offset))
+    return datetime.fromtimestamp(who.time, zone).strftime("%Y-%m-%d")
+
+
+# Requirements: MELLON-PDF-SRS-89
+def document_changed_since(
+    repo: pygit2.Repository, doc_id: str, oid: pygit2.Oid
+) -> bool:
+    """True when a file in `doc_id`'s folder differs between the commit `oid`
+    and HEAD. Moving the folder changes no file in it."""
+    trees = (repo[oid].peel(pygit2.Commit).tree, repo.head.peel(pygit2.Commit).tree)
+    if trees[0].id == trees[1].id:
+        return False
+    folders = [tree_doc_folder(repo, tree, doc_id) for tree in trees]
+    before, after = (
+        subtree_id(tree, folder) if folder else None
+        for tree, folder in zip(trees, folders)
+    )
+    return before is None or before != after
+
+
+# Requirements: MELLON-PDF-SRS-87
+def names_a_commit(repo: pygit2.Repository, text: str) -> bool:
+    """True when git's revision syntax resolves `text` to a commit."""
+    try:
+        repo.revparse_single(text).peel(pygit2.Commit)
+    except (pygit2.GitError, KeyError, ValueError):
+        return False
+    return True
 
 
 def issue_tags_by_commit(repo: pygit2.Repository, doc_id: str) -> dict[str, str]:

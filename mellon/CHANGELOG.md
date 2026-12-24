@@ -25,6 +25,17 @@ The GUI is easier to read, and faster in large documents.
     them a search for an object id found nothing.
   - Nothing is hyphenated, and a word that is too long breaks instead of
     leaving the page.
+- **A PDF says when it is a draft.** The cover shows the issue with its date,
+  and the latest commit. A box on the cover tells the reader about changes
+  since the issue, uncommitted changes, suspect and broken links, validation
+  errors and missing figures; each page header repeats the first two. The
+  Traceability section marks each link that isn't OK.
+- **The GUI's warning before an export** also covers uncommitted changes and
+  validation errors. An export is refused during a merge.
+- **MCP `export_document`:** `rev` is a label shown beside the issue instead
+  of in place of it, and a `rev` that names a commit is refused. The result
+  has two new fields, `issue` and `cover_notes`, and `cut_figures` when a
+  figure shows only one of its pages.
 - **PDF export is more than 100 times faster.** 1,000 objects take 1.4 s, not
   268 s (Linux, 4 CPUs), and 5,000 objects, which used to time out, 6.5 s.
 - **PDF export needs no other program.** Typst, a typesetter that comes as a

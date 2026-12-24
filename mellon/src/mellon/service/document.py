@@ -14,29 +14,39 @@ None of those modules change; this file just wraps them.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import functools
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 
+import pygit2
 from lxml import etree
 
 from .. import editor
 from ..editor import EditorError
+from ..export import ExportStatus
 from ..git_ops import (
     GitError,
+    commit_date,
     create_issue_tag,
     create_tag,
     current_issue as git_current_issue,
     discard_paths,
     discover_repo,
     dirty_paths_under,
+    document_changed_since,
     git_user_name,
     head_doc_folder_names,
     head_summary,
+    issue_tags,
     log_for_path,
+    names_a_commit,
+    operation_in_progress,
     tag_name_error,
     tag_names,
+    tree_doc_folder,
+    uncommitted_documents,
 )
 from ..git_ops import commit as git_commit
 from ..loader import LoaderError, load_document
@@ -85,6 +95,9 @@ from .results import (
     MutationResult,
     SuspectScanJob,
 )
+
+# Requirements: MELLON-PDF-SRS-93
+_COMMIT_LEN = 10  # digits of the hash on a PDF's cover
 
 
 def _link_target_exists(folder: Path, doc_id: str, link: Link) -> bool:
@@ -388,6 +401,102 @@ class DocumentService:
         except GitError:
             return ""
         return git_current_issue(repo, doc_id)
+
+    # Requirements: MELLON-PDF-SRS-15, MELLON-PDF-SRS-85, MELLON-PDF-SRS-88, MELLON-PDF-SRS-89,
+    #   MELLON-PDF-SRS-90, MELLON-PDF-SRS-91, MELLON-PDF-SRS-92, MELLON-PDF-SRS-93,
+    #   MELLON-PDF-SRS-94, MELLON-PDF-SRS-95
+    def export_status(self, doc_id: str) -> ExportStatus:
+        """What state `doc_id` is in, for its PDF and the export warning.
+
+        Raises `ServiceError` while a git operation is in progress: the files
+        may then hold a state that nobody committed or intends. Anything else
+        that can't be worked out is marked as unknown in the result.
+        """
+        loaded = self._load(doc_id)
+        doc = loaded.document
+        errors = len(validate(doc))
+        try:
+            problems = {
+                (s.source_id, s.link.target_doc, s.link.target_id): s.state.value
+                for s in self.scan_suspects(doc_id)[doc_id]
+                if s.state is not LinkState.OK
+            }
+        except ServiceError:
+            problems = {
+                (source, link.target_doc, link.target_id): "unknown"
+                for source, links in doc.links.items()
+                for link in links
+            }
+        unknown = ExportStatus(
+            changed_since_issue=None,
+            uncommitted=None,
+            uncommitted_parents=None if doc.parents else (),
+            link_states=problems,
+            validation_errors=errors,
+        )
+        try:
+            repo, root = discover_repo(loaded.folder)
+        except GitError:
+            return unknown
+        if operation_in_progress(repo):
+            raise ServiceError(
+                ErrorCode.CONFLICT,
+                "a merge (or another git operation) is in progress; finish it "
+                "in your git client, then export",
+            )
+        if repo.head_is_unborn:
+            return dataclasses.replace(
+                unknown,
+                changed_since_issue=False,
+                uncommitted=True,
+                uncommitted_parents=tuple(
+                    p for p in doc.parents if find_document(root, p) is not None
+                ),
+            )
+
+        found: dict[str, Any] = {"commit": str(repo.head.target)[:_COMMIT_LEN]}
+        with contextlib.suppress(pygit2.GitError, KeyError, ValueError):
+            tags = issue_tags(repo, doc_id, reachable_only=True)
+            found["changed_since_issue"] = False
+            if tags:
+                issue, _name, oid = tags[0]
+                found["issue"] = issue
+                found["changed_since_issue"] = None
+                found["issue_date"] = commit_date(repo, oid)
+                found["changed_since_issue"] = document_changed_since(repo, doc_id, oid)
+        with contextlib.suppress(pygit2.GitError, KeyError, ValueError, OSError):
+            tree = repo.head.peel(pygit2.Commit).tree
+            folders: dict[str, str] = {}
+            for each in (doc_id, *doc.parents):
+                folder = loaded.folder if each == doc_id else find_document(root, each)
+                # A parent that was deleted, but not in a commit, counts too.
+                rel = (
+                    folder.resolve().relative_to(root).as_posix()
+                    if folder is not None
+                    else tree_doc_folder(repo, tree, each)
+                )
+                if rel is not None:
+                    folders[each] = rel
+            dirty = uncommitted_documents(repo, folders)
+            found["uncommitted"] = doc_id in dirty
+            found["uncommitted_parents"] = tuple(p for p in doc.parents if p in dirty)
+        return dataclasses.replace(unknown, **found)
+
+    # Requirements: MELLON-PDF-SRS-87
+    def revision_label_problem(self, rev: str) -> str:
+        """Why `rev` can't be a PDF's revision label; "" when it can. A label
+        that names a commit reads as if the PDF showed that version."""
+        try:
+            repo, _root = discover_repo(self._require_repo_root())
+        except GitError:
+            return ""
+        if not names_a_commit(repo, rev):
+            return ""
+        return (
+            f"rev {rev!r} names a commit in git, but the PDF always shows the "
+            "document as it is on disk. Give a label that isn't a tag, branch "
+            "or commit; the cover shows the issue and the commit by itself"
+        )
 
     # Requirements: MELLON-PDF-SRS-172
     def parent_documents(self, doc_id: str) -> dict[str, Document]:

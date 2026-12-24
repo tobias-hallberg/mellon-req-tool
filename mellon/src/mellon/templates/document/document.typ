@@ -3,7 +3,8 @@
 // so text from a document is never read as Typst markup or code.
 //
 // Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-81, MELLON-PDF-SRS-82, MELLON-PDF-SRS-98,
-//   MELLON-PDF-SRS-99, MELLON-PDF-SRS-100, MELLON-PDF-SRS-101, MELLON-PDF-SRS-104,
+//   MELLON-PDF-SRS-85, MELLON-PDF-SRS-99, MELLON-PDF-SRS-100, MELLON-PDF-SRS-101,
+//   MELLON-PDF-SRS-102, MELLON-PDF-SRS-103, MELLON-PDF-SRS-104, MELLON-PDF-SRS-169,
 //   MELLON-PDF-SRS-105, MELLON-PDF-SRS-106, MELLON-PDF-SRS-113, MELLON-PDF-SRS-117,
 //   MELLON-PDF-SRS-119, MELLON-PDF-SRS-122, MELLON-PDF-SRS-133, MELLON-PDF-SRS-137
 
@@ -15,6 +16,8 @@
 #let accent = rgb("#17686d")
 #let hairline = rgb("#d5d9dd")
 #let shade = rgb("#f1f4f5")
+#let warning = rgb("#8a4b00")
+#let warning-shade = rgb("#fdf5e8")
 
 #set document(
   title: if doc.title != "" { doc.title } else { doc.id },
@@ -86,6 +89,18 @@
       ..doc.fields.map(f => field(f.at(0), f.at(1))),
     )
   }
+  if doc.notes.len() > 0 {
+    v(12mm)
+    block(
+      width: 100%, fill: warning-shade, inset: (x: 4.5mm, y: 4mm),
+      stroke: (left: 2pt + warning),
+      {
+        set par(leading: 0.55em, spacing: 2.6mm)
+        text(..heavy, fill: warning)[Before you rely on this PDF]
+        for note in doc.notes { parbreak(); run(note) }
+      },
+    )
+  }
 }
 
 // ---- Running header and footer --------------------------------------------
@@ -104,6 +119,10 @@
         if doc.title != "" { h(3mm); run(doc.header-title) } },
       run(doc.issued.text),
     )
+    if doc.page-notes != ("",) {
+      v(-1.6mm)
+      align(right, text(fill: warning, run(doc.page-notes)))
+    }
     v(-1.2mm)
     line(length: 100%, stroke: 0.5pt + hairline)
   },
@@ -301,7 +320,10 @@
       ..for row in trace.rows {
         (object-id(row.id),
          if row.targets.len() == 0 { text(fill: faint)[none] }
-         else { row.targets.map(t => object-id(t)).join(", ") })
+         else { row.targets.map(t => {
+           object-id(t)
+           if t.state != "" { text(fill: warning, " (" + t.state + ")") }
+         }).join(", ") })
       },
     ))
   }

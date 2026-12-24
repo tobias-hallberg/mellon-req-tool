@@ -83,20 +83,35 @@ def _decode_content(content: str) -> str:
 # Requirements: MELLON-EDIT-SRS-245, MELLON-STORE-SRS-132
 def is_drawio_svg(data: bytes) -> bool:
     """True when ``data`` is an SVG with an editable draw.io diagram in it."""
+    return _diagram(data) is not None
+
+
+# Requirements: MELLON-PDF-SRS-63
+def page_count(path: Path) -> int:
+    """How many pages the figure's diagram has; 1 for any other picture."""
+    try:
+        diagram = _diagram(Path(path).read_bytes())
+    except OSError:
+        return 1
+    return 1 if diagram is None else max(len(diagram.findall("diagram")), 1)
+
+
+def _diagram(data: bytes) -> etree._Element | None:
+    """The root of the draw.io diagram that the SVG ``data`` holds, if any."""
     root = _parse(data)
     # MELLON-STORE-SRS-132: the root is svg in SVG's namespace, and its
     # content attribute holds XML whose root element is mxfile. A bare
     # mxGraphModel root is accepted too, as built (open question Q19).
     if root is None or root.tag != f"{{{_SVG_NS}}}svg":
-        return False
+        return None
     xml = _decode_content(root.get("content") or "")
     if not xml:
-        return False
+        return None
     try:
         content_root = etree.fromstring(xml.encode("utf-8"), _parser())
     except (etree.XMLSyntaxError, ValueError):
-        return False
-    return content_root.tag in ("mxfile", "mxGraphModel")
+        return None
+    return content_root if content_root.tag in ("mxfile", "mxGraphModel") else None
 
 
 def is_drawio_file(path: Path) -> bool:

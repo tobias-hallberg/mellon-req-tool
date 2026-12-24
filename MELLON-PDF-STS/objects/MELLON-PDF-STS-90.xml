@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-90">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">analysis: all statements together show that none hides another.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_cover_and_headers_mark_a_draft
+tests/test_export.py::test_cover_shows_issue_date_revision_and_commit</attr>
+  <description>Export a document that has changed since issue 3, has uncommitted changes, has two parent documents with uncommitted changes, two suspect and one broken outgoing link, and one validation error. Read the cover and each page after it. Expected: the cover states each of these, with the parents' IDs and the counts of suspect, broken and unknown links; each later page states the change since issue 3 and the uncommitted changes. Export a document with nothing to state. Expected: no such statement.</description>
+</object>

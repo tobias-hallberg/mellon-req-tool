@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-PDF-STS" next-object-number="90">
+<document id="MELLON-PDF-STS" next-object-number="97">
   <metadata>
     <title>Mellon Software Test Specification: PDF Export</title>
     <author>Tobias Hallberg</author>
@@ -66,6 +66,7 @@
         <ref id="MELLON-PDF-STS-27"/>
         <ref id="MELLON-PDF-STS-28"/>
         <ref id="MELLON-PDF-STS-29"/>
+        <ref id="MELLON-PDF-STS-96"/>
       </ref>
       <ref id="MELLON-PDF-STS-6">
         <ref id="MELLON-PDF-STS-30"/>
@@ -87,6 +88,11 @@
         <ref id="MELLON-PDF-STS-39"/>
         <ref id="MELLON-PDF-STS-40"/>
         <ref id="MELLON-PDF-STS-41"/>
+        <ref id="MELLON-PDF-STS-90"/>
+        <ref id="MELLON-PDF-STS-91"/>
+        <ref id="MELLON-PDF-STS-92"/>
+        <ref id="MELLON-PDF-STS-93"/>
+        <ref id="MELLON-PDF-STS-94"/>
       </ref>
       <ref id="MELLON-PDF-STS-10">
         <ref id="MELLON-PDF-STS-62"/>
@@ -97,6 +103,7 @@
         <ref id="MELLON-PDF-STS-67"/>
         <ref id="MELLON-PDF-STS-77"/>
         <ref id="MELLON-PDF-STS-78"/>
+        <ref id="MELLON-PDF-STS-95"/>
       </ref>
     </ref>
     <ref id="MELLON-PDF-STS-11">

@@ -44,7 +44,7 @@ def window(qtbot, tmp_path: Path, clean_worktree):
 
 @pytest.fixture(autouse=True)
 def link_warning(monkeypatch):
-    """Answer the pre-export suspect-link warning with "Export anyway": the
+    """Answer the export warning with "Export anyway": the
     fixture's VCU3-SRS has suspect links, and the real box is modal. Tests
     read ``.calls`` or set ``.answer``; ``.original`` is the real method."""
     from types import SimpleNamespace
@@ -54,14 +54,14 @@ def link_warning(monkeypatch):
     state = SimpleNamespace(
         calls=[],
         answer=True,
-        original=DocumentEditorWindow._ask_export_despite_links,
+        original=DocumentEditorWindow._ask_export_anyway,
     )
 
-    def fake(self, doc_id, problems):
-        state.calls.append((doc_id, problems))
+    def fake(self, doc, status):
+        state.calls.append((doc.id, status))
         return state.answer
 
-    monkeypatch.setattr(DocumentEditorWindow, "_ask_export_despite_links", fake)
+    monkeypatch.setattr(DocumentEditorWindow, "_ask_export_anyway", fake)
     return state
 
 
@@ -106,6 +106,7 @@ def test_export_writes_pdf_to_selected_path(window, tmp_path, monkeypatch, qtbot
     def fake_pdf_render(doc, *, rev=None, **kwargs):
         seen["doc_id"] = doc.id
         seen["rev"] = rev
+        seen["status"] = kwargs["status"]
         return fake_pdf
 
     monkeypatch.setattr(mw, "export_pdf", fake_pdf_render)
@@ -116,6 +117,9 @@ def test_export_writes_pdf_to_selected_path(window, tmp_path, monkeypatch, qtbot
     assert target.read_bytes() == fake_pdf
     # The doc passed to export was the one open in the window.
     assert seen["doc_id"] == w._doc_id
+    # The cover gets the document's state, and no revision label.
+    assert seen["rev"] is None
+    assert seen["status"].commit and "suspect" in seen["status"].link_states.values()
 
 
 def test_export_passes_parents(window, tmp_path, monkeypatch, qtbot):
@@ -143,10 +147,9 @@ def test_export_passes_parents(window, tmp_path, monkeypatch, qtbot):
 def test_export_warns_about_suspect_links_first(
     window, tmp_path, monkeypatch, qtbot, link_warning
 ):
-    """The PDF shows no link states, so suspect links are checked before
-    the save dialog; answering Cancel stops the export."""
+    """Suspect links are shown before the save dialog; answering Cancel stops
+    the export."""
     from mellon.gui import main_window as mw
-    from mellon.suspects import LinkState
 
     w, _ = window
     link_warning.answer = False
@@ -163,9 +166,47 @@ def test_export_warns_about_suspect_links_first(
 
     assert not w.is_exporting()
     assert "cancel" in w._status.currentMessage().lower()
-    [(doc_id, problems)] = link_warning.calls
+    [(doc_id, status)] = link_warning.calls
     assert doc_id == "VCU3-SRS"
-    assert problems and all(s.state is LinkState.SUSPECT for s in problems)
+    assert set(status.link_states.values()) == {"suspect"}
+
+
+def _fake_status(monkeypatch, w, **fields):
+    from mellon.export import ExportStatus
+
+    status = ExportStatus(commit="0123456789", **fields)
+    monkeypatch.setattr(w.controller.require_service(), "export_status", lambda _id: status)
+    return status
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"uncommitted": True},
+        {"validation_errors": 2},
+        {"link_states": {("VCU3-SRS-1", "VCU3-SyRS", "VCU3-SyRS-42"): "unknown"}},
+    ],
+    ids=["uncommitted", "validation", "unknown-link"],
+)
+def test_export_warns_about_each_doubt(window, monkeypatch, link_warning, fields):
+    w, _ = window
+    link_warning.answer = False
+    status = _fake_status(monkeypatch, w, **fields)
+    w._export_act.trigger()
+    assert link_warning.calls == [("VCU3-SRS", status)]
+
+
+def test_export_is_refused_during_a_merge(window, tmp_path, monkeypatch, link_warning):
+    from mellon.gui import main_window as mw
+
+    w, root = window
+    (root / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
+    monkeypatch.setattr(
+        mw.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: pytest.fail("asked"))
+    )
+    w._export_act.trigger()
+    assert "in progress" in w._status.currentMessage()
+    assert link_warning.calls == []
 
 
 def test_export_skips_warning_without_link_problems(
@@ -174,7 +215,7 @@ def test_export_skips_warning_without_link_problems(
     from mellon.gui import main_window as mw
 
     w, _ = window
-    monkeypatch.setattr(w, "_link_problems", lambda doc_id: [])
+    _fake_status(monkeypatch, w, issue="1", changed_since_issue=True)
     _save_to(monkeypatch, tmp_path / "clean.pdf")
     monkeypatch.setattr(mw, "export_pdf", lambda doc, **k: b"%PDF-stub")
 
@@ -190,9 +231,13 @@ def test_link_warning_lists_links_and_defaults_to_cancel(
     from mellon.gui import main_window as mw
 
     w, _ = window
-    problems = w._link_problems("VCU3-SRS")
-    many = problems * 3  # more than the box lists
+    doc = w.controller.document("VCU3-SRS")
+    links = [(s, k.target_doc, k.target_id) for s, ls in doc.links.items() for k in ls]
+    many = dict.fromkeys(reversed(links), "suspect")  # more than the box lists
     assert len(many) > mw._LINK_WARNING_ROWS
+    many[links[0]] = "broken"
+    many[links[1]] = "unknown"
+    status = _fake_status(monkeypatch, w, link_states=many, uncommitted=True, validation_errors=1)
     seen: dict = {}
 
     def fake_exec(box):
@@ -204,12 +249,19 @@ def test_link_warning_lists_links_and_defaults_to_cancel(
 
     monkeypatch.setattr(mw.QMessageBox, "exec", fake_exec)
 
-    assert link_warning.original(w, "VCU3-SRS", many) is False
-    assert f"{len(many)} suspect and 0 broken" in seen["text"]
-    first = problems[0]
-    assert (
-        f"{first.source_id} → {first.link.target_doc}/{first.link.target_id}: suspect"
-    ) in seen["details"]
+    assert link_warning.original(w, doc, status) is False
+    assert f"{len(many) - 2} suspect, 1 broken, 1 unknown" in seen["text"]
+    assert "uncommitted changes" in seen["text"]
+    assert "1 validation error" in seen["text"] and "errors" not in seen["text"]
+    # The first links in outline order, each with source, target and state.
+    from mellon.export import outline_ids
+
+    order = outline_ids(doc)
+    listed = [line.split(" → ")[0] for line in seen["details"].splitlines()[:-1]]
+    assert len(listed) == mw._LINK_WARNING_ROWS
+    assert listed == sorted((s for s, _, _ in links), key=order.index)[: len(listed)]
+    source, target_doc, target = links[0]
+    assert f"{source} → {target_doc}/{target}: broken" in seen["details"]
     assert f"… and {len(many) - mw._LINK_WARNING_ROWS} more" in seen["details"]
     assert seen["default"] is seen["cancel"]
 
@@ -735,9 +787,9 @@ def test_pdf_srs_65_export_action_reports_a_failure_with_its_reason(gui, tmp_pat
     assert list(taken.iterdir()) == []
 
 
-def test_pdf_srs_84_export_action_shows_current_issue(gui, issue_repo, tmp_path, monkeypatch):
-    """MELLON-PDF-SRS-84: the Export action's cover shows the document's current
-    issue as the revision."""
+def test_pdf_srs_85_export_action_shows_current_issue(gui, issue_repo, tmp_path, monkeypatch):
+    """MELLON-PDF-SRS-85: the Export action's cover shows the document's current
+    issue."""
     out = tmp_path / "out.pdf"
     win = gui.open(issue_repo, "DOC")
     gui.export(win, out)

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-STS-94">
+  <attr name="type">Test Case</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="verification-method">Test</attr>
+  <attr name="execution">Automated</attr>
+  <attr name="rung">1 Unit</attr>
+  <attr name="rationale">analysis: a whole, a cut and a missing figure.</attr>
+  <attr name="automated-tests">tests/test_export.py::test_cover_says_when_figures_are_missing_or_cut
+tests/test_drawio.py::test_page_count</attr>
+  <description>Export a document with three figures, of which one has two figure pages and one can't be drawn. Expected: the cover states that the PDF is incomplete, with the number of each; the export reports the object of each.</description>
+</object>

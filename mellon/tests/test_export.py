@@ -1107,13 +1107,18 @@ def cover_pdfs(tmp_path_factory):
     calls = []
     for case, (meta, rev) in cases.items():
         calls.append(lambda meta=meta: write_doc(root, "DOC", objs, **meta))
+        calls.append(lambda: git_commit_all(root, "edit"))
         args = {"doc_id": "DOC", "out_path": str(root.parent / f"{case}.pdf")}
         if rev is not None:
             args["rev"] = rev
         calls.append(("export_document", args))
     results = mcp_calls(root, calls)
     assert all(r["ok"] for r in results), results
-    return {case: Pdf(root.parent / f"{case}.pdf").texts[0] for case in cases}
+    # Without the commit's hash, which differs from case to case.
+    return {
+        case: re.sub(r"\b[0-9a-f]{10}\b", "", Pdf(root.parent / f"{case}.pdf").texts[0])
+        for case in cases
+    }
 
 
 def test_pdf_srs_80_cover_shows_id_title_author_and_date(cover_pdfs):
@@ -1172,31 +1177,32 @@ def issue_cover(issue_repo, tmp_path_factory):
     return Pdf(out).texts[0]
 
 
-def test_pdf_srs_84_export_tool_without_label_shows_current_issue(issue_cover):
-    """MELLON-PDF-SRS-84: with no revision label, the cover shows the
+def test_pdf_srs_85_export_tool_without_label_shows_current_issue(issue_cover):
+    """MELLON-PDF-SRS-85: with no revision label, the cover shows the
     document's current issue as the revision."""
     assert "4.2.10" in squash(issue_cover), f"current issue 4.2.10 not on the cover: {issue_cover!r}"
 
 
-def test_pdf_srs_84_current_issue_is_the_highest_in_issue_order(issue_cover):
-    """MELLON-PDF-SRS-84, boundary of current issue: 4.2.10 comes after 4.2.9 in
+def test_pdf_srs_85_current_issue_is_the_highest_in_issue_order(issue_cover):
+    """MELLON-PDF-SRS-85, boundary of current issue: 4.2.10 comes after 4.2.9 in
     issue order, so the cover doesn't show 4.2.9 as the revision."""
     assert not re.search(r"4\.2\.9(?![0-9])", issue_cover), issue_cover
 
 
-def test_pdf_srs_84_unreachable_issue_isnt_the_current_issue(issue_cover):
-    """MELLON-PDF-SRS-84, boundary of current issue: an issue tag on a commit
+def test_pdf_srs_85_unreachable_issue_isnt_the_current_issue(issue_cover):
+    """MELLON-PDF-SRS-85, boundary of current issue: an issue tag on a commit
     the latest commit doesn't reach isn't shown."""
     assert "9.9.9" not in issue_cover, issue_cover
 
 
-def test_pdf_srs_84_export_tool_shows_the_revision_label(issue_repo, tmp_path):
-    """MELLON-PDF-SRS-84: given the revision label X.1, the cover shows X.1 as
-    the revision."""
+def test_pdf_srs_86_export_tool_shows_the_revision_label(issue_repo, tmp_path):
+    """MELLON-PDF-SRS-86: given the revision label X.1, the cover shows X.1 beside
+    the issue."""
     out = tmp_path / "out.pdf"
     res = mcp_export(issue_repo, "DOC", out, rev="X.1")
     assert res["ok"], res
-    assert "X.1" in squash(Pdf(out).texts[0])
+    cover = squash(Pdf(out).texts[0])
+    assert "RevisionX.1" in cover and "Issue4.2.10" in cover
 
 
 # ==========================================================================
@@ -1889,3 +1895,120 @@ def test_pdf_srs_172_export_tool_names_a_parent_that_didnt_load(tmp_path):
     res = mcp_export(root, "DOC", out)
     assert res["ok"], res
     _check_names_unloaded_parent(Pdf(out))
+
+
+# --- what the PDF says about the document's state -----------------------------
+
+
+def _status(**fields) -> export.ExportStatus:
+    return export.ExportStatus(**{"commit": "0123456789", **fields})
+
+
+def test_cover_shows_issue_date_revision_and_commit(doc_folder: Path):
+    doc = load_document(doc_folder)
+    status = _status(issue="2.1", issue_date="2026-02-03")
+    cover, _, body = _pages(pdf(doc, rev="Draft B", status=status))
+    cover = " ".join(cover.split())
+    assert "Issue 2.1 Issue date 2026-02-03 Revision Draft B" in cover
+    assert "Commit 0123456789" in cover
+    assert "Before you rely" not in cover  # nothing to say
+    header = " ".join(body.split("\n")[:3])
+    assert "Issue 2.1" in header and "Rev. Draft B" in header
+
+
+def test_cover_says_when_there_is_no_issue_or_commit(doc_folder: Path):
+    cover = _pages(pdf(load_document(doc_folder), status=export.ExportStatus()))[0]
+    assert "No issue" in cover and "No commit" in cover
+    assert "Issue date" not in cover
+
+
+def test_cover_and_headers_mark_a_draft(doc_folder: Path):
+    status = _status(
+        issue="3", changed_since_issue=True, uncommitted=True,
+        uncommitted_parents=("SYS", "HAZ"), validation_errors=1,
+        link_states={
+            ("DOC-1", "SYS", "SYS-1"): "suspect",
+            ("DOC-1", "SYS", "SYS-2"): "suspect",
+            ("DOC-2", "SYS", "SYS-9"): "broken",
+        },
+    )
+    cover, contents, *rest = _pages(pdf(load_document(doc_folder), status=status))
+    cover = " ".join(cover.split())
+    for said in (
+        "The document has changed since issue 3.",
+        "This PDF includes uncommitted changes.",
+        "The Traceability section includes uncommitted changes in SYS, HAZ.",
+        "Outgoing links to review: 2 suspect, 1 broken, 0 unknown.",
+        "The document has 1 validation error.",
+    ):
+        assert said in cover
+    for page in (contents, *rest):
+        assert "Changed since issue 3 · Includes uncommitted changes" in " ".join(page.split())
+
+
+def test_cover_says_what_could_not_be_checked():
+    unknown = _status(changed_since_issue=None, uncommitted=None, uncommitted_parents=None)
+    assert export.cover_notes(unknown) == [
+        "Mellon couldn't check whether the document has changed since its issue, "
+        "or whether the document has uncommitted changes, "
+        "or whether a parent document has uncommitted changes."
+    ]
+
+
+def test_cover_says_when_figures_are_missing_or_cut(tmp_path, monkeypatch):
+    from mellon import drawio
+
+    folder = tmp_path / "DOC"
+    (folder / "figures").mkdir(parents=True)
+    pages = {"DOC-1": 1, "DOC-2": 2, "DOC-3": 1}
+    objects = []
+    for obj_id, n in pages.items():
+        content = "&lt;mxfile&gt;" + "&lt;diagram/&gt;" * n + "&lt;/mxfile&gt;"
+        (folder / "figures" / f"{obj_id}.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" content="{content}"/>'
+        )
+        objects.append(dataclasses.replace(
+            _req(obj_id, "Text."), figure_path=f"figures/{obj_id}.svg"
+        ))
+    doc = _doc(*(OutlineNode(o.id) for o in objects), objects=tuple(objects))
+    drawn = tmp_path / "drawn.pdf"
+    drawn.write_bytes(pdf(_doc(objects=())))
+    monkeypatch.setattr(drawio, "find_drawio", lambda _root: "draw.io")
+    monkeypatch.setattr(drawio, "export_pdfs", lambda *_a: {0: drawn, 1: drawn})
+    undrawn: list[str] = []
+    cut: list[str] = []
+    cover = _pages(pdf(doc, folder=folder, unrendered=undrawn, cut=cut))[0]
+    assert (undrawn, cut) == (["DOC-3"], ["DOC-2"])
+    assert (
+        "This PDF is incomplete: 1 figure isn't drawn, and 1 figure shows only "
+        "one of several pages." in " ".join(cover.split())
+    )
+
+
+def test_traceability_marks_links_that_are_not_ok():
+    from mellon.schema import Link
+
+    child = _doc(
+        OutlineNode("DOC-1"), objects=(_req("DOC-1", "Text."),), parents=("SYS",),
+        links={"DOC-1": tuple(Link("SYS", f"SYS-{n}", "satisfies", None) for n in (1, 2, 3))},
+    )
+    parent = _doc(objects=(), id="SYS")
+    status = _status(link_states={
+        ("DOC-1", "SYS", "SYS-2"): "suspect", ("DOC-1", "SYS", "SYS-3"): "broken",
+    })
+    text = _text(child, parents={"SYS": parent}, status=status)
+    assert "SYS-1, SYS-2 (suspect), SYS-3 (broken)" in text
+
+
+@pytest.mark.parametrize("rev", ["HEAD", "HEAD~1", "DOC-issue-4.2.9", "side"])
+def test_export_tool_refuses_a_label_that_names_a_commit(issue_repo, tmp_path, rev):
+    out = tmp_path / "out.pdf"
+    res = mcp_export(issue_repo, "DOC", out, rev=rev)
+    assert not res["ok"]
+    assert "names a commit" in res["error"]
+    assert not out.exists()
+
+
+def test_export_tool_returns_the_issue_and_the_cover_notes(issue_repo, tmp_path):
+    res = mcp_export(issue_repo, "DOC", tmp_path / "out.pdf", rev="X.1")
+    assert (res["issue"], res["rev"], res["cover_notes"]) == ("4.2.10", "X.1", [])

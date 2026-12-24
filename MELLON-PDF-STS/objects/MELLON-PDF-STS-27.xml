@@ -9,6 +9,7 @@
   <attr name="automated-tests">tests/test_gui_export.py::test_export_warns_about_suspect_links_first
 tests/test_gui_export.py::test_export_skips_warning_without_link_problems
 tests/test_gui_suspect.py::test_pdf_srs_45_warning_before_save_dialog_for_a_broken_link
-tests/test_gui_suspect.py::test_pdf_srs_45_no_warning_when_every_link_is_ok</attr>
-  <description>Run Export on a document with suspect outgoing links, and on a document with no link problems. Expected: with suspect links the export warning is shown, for the open document and with its suspect links, before the save dialog; with no link problems no warning is shown and the PDF is written.</description>
+tests/test_gui_suspect.py::test_pdf_srs_45_no_warning_when_every_link_is_ok
+tests/test_gui_export.py::test_export_warns_about_each_doubt</attr>
+  <description>Run Export on a document with suspect outgoing links; on one with an unknown outgoing link; on one with an uncommitted document file; on one with validation errors; and on one with none of these. Expected: in the first four cases the export warning is shown, for the open document, before the save dialog; in the last no warning is shown and the PDF is written.</description>
 </object>

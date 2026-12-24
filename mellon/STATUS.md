@@ -568,7 +568,8 @@ A table is structured content on one object: `<table>` inside
     "Figure N" alone on headings and tables. A figure that didn't render
     (draw.io wrote no whole PDF for it: none, empty or cut off), or every
     figure when draw.io is missing, prints a placeholder line and is
-    reported through the `unrendered` out-list. draw.io isn't started for a
+    reported through the `unrendered` out-list. A figure with several pages
+    prints its first one and is reported through `cut`. draw.io isn't started for a
     document without figures.
 - **Traceability section:** with `parents` (doc id → `Document`, from
   `DocumentService.parent_documents`), a document that declares parents ends
@@ -577,13 +578,22 @@ A table is structured content on one object: `<table>` inside
   non-heading object; then "Uncovered objects in …" per parent: the ids no
   object links to (`coverage_report`'s direct, headings-excluded rule), or a
   note when that parent didn't load.
-- **Suspect-link check before export:** the PDF shows no link states. The
-  GUI's Export scans the document's outgoing links first and, if any are
-  suspect or broken, warns with **Export anyway** / **Cancel** (default)
-  before the save dialog. MCP `export_document` exports anyway and returns
-  them in `suspect_links`. Without git there is nothing to check.
-- **Cover, running header and PDF title/author** come from `doc.id`,
-  `metadata.title` / `author` / `date` and `rev`. Empty fields are left off
+- **The document's state** (`export.ExportStatus`, worked out by
+  `DocumentService.export_status`): the cover shows the issue, its date and
+  the latest commit. A box on it says what a reader must know: changed since
+  the issue, uncommitted changes in the document or a parent, links to
+  review, validation errors, missing figures, and what Mellon couldn't check.
+  Page headers repeat the first two, and the Traceability section marks each
+  link that isn't OK. Only files the on-disk format defines count as
+  uncommitted (`git_ops.uncommitted_documents`).
+- **Check before export:** the GUI warns about links to review, uncommitted
+  changes and validation errors, with **Export anyway** / **Cancel**
+  (default), before the save dialog. MCP `export_document` exports anyway and
+  returns `cover_notes` and `suspect_links`. Both refuse while a merge or
+  another git operation is in progress.
+- **Cover, running header and PDF title/author** also come from `doc.id`,
+  `metadata.title` / `author` / `date` and MCP's revision label `rev`, which
+  may not name a commit. Empty fields are left off
   the cover and the running header, and there are no hard-coded placeholders
   (an empty title isn't replaced by the document ID). Only the PDF Title
   property falls back to the document ID.

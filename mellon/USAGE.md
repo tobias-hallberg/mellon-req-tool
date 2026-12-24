@@ -613,7 +613,7 @@ A document's issue is a lightweight git tag named `<doc-id>-issue-<n>`, for exam
 
 - **Format:** dot-separated numbers. Comparison is per component, so `1.10` is higher than `1.9`.
 - **Current issue:** the highest `<doc-id>-issue-*` tag reachable from HEAD. Tags that exist only on other branches don't count.
-- **Where it shows:** in the commit dialog, in the `current_issue` field of MCP `list_documents` / `show_document`, as the revision on the PDF cover, and as the versions the Compare dialog offers and opens with.
+- **Where it shows:** in the commit dialog, in the `current_issue` field of MCP `list_documents` / `show_document`, with its date on the PDF cover, and as the versions the Compare dialog offers and opens with.
 
 **Commit dialog fields:**
 

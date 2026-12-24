@@ -19,6 +19,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from importlib.resources import files as _resource_files
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -174,6 +175,11 @@ def _flatten_outline(
     return out
 
 
+def outline_ids(doc: Document) -> list[str]:
+    """The ids of the objects in the outline, in outline order."""
+    return [ref_id for _, ref_id in _flatten_outline(doc.outline)]
+
+
 # Requirements: MELLON-PDF-SRS-75
 def _figure_note(obj: RequirementObject) -> str:
     """Placeholder line printed where an attached figure couldn't be rendered.
@@ -326,16 +332,109 @@ def _build_items(
     return items
 
 
+@dataclass(frozen=True)
+class ExportStatus:
+    """What state a document is in when it is exported, as its PDF states it.
+
+    `DocumentService.export_status` works it out. ``None`` in a field that
+    can be ``None`` means that Mellon couldn't check it, never that all is
+    well.
+    """
+
+    issue: str = ""  # the current issue; "" when there is none
+    issue_date: str = ""
+    changed_since_issue: bool | None = False
+    commit: str = ""  # the latest commit; "" in a repository without one
+    uncommitted: bool | None = False
+    uncommitted_parents: tuple[str, ...] | None = ()
+    # The outgoing links that aren't OK: (source id, target doc, target id) →
+    # "suspect", "broken" or "unknown".
+    link_states: Mapping[tuple[str, str, str], str] = field(default_factory=dict)
+    validation_errors: int = 0
+
+    def link_counts(self) -> dict[str, int]:
+        """How many outgoing links are suspect, broken and unknown."""
+        states = list(self.link_states.values())
+        return {s: states.count(s) for s in ("suspect", "broken", "unknown")}
+
+
+def _count(n: int, one: str, many: str = "") -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+# Requirements: MELLON-PDF-SRS-89, MELLON-PDF-SRS-90, MELLON-PDF-SRS-91, MELLON-PDF-SRS-92,
+#   MELLON-PDF-SRS-94, MELLON-PDF-SRS-95, MELLON-PDF-SRS-96
+def cover_notes(
+    status: ExportStatus | None, *, undrawn: int = 0, cut: int = 0
+) -> list[str]:
+    """What the cover page says a reader must know before relying on the PDF.
+
+    ``undrawn`` figures are left out, and ``cut`` ones show one of several
+    pages. Empty for a document with nothing to say.
+    """
+    notes: list[str] = []
+    if status is not None:
+        unchecked: list[str] = []
+        if status.changed_since_issue:
+            notes.append(f"The document has changed since issue {status.issue}.")
+        elif status.changed_since_issue is None:
+            unchecked.append("whether the document has changed since its issue")
+        if status.uncommitted:
+            notes.append("This PDF includes uncommitted changes.")
+        elif status.uncommitted is None:
+            unchecked.append("whether the document has uncommitted changes")
+        if status.uncommitted_parents:
+            notes.append(
+                "The Traceability section includes uncommitted changes in "
+                + ", ".join(status.uncommitted_parents) + "."
+            )
+        elif status.uncommitted_parents is None:
+            unchecked.append("whether a parent document has uncommitted changes")
+        if unchecked:
+            notes.append("Mellon couldn't check " + ", or ".join(unchecked) + ".")
+        if status.link_states:
+            counts = status.link_counts()
+            notes.append(
+                "Outgoing links to review: "
+                + ", ".join(f"{n} {state}" for state, n in counts.items()) + "."
+            )
+        if status.validation_errors:
+            notes.append(f"The document has {_count(status.validation_errors, 'validation error')}.")
+    missing = []
+    if undrawn:
+        missing.append(_count(undrawn, "figure isn't drawn", "figures aren't drawn"))
+    if cut:
+        missing.append(_count(cut, "figure shows", "figures show") + " only one of several pages")
+    if missing:
+        notes.append("This PDF is incomplete: " + ", and ".join(missing) + ".")
+    return notes
+
+
+# Requirements: MELLON-PDF-SRS-102, MELLON-PDF-SRS-103
+def _page_notes(status: ExportStatus | None) -> str:
+    """What each page header says about the state, as pages are passed on
+    without the cover."""
+    if status is None:
+        return ""
+    return "  ·  ".join(filter(None, [
+        f"Changed since issue {status.issue}" if status.changed_since_issue else "",
+        "Includes uncommitted changes" if status.uncommitted else "",
+    ]))
+
+
 # Requirements: MELLON-PDF-SRS-163, MELLON-PDF-SRS-164, MELLON-PDF-SRS-167, MELLON-PDF-SRS-170,
-#   MELLON-PDF-SRS-172
+#   MELLON-PDF-SRS-169, MELLON-PDF-SRS-172
 def _build_trace(
-    doc: Document, parents: Mapping[str, Document], ids: _Ids
+    doc: Document,
+    parents: Mapping[str, Document],
+    ids: _Ids,
+    link_states: Mapping[tuple[str, str, str], str],
 ) -> dict[str, Any]:
     """Template inputs for the Traceability section.
 
     ``rows`` has one ``{"id", "targets"}`` per non-heading object in outline
     order, ``targets`` being the ids its links point at in declared parent
-    documents. ``uncovered`` has one entry per declared parent: the ids of
+    documents, each with its link state when that isn't OK. ``uncovered`` has one entry per declared parent: the ids of
     its non-heading objects that no object of ``doc`` links to (as
     ``coverage_report`` counts them), or ``missing`` when the parent isn't
     in ``parents``. ``summary`` is a few plain-text lines of counts.
@@ -347,8 +446,13 @@ def _build_trace(
         if obj is None or _is_heading(obj):
             continue
         targets = [
-            ids.ref(link.target_id) if link.target_doc == doc.id
-            else {"ref": link.target_id, "here": False}
+            {
+                **(
+                    ids.ref(link.target_id) if link.target_doc == doc.id
+                    else {"ref": link.target_id, "here": False}
+                ),
+                "state": link_states.get((ref_id, link.target_doc, link.target_id), ""),
+            }
             for link in doc.links.get(ref_id, ())
             if link.target_doc in doc.parents
         ]
@@ -409,6 +513,7 @@ _TEMPLATE_FILE = "document.typ"
 
 
 # Requirements: MELLON-PDF-SRS-80, MELLON-PDF-SRS-81, MELLON-PDF-SRS-82, MELLON-PDF-SRS-83,
+#   MELLON-PDF-SRS-85, MELLON-PDF-SRS-86, MELLON-PDF-SRS-88, MELLON-PDF-SRS-93,
 #   MELLON-PDF-SRS-101, MELLON-PDF-SRS-106, MELLON-PDF-SRS-161, MELLON-PDF-SRS-162
 def build_content(
     doc: Document,
@@ -417,15 +522,21 @@ def build_content(
     rev: str | None = None,
     figures: Mapping[str, str] | None = None,
     parents: Mapping[str, Document] | None = None,
+    status: ExportStatus | None = None,
+    cut: int = 0,
 ) -> dict[str, Any]:
     """Everything the PDF of ``doc`` shows, as JSON-serializable data.
 
     ``attrs`` selects which attributes appear under each object that isn't a
     heading. Defaults to a small DOORS-style subset.
 
-    ``rev`` is the revision label on the cover page and in the page headers.
-    When ``None`` (the default) no revision is shown; resolving the current
-    issue from git is a caller concern.
+    ``rev`` is a revision label for the cover page and the page headers,
+    beside the issue. ``None`` (the default) shows none.
+
+    ``status`` (`DocumentService.export_status`) adds the issue, the commit
+    and what a reader must know about the document's state. ``None`` says
+    nothing about them. ``cut`` counts the figures that show only one of
+    several pages.
 
     ``figures`` maps obj_id → the file name of its rendered figure, which
     ``typeset`` gets as an asset. Those print as numbered figures; any other
@@ -438,7 +549,6 @@ def build_content(
     row per non-heading object with the parent objects it links to, then per
     parent the objects nothing links to. A declared parent missing from
     ``parents`` is named as not loaded. ``None`` leaves the section out.
-    Link states aren't shown; callers check suspect links before exporting.
     """
     from . import __version__
 
@@ -448,13 +558,22 @@ def build_content(
     author = _one_line(doc.metadata.author)
     date = _one_line(doc.metadata.date)
     fields = [
+        *([
+            ("Issue", status.issue or "No issue"),
+            ("Issue date", status.issue_date),
+        ] if status else []),
         ("Revision", revision),
         ("Date", date),
         ("Author", author),
         ("Parent documents" if len(doc.parents) > 1 else "Parent document",
          ", ".join(doc.parents)),
+        *([("Commit", status.commit or "No commit")] if status else []),
     ]
-    issued = "  ·  ".join(filter(None, [f"Rev. {revision}" if revision else "", date]))
+    issue = "" if status is None else f"Issue {status.issue}" if status.issue else "No issue"
+    issued = "  ·  ".join(
+        filter(None, [issue, f"Rev. {revision}" if revision else "", date])
+    )
+    figures = figures or {}
     return {
         "mellon": __version__,
         "id": doc.id,
@@ -464,10 +583,17 @@ def build_content(
         "header-title": _breakable(title, 40),
         "author": author,
         "fields": [(name, _breakable(value, 12)) for name, value in fields if value],
+        "notes": [
+            _breakable(note, 40)
+            for note in cover_notes(
+                status, undrawn=len(unrendered_figures(doc, figures)), cut=cut
+            )
+        ],
         "issued": {"text": _breakable(issued, 30), "wide": len(issued) > 50},
-        "items": _build_items(doc, attrs, figures or {}, ids),
+        "page-notes": _breakable(_page_notes(status), 30),
+        "items": _build_items(doc, attrs, figures, ids),
         "trace": (
-            _build_trace(doc, parents, ids)
+            _build_trace(doc, parents, ids, status.link_states if status else {})
             if parents is not None and doc.parents
             else None
         ),
@@ -575,7 +701,9 @@ def pdf(
     attrs: tuple[str, ...] = _DEFAULT_ATTRS,
     rev: str | None = None,
     unrendered: list[str] | None = None,
+    cut: list[str] | None = None,
     parents: Mapping[str, Document] | None = None,
+    status: ExportStatus | None = None,
 ) -> bytes:
     """Render ``doc`` to PDF bytes.
 
@@ -584,7 +712,10 @@ def pdf(
     it, or for a figure draw.io can't render, the figure prints as a
     placeholder. ``unrendered``, when given, is extended with the ids of the
     objects whose figure the PDF leaves out (see ``unrendered_figures``).
-    ``parents`` adds the Traceability section (see ``build_content``).
+    ``cut`` is extended with the ids of those whose figure has several pages,
+    of which the PDF draws one. ``parents`` adds the Traceability section, and
+    ``status`` what the cover says about the document's state (see
+    ``build_content``).
     """
     with tempfile.TemporaryDirectory(prefix="mellon-figures-") as tmp:
         if folder is not None:
@@ -593,7 +724,14 @@ def pdf(
             figures, assets = {}, {}
         if unrendered is not None:
             unrendered.extend(unrendered_figures(doc, figures))
+        several = [
+            obj_id for obj_id in figures
+            if drawio.page_count(Path(folder) / doc.objects[obj_id].figure_path) > 1
+        ]
+        if cut is not None:
+            cut.extend(several)
         content = build_content(
-            doc, attrs=attrs, rev=rev, figures=figures, parents=parents
+            doc, attrs=attrs, rev=rev, figures=figures, parents=parents,
+            status=status, cut=len(several),
         )
         return typeset(content, assets)

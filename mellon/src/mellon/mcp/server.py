@@ -38,7 +38,7 @@ from lxml import etree
 from mcp.server.fastmcp import FastMCP
 
 from ..drawio import find_drawio
-from ..export import ExportError, pdf as export_pdf
+from ..export import ExportError, cover_notes, pdf as export_pdf
 from ..git_ops import GitError, discover_repo
 from .. import __version__, git_ops
 from ..repo import DocLoadError, discover_documents, find_document
@@ -2660,9 +2660,11 @@ def export_document(
     relative paths resolve against the repo root. This tool writes to a
     filesystem path, so `--read-only` refuses it.
 
-    `rev` labels the cover page: omit it to use the document's current issue
-    tag, pass an explicit string to override, or pass "" to suppress the rev
-    entirely. `attrs` narrows which attributes print under each requirement
+    The cover page shows the document's current issue, the issue's date and
+    the latest commit. `rev` adds a revision label of your own beside them. It
+    is only a label: the PDF always shows the document as it is on disk, so a
+    `rev` that names a commit in git (a tag, a branch, a hash, `HEAD~2`) is
+    refused. `attrs` narrows which attributes print under each requirement
     (default: type, status, priority, verification-method), by their labels.
 
     Needs no other program, except draw.io for figures. A PDF that can't be
@@ -2679,9 +2681,15 @@ def export_document(
 
     A document that declares parents ends with a Traceability section: a
     link table of each object's parent objects, then the parent objects
-    nothing links to. The PDF shows no link states; the document's suspect
-    and broken outgoing links are checked first and listed in
-    `suspect_links` (as in `suspects`), but don't stop the export.
+    nothing links to. Links that aren't OK are marked there, counted on the
+    cover and listed in `suspect_links` (as in `suspects`); they don't stop
+    the export.
+
+    `cover_notes` holds what the cover tells a reader to know before relying
+    on the PDF: changes since the issue, uncommitted changes, links to review,
+    validation errors, and figures that are missing. It is empty when there is
+    nothing to say. An export during a merge or another git operation is
+    refused.
     """
     _guard_write()
     log.info("export_document %s -> %s rev=%r", doc_id, out_path, rev)
@@ -2692,10 +2700,11 @@ def export_document(
     except ServiceError as e:
         return _service_error_result(e, message="export failed")
 
-    if rev is None:
-        rev_used: str | None = svc.current_issue(doc_id) or None
-    else:
-        rev_used = rev or None
+    rev_used = (rev or "").strip() or None
+    if rev_used is not None and (why := svc.revision_label_problem(rev_used)):
+        return _service_error_result(
+            ServiceError(ErrorCode.VALIDATION, why), message="export failed"
+        )
 
     out = Path(out_path)
     if not out.is_absolute():
@@ -2723,11 +2732,12 @@ def export_document(
         )
 
     missing: list[str] = []
+    cut: list[str] = []
     try:
+        status = svc.export_status(doc_id)
         parents = svc.parent_documents(doc_id)
     except ServiceError as e:
         return _service_error_result(e, message="export failed")
-    # The PDF shows no link states: report suspect / broken links instead.
     try:
         problems = [
             s for s in svc.scan_suspects(doc_id)[doc_id] if s.state.value != "ok"
@@ -2735,16 +2745,11 @@ def export_document(
     except ServiceError:
         problems = []  # no git: nothing to check against
     try:
-        if attrs is not None:
-            blob = export_pdf(
-                doc, folder=folder, attrs=tuple(attrs), rev=rev_used,
-                unrendered=missing, parents=parents,
-            )
-        else:
-            blob = export_pdf(
-                doc, folder=folder, rev=rev_used, unrendered=missing,
-                parents=parents,
-            )
+        chosen = {} if attrs is None else {"attrs": tuple(attrs)}
+        blob = export_pdf(
+            doc, folder=folder, rev=rev_used, unrendered=missing, cut=cut,
+            parents=parents, status=status, **chosen,
+        )
     except ExportError as e:
         return {
             "ok": False,
@@ -2773,6 +2778,9 @@ def export_document(
         extra["unrendered_figures"] = missing
         if find_drawio(_require_root()) is None:
             extra["drawio_found"] = False
+    if cut:
+        message += f"; {len(cut)} figure(s) show one of several pages (see cut_figures)"
+        extra["cut_figures"] = cut
     if problems:
         n_broken = sum(s.state.value == "broken" for s in problems)
         message += (
@@ -2787,6 +2795,8 @@ def export_document(
         out_path=str(out),
         bytes=len(blob),
         rev=rev_used,
+        issue=status.issue,
+        cover_notes=cover_notes(status, undrawn=len(missing), cut=len(cut)),
         **extra,
     )
 

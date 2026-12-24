@@ -722,3 +722,18 @@ def test_store_srs_132_only_an_mxfile_root_in_an_svg_is_a_drawio_figure(data) ->
     root svg element has a content attribute whose value is XML with an mxfile root
     element; these aren't."""
     assert not drawio.is_drawio_svg(data)
+
+
+def test_page_count(tmp_path) -> None:
+    from mellon.drawio import page_count
+
+    def count(content: str) -> int:
+        path = tmp_path / "figure.svg"
+        path.write_bytes(_svg_with_content(content))
+        return page_count(path)
+
+    page = "<diagram><mxGraphModel/></diagram>"
+    assert count(f"<mxfile>{page}</mxfile>") == 1
+    assert count(f"<mxfile>{page * 3}</mxfile>") == 3
+    assert count("<mxGraphModel/>") == count("") == 1
+    assert page_count(tmp_path / "no-such.svg") == 1

@@ -12,5 +12,5 @@ tests/test_gui_suspect.py::test_pdf_srs_52_warning_offers_export_anyway_and_canc
 tests/test_gui_suspect.py::test_pdf_srs_52_cancel_is_the_default_button
 tests/test_gui_suspect.py::test_pdf_srs_52_enter_on_the_warning_ends_the_export
 tests/test_gui_suspect.py::test_pdf_srs_52_export_anyway_goes_on_to_the_save_dialog</attr>
-  <description>Show the export warning for more suspect links than the warning lists, and read it. Expected: the warning states the number of suspect and broken links, lists links as 'source → target document/target ID: suspect' up to its limit and ends with '… and N more' for the rest; Cancel is the default button, and closing the warning without a button cancels the export.</description>
+  <description>Show the export warning for a document with more suspect links than the warning lists, one broken and one unknown link, uncommitted changes and one validation error, and read it. Expected: the warning states the number of links in each of the three states, the uncommitted changes and the number of validation errors; lists the first 10 links in the outline order of their sources, each with source, target and state, and ends with '… and N more'; Cancel is the default button, and closing the warning without a button cancels the export.</description>
 </object>
