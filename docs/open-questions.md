@@ -465,8 +465,8 @@ Raised by the requirements view of the Compare section and answered the same day
   - **The MCP error type.** A failed export returns `error_type` `ExportError` instead of `TectonicError`. An agent that branches on the old name has to change (`MELLON-MCP-SRS-55`).
   - **Proposed requirements that are now built** are Accepted: -81, -83, -106, -112, -115 to -117, -121, -123, -124, -128, -133, -137 to -139, -143, -144 and -178. -99 lists three levels in the contents, and -114 is withdrawn, because -115 replaces it.
   - **What the PDF says about the document's state** (-85 to -96, -102, -103, -169) is built as Q16 decided, with the export warning (-46 to -48, -50, -51) and the refusal during a git operation (-15). -84 and -49 are withdrawn. MCP's `rev` no longer replaces the issue on the cover, and a `rev` that names a commit is refused. Missing characters are split from -96 into a requirement that stays Proposed.
+  - **Plain SVG figures** are drawn without draw.io (-183), by the typesetter. draw.io's own SVGs still need draw.io, because their labels are HTML.
   - **New:** -180 (one font on every computer) and -181 (an object ID in a text links to the object).
 - **Still open, each with a recommendation:**
   - -179: 150 s for 1,000 objects. Recommendation: measure on the reference machine, then set about twice the result.
-  - -73 and -149: should Mellon draw a plain SVG figure without draw.io? The typesetter can. Recommendation: yes. draw.io's own SVGs still need draw.io, because their labels are HTML.
 - **Answer:** open

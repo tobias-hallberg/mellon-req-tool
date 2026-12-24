@@ -41,7 +41,9 @@ The GUI is easier to read, and faster in large documents.
 - **PDF export needs no other program.** Typst, a typesetter that comes as a
   Python package, replaces LaTeX and tectonic. No TeX files are downloaded,
   the installer no longer brings `tools\tectonic.exe`, and the setting
-  `MELLON_TECTONIC` is gone. Figures still need draw.io desktop.
+  `MELLON_TECTONIC` is gone.
+- **A plain SVG figure prints without draw.io.** Only figures made with
+  draw.io still need draw.io desktop.
 - **MCP `export_document`** returns `error_type` `ExportError` where it
   returned `TectonicError`.
 - **Large documents respond faster.** At 5,000 objects (Linux, 4 CPUs,

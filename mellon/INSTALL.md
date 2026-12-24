@@ -29,11 +29,11 @@ GPL-3.0-or-later, © Tobias Hallberg.
 - **A clone of your requirements repository** on a local disk (not
   OneDrive or a network drive). It must be a full clone, not a shallow one.
 - **draw.io desktop** (<https://www.drawio.com/>), if you draw or export
-  figures. Mellon opens figures in it for editing, and PDF export uses it to
+  draw.io figures. Other SVG figures need nothing. Mellon opens figures in it for editing, and PDF export uses it to
   render them. The standard per-machine or per-user install is found
   automatically; anywhere else, set `MELLON_DRAWIO` to the path of
   `draw.io.exe`. Without it, Mellon still works: figures can't be edited from
-  Mellon and print as a placeholder line in PDFs.
+  Mellon, and draw.io figures print as a placeholder line in PDFs.
 
 ### Run the installer
 
@@ -185,7 +185,7 @@ client collects that output.
 
 **Export** (Ctrl+E) in a Document Editor works offline and needs no other
 program. It runs in the background, so the window stays usable while it works.
-Figures are rendered by draw.io desktop (see [Before you
+draw.io figures are rendered by draw.io desktop (see [Before you
 install](#before-you-install)), which works offline too.
 
 ---

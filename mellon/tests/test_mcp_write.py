@@ -15,6 +15,8 @@ import shutil
 from pathlib import Path
 
 import pytest
+
+from tests.pdf_support import drawio_svg
 from lxml import etree
 
 from mellon.mcp import server
@@ -1603,9 +1605,7 @@ def test_export_document_rendered_figures_are_not_listed(
     monkeypatch.setattr(server, "export_pdf", lambda doc, **kwargs: b"%PDF-fake")
     figures = mcp_repo / "CHILD" / "figures"
     figures.mkdir()
-    (figures / "CHILD-0.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8"
-    )
+    (figures / "CHILD-0.svg").write_bytes(drawio_svg())
     result = server.export_document("CHILD", "out/report.pdf")
     assert result["ok"] is True
     assert "unrendered_figures" not in result

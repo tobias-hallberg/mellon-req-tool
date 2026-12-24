@@ -51,6 +51,10 @@ SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">'
     '<rect x="1" y="1" width="38" height="18" fill="none" stroke="black"/></svg>\n'
 )
+# A draw.io figure, so that an export starts draw.io.
+DRAWIO_SVG = SVG.replace(
+    "<svg ", '<svg content="&lt;mxfile&gt;&lt;diagram/&gt;&lt;/mxfile&gt;" ', 1
+)
 
 
 TABLE_XML = """  <table>
@@ -638,7 +642,7 @@ def rich_template(tmp_path_factory, plain_template, ident_home) -> Path:
     """req-test plus a committed figure on VCU3-SRS-13 and table on VCU3-SRS-16."""
     dst = clone_of(plain_template, tmp_path_factory.mktemp("rich") / "repo")
     env = child_env(ident_home)
-    write_lf(dst / "VCU3-SRS" / "figures" / "VCU3-SRS-13.svg", SVG)
+    write_lf(dst / "VCU3-SRS" / "figures" / "VCU3-SRS-13.svg", DRAWIO_SVG)
     obj = dst / "VCU3-SRS" / "objects" / "VCU3-SRS-16.xml"
     write_lf(obj, obj.read_text(encoding="utf-8").replace("</object>", TABLE_XML + "</object>"))
     git(dst, "add", "-A", env=env)

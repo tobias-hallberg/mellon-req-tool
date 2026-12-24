@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
+from tests.pdf_support import drawio_svg, plain_svg
+
 from mellon import Table, TableCell, TableColumn, TableRow, __version__, set_table
 from mellon import export
 from mellon.export import ExportError, build_content, pdf, typeset, unrendered_figures
@@ -476,12 +478,11 @@ def test_newlines_in_metadata_are_collapsed(doc_folder: Path):
 # --- figures ----------------------------------------------------------------
 
 
-def _attach_figure(doc_folder: Path, obj_id: str) -> None:
+def _attach_figure(doc_folder: Path, obj_id: str, data: bytes | None = None) -> None:
+    """Give the object a figure: a draw.io one, or ``data``."""
     figures = doc_folder / "figures"
     figures.mkdir(exist_ok=True)
-    (figures / f"{obj_id}.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8"
-    )
+    (figures / f"{obj_id}.svg").write_bytes(drawio_svg() if data is None else data)
 
 
 def _figure_pdf(width: str = "4cm", height: str = "3cm") -> bytes:
@@ -636,6 +637,61 @@ def test_pdf_without_drawio_keeps_placeholders(doc_folder: Path, monkeypatch):
     assert seen["items"]["DOC-1"]["figure"] is None
     assert seen["assets"] == {}
     assert missing == ["DOC-1"]
+
+
+def test_plain_svg_is_drawn_without_drawio(doc_folder: Path, monkeypatch):
+    """At 96 px to the inch, with draw.io drawing only its own figures."""
+    _attach_figure(doc_folder, "DOC-0")
+    _attach_figure(doc_folder, "DOC-1", plain_svg(200, 100))
+    calls = _fake_drawio(monkeypatch, rendered=set())
+    missing: list[str] = []
+    blob = pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
+    assert missing == ["DOC-0"]
+    assert calls == [[doc_folder / "figures" / "DOC-0.svg"]]
+    page = PdfReader(io.BytesIO(blob)).pages[2]
+    assert "Figure 1:" in page.extract_text()
+    # The picture is one 200 by 100 px rectangle, the only wide thing drawn
+    # with lines between points of its own coordinates.
+    corners = []
+
+    def visit(operator, args, cm, _tm):
+        if operator in (b"m", b"l"):
+            x, y = float(args[0]), float(args[1])
+            corners.append((cm[0] * x + cm[2] * y + cm[4], cm[1] * x + cm[3] * y + cm[5]))
+
+    page.extract_text(visitor_operand_before=visit)
+    sides = {
+        (round(abs(a[0] - b[0])), round(abs(a[1] - b[1])))
+        for a, b in zip(corners, corners[2:])
+    }
+    assert (150, 75) in sides
+
+
+@pytest.mark.parametrize(
+    "inside",
+    [
+        '<image href="{path}" width="9" height="9"/>',
+        '<image href="file://{path}" width="9" height="9"/>',
+        '<image href="http://example.invalid/x.png" width="9" height="9"/>',
+        "<g",
+    ],
+    ids=["path", "file-url", "address", "not-xml"],
+)
+def test_plain_svg_that_cannot_be_drawn_gets_a_placeholder(
+    doc_folder: Path, tmp_path, monkeypatch, inside
+):
+    """Among them a figure that refers to a file or an address outside itself."""
+    secret = tmp_path / "secret.svg"
+    secret.write_bytes(plain_svg())
+    _attach_figure(doc_folder, "DOC-1", (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
+        + inside.replace("{path}", secret.as_posix()) + "</svg>"
+    ).encode())
+    monkeypatch.setattr(export.drawio, "find_drawio", lambda *_a, **_k: None)
+    missing: list[str] = []
+    blob = pdf(load_document(doc_folder), folder=doc_folder, unrendered=missing)
+    assert missing == ["DOC-1"]
+    assert "DOC-1.svg not rendered" in " ".join(_pages(blob)[2].split())
 
 
 def test_pdf_does_not_start_drawio_without_figures(doc_folder: Path, monkeypatch):

@@ -179,7 +179,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Revision label | The text that the MCP server's export tool is given, as `rev`, to show beside the document's issue. |
 | Traceability section | The last section of the exported PDF of a document with parent documents, which states its coverage against them and lists its links to their objects. |
 | Export warning | The Document Editor's warning, before the save dialog of an export, about the document's outgoing links whose link state is suspect, broken or unknown, its uncommitted changes and its validation errors. |
-| Figure program | The program Mellon draws figures with for an export. Mellon 0.3.0 uses draw.io desktop. |
+| Figure program | The program Mellon draws draw.io figures with for an export: draw.io desktop. |
 | Figure page | One page of a draw.io figure's diagram. The shown figure page is the one whose picture the figure file holds. |
 | Figure placeholder | The line an exported PDF shows in place of a figure that the PDF doesn't draw. |
 | Notice of figures not drawn | The Document Editor's message, at the end of an export, that lists the objects whose figures the exported PDF doesn't draw. |

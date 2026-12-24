@@ -657,35 +657,73 @@ def typeset(content: Mapping[str, Any], assets: Mapping[str, Path] | None = None
             raise ExportError(f"the PDF could not be typeset: {e}") from e
 
 
+_PROBE = "figure.svg"
+
+
+# Requirements: MELLON-PDF-SRS-183
+def _draws_itself(svg: Path, probe: Path) -> bool:
+    """True when the typesetter can draw ``svg``, tried out in the folder
+    ``probe``, where it finds no other file.
+
+    draw.io's own figures go to draw.io: their labels are HTML, which only it
+    draws. A figure that refers to a file or an address outside itself can't
+    be drawn here, because the typesetter refuses to read those.
+    """
+    import typst
+
+    try:
+        data = svg.read_bytes()
+        if drawio.is_drawio_svg(data) or b"foreignObject" in data:
+            return False
+        (probe / _PROBE).write_bytes(data)
+        (probe / "main.typ").write_text(f'#image("{_PROBE}")', encoding="utf-8")
+        typst.compile(str(probe / "main.typ"), root=str(probe), font_paths=_fonts())
+    except (OSError, typst.TypstError):
+        return False
+    except BaseException as e:  # a crash in Typst: see `typeset`
+        if type(e).__name__ != "PanicException":
+            raise
+        return False
+    return True
+
+
 # Requirements: MELLON-PDF-SRS-73, MELLON-PDF-SRS-149
 def _render_figures(
     doc: Document, folder: Path, out_dir: Path
 ) -> tuple[dict[str, str], dict[str, Path]]:
-    """Render the exported objects' figures to PDF with draw.io.
+    """The files that draw the exported objects' figures.
 
     Returns ``(figures, assets)``: obj_id → file name for ``build_content``,
-    and file name → rendered PDF for ``typeset``. Both are empty when no
-    exported object has a figure (draw.io isn't started), when draw.io isn't
-    installed, or when it can't run. A figure draw.io couldn't render is left
-    out, so it falls back to the placeholder line.
+    and file name → file for ``typeset``. A plain SVG is used as it is; the
+    others are rendered to PDF by draw.io, which isn't started when there are
+    none. A figure that can't be drawn (draw.io isn't installed, can't run or
+    draws nothing) is left out, so it falls back to the placeholder line.
     """
     ids = list(dict.fromkeys(
         ref_id
         for _, ref_id in _flatten_outline(doc.outline)
         if (obj := doc.objects.get(ref_id)) is not None and obj.figure_path
     ))
+    figures: dict[str, str] = {}
+    assets: dict[str, Path] = {}
+    probe = out_dir / "probe"
+    probe.mkdir()
+    for n, obj_id in enumerate(ids):
+        svg = folder / doc.objects[obj_id].figure_path
+        if _draws_itself(svg, probe):
+            figures[obj_id] = f"plain-{n}.svg"
+            assets[figures[obj_id]] = svg
+    ids = [obj_id for obj_id in ids if obj_id not in figures]
     if not ids:
-        return {}, {}
+        return figures, assets
     exe = drawio.find_drawio(folder.parent)
     if exe is None:
-        return {}, {}
+        return figures, assets
     svgs = [folder / doc.objects[obj_id].figure_path for obj_id in ids]
     try:
         pdfs = drawio.export_pdfs(exe, svgs, out_dir)
     except drawio.DrawioError:
-        return {}, {}
-    figures: dict[str, str] = {}
-    assets: dict[str, Path] = {}
+        return figures, assets
     for n, obj_id in enumerate(ids):
         if n in pdfs:
             figures[obj_id] = pdfs[n].name
@@ -707,9 +745,9 @@ def pdf(
 ) -> bytes:
     """Render ``doc`` to PDF bytes.
 
-    With ``folder`` (the document's folder on disk), attached figures are
-    rendered through draw.io desktop and print as numbered figures. Without
-    it, or for a figure draw.io can't render, the figure prints as a
+    With ``folder`` (the document's folder on disk), attached figures print as
+    numbered figures, draw.io's own ones drawn by draw.io desktop. Without
+    it, or for a figure that can't be drawn, the figure prints as a
     placeholder. ``unrendered``, when given, is extended with the ids of the
     objects whose figure the PDF leaves out (see ``unrendered_figures``).
     ``cut`` is extended with the ids of those whose figure has several pages,

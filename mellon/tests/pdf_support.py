@@ -222,6 +222,12 @@ def plain_svg(width: int = 200, height: int = 100) -> bytes:
     ).encode()
 
 
+def drawio_svg() -> bytes:
+    """A draw.io figure, which only draw.io can draw."""
+    diagram = "&lt;mxfile&gt;&lt;diagram&gt;&lt;mxGraphModel/&gt;&lt;/diagram&gt;&lt;/mxfile&gt;"
+    return plain_svg().replace(b"<svg ", f'<svg content="{diagram}" '.encode(), 1)
+
+
 # --------------------------------------------------------------------------
 # git
 # --------------------------------------------------------------------------
@@ -674,7 +680,7 @@ def _linked_repo(root: Path, *, broken: bool) -> Path:
 
 
 def _figure_repo(root: Path) -> Path:
-    write_doc(root, "DOC", [obj("DOC-1", "Has a figure.", figure=plain_svg()), obj("DOC-2", "No figure.")])
+    write_doc(root, "DOC", [obj("DOC-1", "Has a figure.", figure=drawio_svg()), obj("DOC-2", "No figure.")])
     git_commit_all(root, "doc")
     return root
 

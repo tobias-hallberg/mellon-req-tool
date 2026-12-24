@@ -435,20 +435,23 @@ The History tab's **Compare with latest…** compares the whole document at the 
 - **Objects:** each shows its id, its text with the line breaks as typed, and its attributes: `type`, `status`, `priority` and `verification-method`, when the object has them, by their labels. Sub-objects are indented under their object. An object id in the text is a link when the PDF shows that object.
 - **Tables:** captioned **Table N:** *description*, above the table. Header rows repeat on every page.
 - **Background job:** the export runs in the background, so the window stays usable.
-- **Figures:** draw.io desktop renders every attached figure to a cropped vector PDF in one run, and each prints as a numbered figure, scaled down to fit when it is large:
+- **Figures:** each attached figure prints as a numbered vector figure, scaled down to fit when it is large:
   - On an ordinary object, the figure replaces the text and the description becomes its caption: **Figure N:** *description*. The attributes still print below.
   - On a heading or a table object, the figure follows the heading or the table, captioned **Figure N** only, since the description already prints there.
-  - A plain SVG (not made with draw.io) renders too.
-  - A figure draw.io can't render (an empty diagram, or one it writes no whole PDF for) or every figure when draw.io isn't installed prints a placeholder line instead, and a dialog lists the affected objects.
+  - draw.io desktop renders the figures made with draw.io, in one run. A plain SVG needs no draw.io.
+  - A draw.io figure with several pages prints its first page; a dialog and the cover say so.
+  - A figure that can't be drawn (an empty diagram, one that refers to other files, or each draw.io figure when draw.io isn't installed) prints a placeholder line instead, and a dialog lists the affected objects.
 - **Traceability:** a document that declares parent documents (Properties, Parents tab) ends with a numbered **Traceability** section on a new page. MCP `export_document` produces the same PDF.
   - A summary: how many objects link to a parent, the count of links in each state, and per parent how many of its objects are covered.
   - **Links to** *parents*: a link table with one row per object in outline order, headings excluded: the object id and each parent object it links to. An object without such a link shows *none*. The column heads repeat on every page.
-- **Suspect links are checked first.** The PDF shows no link states, so before the save dialog Export checks the document's outgoing links. If any are suspect or broken, a warning lists them (the first 10) with **Export anyway** and **Cancel** (the default). MCP `export_document` exports regardless and returns them in `suspect_links`.
+  - A link that isn't OK has its state beside it.
   - **Uncovered objects in** *parent*, per parent: the ids of its objects (headings excluded) that no object in this document links to. A parent that fails to load is named instead.
+- **What state the document is in:** the cover shows the issue with its date, or that there is none, and the latest commit. A box on the cover tells the reader about changes since the issue, uncommitted changes in the document or a parent, links to review, validation errors and missing figures. The page headers repeat the first two.
+- **You are warned first.** Before the save dialog, a warning names links that are suspect, broken or unknown (the first 10), uncommitted changes and validation errors, with **Export anyway** and **Cancel** (the default). MCP `export_document` exports regardless and returns `cover_notes` and `suspect_links`. Neither exports while a merge is in progress.
 
-Figures need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
+Figures made with draw.io need draw.io desktop (<https://www.drawio.com/>). Mellon looks for it in this order: `MELLON_DRAWIO`, then the standard install folders (`%ProgramFiles%\draw.io\` and `%LOCALAPPDATA%\Programs\draw.io\`), then `PATH` (`drawio` or `draw.io`). Apart from `MELLON_DRAWIO`, a program inside the repository or directly in the current folder is never used.
 
-Apart from draw.io for figures, export needs no other program, and it works offline.
+Apart from draw.io for its own figures, export needs no other program, and it works offline.
 
 **Preferences.** The GUI remembers the theme, window and pane layout, column widths, order and visibility, the active filter and view of each document, and the last export folder. They live in one INI file per user, never in the registry:
 
@@ -505,7 +508,7 @@ Composite tools that save AI clients many calls:
   - Without `commit_message`, commits stay explicit through `commit_changes`.
 - **Paths:**
   - `set_figure` reads `source_path`, and a relative path resolves against the repo root.
-  - `export_document` writes `out_path`. That path must end in `.pdf` and must not be inside `.git/`. Figures are rendered through draw.io desktop, as in the GUI. The tool returns `unrendered_figures` when figures were left out, plus `drawio_found: false` when draw.io isn't installed. A document with parents ends with the Traceability section, as in the GUI. The document's suspect and broken outgoing links come back in `suspect_links` (same entries as `suspects`); they don't stop the export.
+  - `export_document` writes `out_path`. That path must end in `.pdf` and must not be inside `.git/`. `rev` is a label shown beside the issue; one that names a commit is refused. The tool returns `unrendered_figures` when figures were left out, plus `drawio_found: false` when draw.io isn't installed. A document with parents ends with the Traceability section, as in the GUI. The document's suspect and broken outgoing links come back in `suspect_links` (same entries as `suspects`); they don't stop the export.
 
 Naming notes:
 

@@ -106,8 +106,8 @@ resolve relative paths against the repo root:
 
 - `set_figure` reads the SVG at `source_path`.
 - `export_document` writes the PDF to `out_path`, which must end in `.pdf`
-  and must not be inside `.git`. Its `rev` defaults to the doc's current
-  issue tag, and `""` suppresses it. Figures are rendered with draw.io
+  and must not be inside `.git`. `rev` is a label shown beside the
+  issue, and may not name a commit. draw.io figures are rendered with draw.io
   desktop; the result lists `unrendered_figures` (plus `drawio_found: false`
   when draw.io isn't installed). The PDF isn't committed.
 
@@ -561,9 +561,10 @@ A table is structured content on one object: `<table>` inside
     `verification-method`); a long value gets a paragraph of its own.
     Sub-objects of an object are indented under it
   - tables are numbered, with merged cells and repeated header rows
-  - figures (given the doc `folder`) are rendered by draw.io desktop in one
-    batch run (`drawio.export_pdfs`; plain SVGs are wrapped as a picture in a
-    one-cell diagram) to cropped vector PDFs, scaled down to fit, numbered, captioned with the
+  - figures (given the doc `folder`): a plain SVG goes to Typst as it is, once
+    a trial shows that Typst draws it (`_draws_itself`; it refuses one that
+    refers to other files or addresses). draw.io desktop renders the others
+    in one batch run (`drawio.export_pdfs`) to cropped vector PDFs. All are scaled down to fit, numbered, captioned with the
     description on ordinary objects (in place of the text) and with
     "Figure N" alone on headings and tables. A figure that didn't render
     (draw.io wrote no whole PDF for it: none, empty or cut off), or every
