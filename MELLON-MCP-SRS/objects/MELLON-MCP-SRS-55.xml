@@ -32,8 +32,8 @@
       <cell>the read-only server refuses a call (MELLON-MCP-SRS-100)</cell>
     </row>
     <row>
-      <cell>`TectonicError`</cell>
-      <cell>PDF export can't find or run its typesetter (MELLON-PDF-SRS)</cell>
+      <cell>`ExportError`</cell>
+      <cell>PDF export can't make the PDF (MELLON-PDF-SRS)</cell>
     </row>
     <row>
       <cell>TBD</cell>

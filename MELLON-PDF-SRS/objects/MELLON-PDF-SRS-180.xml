@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-180">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="rationale">analysis: the old exporter used the computer's fonts, so the same document looked different on each computer, and with one common font a search for an object ID found nothing. Built on 2026-12-24 with the new exporter.</attr>
+  <description>The exported PDF shall show each letter A to Z and each digit in a font that Mellon brings, whichever fonts the computer has.</description>
+</object>
