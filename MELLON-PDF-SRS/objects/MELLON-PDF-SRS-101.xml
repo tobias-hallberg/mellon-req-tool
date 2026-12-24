@@ -4,6 +4,6 @@
   <attr name="req-type">Functional</attr>
   <attr name="status">Implemented</attr>
   <attr name="level">High</attr>
-  <attr name="rationale">as implemented: a page read on its own still says which document and revision it belongs to.</attr>
-  <description>Each page of the exported PDF after the cover page shall show in its header the document ID, the title, the revision the cover page shows and the document's date.</description>
+  <attr name="rationale">as implemented: a page read on its own still says which document and revision it belongs to. Issue and revision label told apart since 2026-12-24, as on the cover (MELLON-PDF-SRS-85, MELLON-PDF-SRS-86).</attr>
+  <description>Each page of the exported PDF after the cover page shall show in its header the document ID, the title, the issue and the revision label that the cover page shows, and the document's date.</description>
 </object>

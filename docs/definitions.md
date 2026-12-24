@@ -176,7 +176,7 @@ The terms Mellon's requirements and test cases use, and the only list of them. A
 | Issue at a version | For a version, the highest issue of a document, in issue order, whose commit is the version's commit or an ancestor of it. At the working copy it is the current issue. |
 | Uncommitted document file | A file in a document's folder that the on-disk format defines and that differs from the latest commit. |
 | Cover page | The first page of an exported PDF. |
-| Revision label | The text that the MCP server's export tool is given, as `rev`, to show as the document's revision. |
+| Revision label | The text that the MCP server's export tool is given, as `rev`, to show beside the document's issue. |
 | Traceability section | The last section of the exported PDF of a document with parent documents, which states its coverage against them and lists its links to their objects. |
 | Export warning | The Document Editor's warning, before the save dialog of an export, about the document's outgoing links whose link state is suspect, broken or unknown, its uncommitted changes and its validation errors. |
 | Figure program | The program Mellon draws figures with for an export. Mellon 0.3.0 uses draw.io desktop. |

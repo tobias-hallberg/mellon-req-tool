@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document id="MELLON-PDF-SRS" next-object-number="182">
+<document id="MELLON-PDF-SRS" next-object-number="183">
   <metadata>
     <title>Mellon Software Requirements: PDF Export</title>
     <author>Tobias Hallberg</author>
@@ -137,6 +137,7 @@
         <ref id="MELLON-PDF-SRS-94"/>
         <ref id="MELLON-PDF-SRS-95"/>
         <ref id="MELLON-PDF-SRS-96"/>
+        <ref id="MELLON-PDF-SRS-182"/>
       </ref>
       <ref id="MELLON-PDF-SRS-97">
         <ref id="MELLON-PDF-SRS-98"/>

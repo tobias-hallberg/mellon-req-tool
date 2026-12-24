@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-182">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Proposed</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="rationale">derived: a missing sign can change what a requirement says while the PDF looks complete (CF-P26). Split from MELLON-PDF-SRS-96 on 2026-12-24; needs the check of MELLON-PDF-SRS-72.</attr>
+  <description>When the exported PDF leaves out a character of the document's text, the cover page shall state that the exported PDF is incomplete.</description>
+</object>
