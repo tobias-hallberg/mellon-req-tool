@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object id="MELLON-PDF-SRS-183">
+  <attr name="type">Requirement</attr>
+  <attr name="status">Accepted</attr>
+  <attr name="level">High</attr>
+  <attr name="req-type">Functional</attr>
+  <attr name="rationale">analysis: only a draw.io figure needs draw.io, so without draw.io installed a picture from any other tool was missing from the PDF for no reason (open question Q21). Built on 2026-12-24.</attr>
+  <description>The exported PDF shall draw a figure that isn't a draw.io figure and refers to nothing outside the figure file, whether or not Mellon finds the figure program.</description>
+</object>
