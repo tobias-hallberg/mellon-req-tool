@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QProgressBar,
     QPushButton,
     QSplitter,
     QStatusBar,
@@ -187,6 +186,7 @@ class ProjectExplorerWindow(QMainWindow):
         self.map_pane.document_selected.connect(self._on_map_selected)
         self.map_pane.document_activated.connect(self._activate_document)
         self.map_pane.create_requested.connect(self._new_document)
+        self.map_pane.cancel_requested.connect(self.controller.cancel_open)
         self._project_view.selectionModel().currentChanged.connect(
             self._on_list_current_changed
         )
@@ -211,21 +211,6 @@ class ProjectExplorerWindow(QMainWindow):
         self._status = QStatusBar(self)
         self.setStatusBar(self._status)
         self._status.showMessage("Open a repository to get started — File → Open Repo…")
-        # MELLON-GUI-SRS-241, -242: how far an open has come, and Cancel.
-        self._open_progress = QWidget()
-        progress_layout = QHBoxLayout(self._open_progress)
-        progress_layout.setContentsMargins(0, 0, 0, 0)
-        progress_layout.setSpacing(4)
-        self._open_bar = QProgressBar()
-        self._open_bar.setMaximumWidth(160)
-        self._open_bar.setTextVisible(False)
-        progress_layout.addWidget(self._open_bar)
-        self._cancel_open_button = QPushButton("Cancel")
-        self._cancel_open_button.setToolTip("Stop opening the repository")
-        self._cancel_open_button.clicked.connect(self.controller.cancel_open)
-        progress_layout.addWidget(self._cancel_open_button)
-        self._open_progress.setVisible(False)
-        self._status.addPermanentWidget(self._open_progress)
         self._git_cell = plain.label()  # MELLON-VER-SRS-380: a branch name is anyone's text
         self._git_cell.setStyleSheet("padding: 0 6px; color: palette(mid);")
         self._status.addPermanentWidget(self._git_cell)
@@ -770,24 +755,17 @@ class ProjectExplorerWindow(QMainWindow):
 
     # Requirements: MELLON-GUI-SRS-240, MELLON-GUI-SRS-241, MELLON-GUI-SRS-242
     def _on_repo_load_started(self, root: str) -> None:
-        self._open_bar.setRange(0, 0)  # busy until the documents are found
-        self._open_progress.setVisible(True)
+        self.map_pane.start_opening(Path(root).name)
         self._status.showMessage(f"Opening {root}: finding documents…")
-        if self.controller.service is None:
-            self.map_pane.show_message(f"Opening {Path(root).name}…")
 
     def _on_repo_load_progress(self, done: int, found: int) -> None:
         root = self.controller.opening
-        self._open_bar.setRange(0, max(found, 1))
-        self._open_bar.setValue(done)
+        self.map_pane.opening.set_progress(done, found)
         self._status.showMessage(f"Opening {root}: read {done} of {found} document(s)…")
-
-    def _end_open_progress(self) -> None:
-        self._open_progress.setVisible(False)
 
     # Requirements: MELLON-GUI-SRS-243
     def _on_repo_load_cancelled(self, root: str) -> None:
-        self._end_open_progress()
+        self.map_pane.end_opening()
         current = self.controller.root
         if current is not None:
             self._status.showMessage(f"Stopped opening {root}; {current} is still open.")
@@ -797,7 +775,7 @@ class ProjectExplorerWindow(QMainWindow):
 
     # Requirements: MELLON-GUI-SRS-6, MELLON-VER-SRS-297
     def _on_repo_loaded(self, root: str) -> None:
-        self._end_open_progress()
+        self.map_pane.end_opening()
         # Editors keep the service they were opened with, so a window from
         # the previous repo would edit and commit there. Close those (each
         # close also drops its OPEN entry) so the doc id isn't reused.
@@ -812,7 +790,7 @@ class ProjectExplorerWindow(QMainWindow):
         self._refresh_merge_banner()
 
     def _on_repo_load_failed(self, root: str, message: str) -> None:
-        self._end_open_progress()
+        self.map_pane.end_opening()
         current = self.controller.root
         if current is not None:
             # Refused before loading (e.g. a subfolder of the clone was
