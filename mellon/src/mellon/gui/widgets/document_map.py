@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QStackedWidget,
     QStyleOptionGraphicsItem,
@@ -51,6 +52,7 @@ from ...docmap import (
     PlacedLine,
     layout,
 )
+from .. import plain
 from ..theme import ThemeManager
 
 MIN_FIT_SCALE = 0.7
@@ -643,12 +645,64 @@ class MapView(QGraphicsView):
 # --- pane ---------------------------------------------------------------------
 
 
+class OpeningPage(QWidget):
+    """Shown in place of the map while a repository opens: its name, a
+    progress bar, the documents read of those found, and Cancel."""
+
+    # Requirements: MELLON-GUI-SRS-241, MELLON-GUI-SRS-242
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.title_label = plain.label()  # a folder name is anyone's text
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedSize(320, 6)
+        self.bar.setAccessibleName("Documents read")
+        self.count_label = QLabel()
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setToolTip("Stop opening the repository")
+        self.cancel_button.setMinimumWidth(88)
+
+        centre = Qt.AlignmentFlag.AlignHCenter
+        layout_ = QVBoxLayout(self)
+        layout_.setSpacing(0)
+        layout_.addStretch(1)
+        layout_.addWidget(self.title_label, 0, centre)
+        layout_.addSpacing(14)
+        layout_.addWidget(self.bar, 0, centre)
+        layout_.addSpacing(8)
+        layout_.addWidget(self.count_label, 0, centre)
+        layout_.addSpacing(18)
+        layout_.addWidget(self.cancel_button, 0, centre)
+        layout_.addStretch(2)
+
+    def start(self, name: str) -> None:
+        self.title_label.setText(f"Opening {name}…")
+        self.count_label.setText("Finding documents…")
+        self.bar.setRange(0, 0)  # busy until the documents are found
+
+    def set_progress(self, done: int, found: int) -> None:
+        self.bar.setRange(0, max(found, 1))
+        self.bar.setValue(done)
+        self.count_label.setText(f"{done} of {found} documents read")
+
+    def set_tokens(self, tokens: dict) -> None:
+        self.title_label.setStyleSheet(
+            f"color: {tokens['fg_0']}; font-size: 12pt; font-weight: 600;"
+        )
+        self.count_label.setStyleSheet(f"color: {tokens['fg_2']};")
+        self.bar.setStyleSheet(
+            f"QProgressBar {{ background: {tokens['bg_3']}; border: 0; border-radius: 3px; }}"
+            f"QProgressBar::chunk {{ background: {tokens['accent']}; border-radius: 3px; }}"
+        )
+
+
 class DocumentMapPane(QWidget):
     """The map with its Fit and Coverage controls and the details area."""
 
     document_selected = Signal(str)
     document_activated = Signal(str)
     create_requested = Signal()
+    cancel_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -700,6 +754,13 @@ class DocumentMapPane(QWidget):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.view)
         self.stack.addWidget(self.empty)
+        # While a repository opens, its page covers the map or the empty page
+        # (`_content`), which comes back if the open is cancelled.
+        self.opening = OpeningPage()
+        self.opening.cancel_button.clicked.connect(self.cancel_requested.emit)
+        self.stack.addWidget(self.opening)
+        self._content: QWidget = self.empty
+        self._is_opening = False
 
         self.details = QFrame()
         self.details.setObjectName("MapDetails")
@@ -750,20 +811,40 @@ class DocumentMapPane(QWidget):
         self.view.clear_map()
         self.empty_label.setText("Open a repository to see its document map.")
         self.create_button.setVisible(False)
-        self.stack.setCurrentWidget(self.empty)
-        self.details.setVisible(False)
+        self._show_content(self.empty)
         self.set_scanning(False)
+
+    def _show_content(self, page: QWidget) -> None:
+        """Show the map or the empty page, or keep it for when the open that
+        covers it ends."""
+        self._content = page
+        self._update_page()
+
+    def _update_page(self) -> None:
+        self.stack.setCurrentWidget(self.opening if self._is_opening else self._content)
+        self.details.setVisible(not self._is_opening and self._content is self.view)
+
+    # Requirements: MELLON-GUI-SRS-241, MELLON-GUI-SRS-242
+    def start_opening(self, name: str) -> None:
+        """Cover the map with the progress of opening repository `name`."""
+        self.opening.start(name)
+        self._is_opening = True
+        self._update_page()
+
+    # Requirements: MELLON-GUI-SRS-243
+    def end_opening(self) -> None:
+        """Show what the opening page covered."""
+        self._is_opening = False
+        self._update_page()
 
     def set_map(self, dmap: DocumentMap) -> None:
         if not dmap.boxes:
             self.view.clear_map()
             self.empty_label.setText("This repository has no documents yet.")
             self.create_button.setVisible(True)
-            self.stack.setCurrentWidget(self.empty)
-            self.details.setVisible(False)
+            self._show_content(self.empty)
             return
-        self.stack.setCurrentWidget(self.view)
-        self.details.setVisible(True)
+        self._show_content(self.view)
         self.view.set_map(dmap)
         self._show_details()
 
@@ -792,14 +873,6 @@ class DocumentMapPane(QWidget):
         else:
             text = "Checking suspect links…"
         self.status_label.setText(text)
-
-    def show_message(self, text: str) -> None:
-        """Show `text` in place of the map, as while a repository opens."""
-        self.view.clear_map()
-        self.empty_label.setText(text)
-        self.create_button.setVisible(False)
-        self.stack.setCurrentWidget(self.empty)
-        self.details.setVisible(False)
 
     def _on_box_clicked(self, doc_id: str) -> None:
         self.view.set_selected(doc_id)
@@ -897,4 +970,5 @@ class DocumentMapPane(QWidget):
             f"border-top: 1px solid {tokens['border_1']}; }}"
         )
         self.view.set_tokens(tokens)
+        self.opening.set_tokens(tokens)
         self._show_details()

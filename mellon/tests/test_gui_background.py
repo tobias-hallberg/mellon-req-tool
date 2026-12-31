@@ -197,8 +197,8 @@ def test_reading_documents_keeps_the_window_answering(qtbot, repos, slow_read) -
     stalls = _Stalls()
     assert w.open_repo(repos[1], background=True)
     assert w.controller.opening == repos[1].resolve()
-    assert w._open_progress.isVisible()
-    assert w.map_pane.empty_label.text() == "Opening b…"
+    assert w.map_pane.opening.isVisible()
+    assert w.map_pane.opening.title_label.text() == "Opening b…"
     # A click is handled while the documents are read.
     qtbot.wait(100)
     fit = w.map_pane.fit_button
@@ -209,7 +209,7 @@ def test_reading_documents_keeps_the_window_answering(qtbot, repos, slow_read) -
     stalls.stop()
     assert stalls.longest < 0.4, f"the event loop stalled for {stalls.longest:.2f} s"
     assert w.controller.root == repos[1].resolve()
-    assert not w._open_progress.isVisible()
+    assert not w.map_pane.opening.isVisible()
     assert set(w.map_pane.view.boxes) == {"B", "B1", "B2", "B3"}
 
 
@@ -221,7 +221,8 @@ def test_reading_shows_documents_read_of_found(qtbot, repos, slow_read) -> None:
     _settle(qtbot, w)
     root = repos[1].resolve()
     assert seen == [f"Opening {root}: read {i} of 4 document(s)…" for i in range(5)]
-    assert w._open_bar.maximum() == 4
+    assert w.map_pane.opening.bar.maximum() == 4
+    assert w.map_pane.opening.count_label.text() == "4 of 4 documents read"
 
 
 def test_cancel_keeps_the_repository_that_was_open(qtbot, repos, slow_read) -> None:
@@ -232,16 +233,21 @@ def test_cancel_keeps_the_repository_that_was_open(qtbot, repos, slow_read) -> N
     w._open_document("A1")
     editor_window = w._editor_windows["A1"]
     w.open_repo(b, background=True)
-    qtbot.waitUntil(lambda: w._open_bar.value() >= 1, timeout=5000)
-    qtbot.mouseClick(w._cancel_open_button, Qt.MouseButton.LeftButton)
+    # The progress covers the map, and a map refresh meanwhile doesn't end it.
+    assert w.map_pane.opening.isVisible() and not w.map_pane.details.isVisible()
+    w._refresh_map()
+    assert w.map_pane.opening.isVisible() and not w.map_pane.view.isVisible()
+    qtbot.waitUntil(lambda: w.map_pane.opening.bar.value() >= 1, timeout=5000)
+    qtbot.mouseClick(w.map_pane.opening.cancel_button, Qt.MouseButton.LeftButton)
     assert w.controller.opening is None
-    assert not w._open_progress.isVisible()
+    assert not w.map_pane.opening.isVisible()
     assert w.statusBar().currentMessage() == f"Stopped opening {b.resolve()}; {a.resolve()} is still open."
     # The rest of the read comes to nothing.
     qtbot.wait(1500)
     assert w.controller.root == a.resolve()
     assert w._editor_windows.get("A1") is editor_window and editor_window.isVisible()
     assert set(w.map_pane.view.boxes) == {"A", "A1"}
+    assert w.map_pane.view.isVisible() and w.map_pane.details.isVisible()
 
 
 def test_cancel_with_no_repository_open_leaves_none(qtbot, repos, slow_read) -> None:
@@ -279,7 +285,7 @@ def test_a_failed_read_is_reported(qtbot, repos, monkeypatch) -> None:
     qtbot.waitUntil(lambda: bool(warnings), timeout=5000)
     assert warnings == ["cannot read repo root"]
     assert w.controller.root is None and w.controller.opening is None
-    assert not w._open_progress.isVisible()
+    assert not w.map_pane.opening.isVisible()
 
 
 def test_suspect_scans_keep_the_window_answering(qtbot, repos, slow_scan) -> None:

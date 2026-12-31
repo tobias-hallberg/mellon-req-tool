@@ -66,6 +66,9 @@ The GUI is easier to read, and faster in large documents.
 - **The History tab** puts the commit message first and shows it whole, and
   leaves out the Issue column when no commit has one.
 - **The trace view** shows the first line of each object's description.
+- **The progress of opening a repository is shown where the document map will
+  be,** with a Cancel button of normal size under it. It used to be a thin line
+  and a stretched button in the status bar.
 - Every platform gets the same widget style.
 
 ### Fixed
